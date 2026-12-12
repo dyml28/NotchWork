@@ -15,16 +15,23 @@ func asstMarkdown(_ s: String) -> AttributedString {
 struct AssistantTab: View {
     @ObservedObject var model: NotchModel
     @ObservedObject var a = AssistantStore.shared
+    @ObservedObject var tools = ToolsStore.shared
     @State private var text = ""
+    /// 页签上显示的：本机装了的，加上当前选着的（哪怕没装，免得看不出在用谁）
+    var shown: [AssistBackend] {
+        _ = tools.tick
+        let av = AssistBackend.available
+        return av.contains(a.backend) ? av : [a.backend] + av
+    }
     @State private var confirmClear = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 HStack(spacing: 0) {
-                    ForEach(AssistBackend.allCases, id: \.self) { b in
+                    ForEach(shown, id: \.self) { b in
                         Button { a.backend = b } label: {
-                            Text(b.label).font(.system(size: FS.small, weight: a.backend == b ? .semibold : .regular))
+                            Text(b.shortLabel).font(.system(size: FS.small, weight: a.backend == b ? .semibold : .regular))
                                 .padding(.horizontal, 14).padding(.vertical, 4)
                                 .foregroundStyle(a.backend == b ? Color.black : Color(white: 0.65))
                                 .background(a.backend == b ? Color.white : Color.clear, in: Capsule())
@@ -52,6 +59,12 @@ struct AssistantTab: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
+                        if !a.backend.installed {
+                            Text(AssistBackend.available.isEmpty
+                                 ? "本机还没装能接助手的 AI（Kiro、灵基、Gemini CLI、OpenCode、Qwen Code、Cursor CLI 任一个都行）。到「设置 → 外部工具」一键安装。"
+                                 : "本机没找到 \(a.backend.runtime.cli)，在上面换一个，或到「设置 → 外部工具」安装。")
+                                .font(.system(size: FS.body)).foregroundStyle(asstOrange).fixedSize(horizontal: false, vertical: true)
+                        }
                         if a.messages.isEmpty { AsstEmpty { text = $0 } }
                         ForEach(a.messages) { m in AsstRow(m: m).id(m.id) }
                         Color.clear.frame(height: 1).id("bottom")
@@ -63,6 +76,7 @@ struct AssistantTab: View {
             }
             composer
         }
+        .onAppear { if !a.backend.installed, !a.busy, let f = AssistBackend.available.first { a.backend = f } }
     }
 
     var composer: some View {

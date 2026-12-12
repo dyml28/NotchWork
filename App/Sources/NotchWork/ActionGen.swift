@@ -1,7 +1,7 @@
 import Foundation
 
 // MARK: - 新建动作：主人说一句想做什么 → 判断「直接跑脚本」还是「交给 AI」→ 生成表单
-// 先用规则判断；规则拿不准，查历史对话里 AI 反复跑过的命令；历史里也没有，后台让 Kiro 先只读看看相关目录、
+// 先用规则判断；规则拿不准，查历史对话里 AI 反复跑过的命令；历史里也没有，后台让默认 AI（叫法沿用 kiro，实际用设置里选的）先只读看看相关目录、
 // 判断能不能写成固定脚本，能就直接写出来（脚本优先），写不了才交给 AI；Kiro 也失败就当作交给 AI。
 
 struct ActionGenResult {
@@ -64,7 +64,7 @@ enum ActionGen {
         case .failure(let e):
             var r = aiByRule(ask, why: "")
             r.by = "fallback"; r.historyMissed = true
-            r.why = "规则判断不了，历史里没找到固定命令，问 Kiro 也没成功（\(e.message)），先按「交给 AI」处理，不对可以在上面手动切换"
+            r.why = "规则判断不了，历史里没找到固定命令，问 AI 也没成功（\(e.message)），先按「交给 AI」处理，不对可以在上面手动切换"
             return r
         }
     }
@@ -81,7 +81,7 @@ enum ActionGen {
         switch await kiro(ask, evidence) {
         case .success(var r):
             guard r.mode == "script", !r.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return .failure(GenError(message: "Kiro 没写出脚本：" + r.why))
+                return .failure(GenError(message: "AI 没写出脚本：" + r.why))
             }
             r.historyMissed = true; r.lead = ""
             return .success(r)
@@ -457,17 +457,15 @@ enum ActionGen {
     }
 
     static func askKiro(_ ask: String, evidence: String = "", force: Bool = false) async -> Result<ActionGenResult, GenError> {
-        guard let kiro = ActionProc.kiroPath() else { return .failure(GenError(message: "本机没找到 kiro-cli")) }
+        guard let rt = AIPrefs.current() else { return .failure(GenError(message: AIPrefs.noneMsg)) }
         let dir = (NSTemporaryDirectory() as NSString).appendingPathComponent("notchwork-actgen")
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        // 只放开读文件和搜索（--v2 下名单真的会拦）：能看目录、看已有脚本，不能跑命令、不能写文件
-        let args = ["chat", "--no-interactive", "--v2", "--trust-tools=" + readTools.joined(separator: ","), "--output-format", "stream-json", kiroPrompt(ask, evidence: evidence, force: force)]
-        let o = await ActionProc.run(kiro, args, cwd: dir, env: ActionProc.env(), timeout: kiroTimeout)
-        let p = ActionProc.parse(o.out)
-        if o.timedOut { return .failure(GenError(message: "超过 \(Int(kiroTimeout / 60)) 分钟没回答")) }
-        if let e = p.error { return .failure(GenError(message: "kiro 报错：" + String(e.prefix(80)))) }
+        // 只放开读文件和搜索：能看目录、看已有脚本，不能跑命令、不能写文件（各家用自己的只读模式）
+        let p = await AIRunner.run(rt, kiroPrompt(ask, evidence: evidence, force: force), tools: readTools, cwd: dir, timeout: kiroTimeout)
+        if p.timedOut { return .failure(GenError(message: "超过 \(Int(kiroTimeout / 60)) 分钟没回答")) }
+        if let e = p.error { return .failure(GenError(message: String(e.prefix(120)))) }
         guard let r = parseKiro(p.text, ask: ask) else {
-            return .failure(GenError(message: p.text.isEmpty ? "kiro 没有给出结果" : "结果不是预期的格式"))
+            return .failure(GenError(message: p.text.isEmpty ? "\(rt.label) 没有给出结果" : "结果不是预期的格式"))
         }
         return .success(r)
     }
@@ -493,7 +491,7 @@ enum ActionGen {
         }
         let name = ((o["name"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
         var why = ((o["why"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
-        if why.isEmpty { why = "Kiro 的判断" }
+        if why.isEmpty { why = "AI 的判断" }
         let basis = ((o["basis"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let cwd = mode == "script" ? (((o["cwd"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) as NSString).expandingTildeInPath : ""
         return ActionGenResult(mode: mode, name: name.isEmpty ? aiName(ask) : name,
@@ -513,8 +511,8 @@ extension ActionGenResult {
         case "kiro" where mode == "script":
             let b = basis.isEmpty ? "" : "（依据：\(basis)）"
             let risk = branchRisk ? "注意：脚本里有在原目录切分支的命令，不符合「不切换本地分支」的规则，请改成用 git worktree 再保存。" : ""
-            return "判断为：\(how)（\(lead)\(historyMissed ? "历史里没跑过，" : "")Kiro 按「\(why)」写成了脚本\(b)）。这是新写的脚本，第一次跑前看一眼。\(risk)"
-        case "kiro": return "判断为：\(how)（\(lead)\(historyMissed ? "历史里没跑过，" : "")Kiro 判断写不成脚本：\(why)）"
+            return "判断为：\(how)（\(lead)\(historyMissed ? "历史里没跑过，" : "")AI 按「\(why)」写成了脚本\(b)）。这是新写的脚本，第一次跑前看一眼。\(risk)"
+        case "kiro": return "判断为：\(how)（\(lead)\(historyMissed ? "历史里没跑过，" : "")AI 判断写不成脚本：\(why)）"
         case "fallback": return "判断为：\(how)（\(why)）"
         default: return "判断为：\(how)（因为\(why)）"
         }

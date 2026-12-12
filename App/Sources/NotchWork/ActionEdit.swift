@@ -279,7 +279,7 @@ struct ActionEditView: View {
                 if !loaded {
                     if let c = card { d = ActionDraft(c) }
                     if let a = initialAsk, d.ask.isEmpty { d.ask = a }
-                    if let p = preset { d = p; asking = false; autoHint = d.writes && !d.writesTouched ? (d.writeHits.isEmpty ? "Kiro 判断这个动作会对外写或删东西，已默认勾上「每次先确认」。不对可以取消勾选。" : writesHint) : "" }
+                    if let p = preset { d = p; asking = false; autoHint = d.writes && !d.writesTouched ? (d.writeHits.isEmpty ? "AI 判断这个动作会对外写或删东西，已默认勾上「每次先确认」。不对可以取消勾选。" : writesHint) : "" }
                     loaded = true
                     if preset != nil && !noAutoScript { autoScriptIfEmpty() }
                 }
@@ -301,7 +301,7 @@ struct ActionEditView: View {
     var askStep: some View {
         VStack(alignment: .leading, spacing: 10) {
             lbl("说一句你想做什么")
-            Text("应用会判断怎么执行：固定的脚本或命令直接跑，不经过 AI；你以前在 AI 对话里反复让 AI 跑的同一个脚本，也会从历史里找出来直接跑；没跑过的，先让 Kiro 写成脚本；只有每次要看情况判断的才交给 AI。选了直接跑脚本，命令由它自动写好，不用你自己输。生成后名称、图标、参数都可以改。")
+            Text("应用会判断怎么执行：固定的脚本或命令直接跑，不经过 AI；你以前在 AI 对话里反复让 AI 跑的同一个脚本，也会从历史里找出来直接跑；没跑过的，先让 AI 写成脚本；只有每次要看情况判断的才交给 AI。选了直接跑脚本，命令由它自动写好，不用你自己输。生成后名称、图标、参数都可以改。")
                 .font(.system(size: FS.small)).foregroundStyle(Color(white: 0.5)).fixedSize(horizontal: false, vertical: true)
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $d.ask).font(.system(size: FS.body)).scrollContentBackground(.hidden)
@@ -339,7 +339,7 @@ struct ActionEditView: View {
                 switch genPhase {
                 case .rule: return "正在判断…"
                 case .history: return "规则判断不了，正在查历史对话…（只读，看 AI 以前有没有反复帮你跑过同一个命令）已等 \(sec) 秒"
-                case .kiro: return "历史里没找到，正在让 Kiro 写脚本…（它只读看看相关目录，判断能不能写成固定脚本，写不了才交给 AI；不跑命令、不改东西）已等 \(sec) 秒，最多 3 分钟"
+                case .kiro: return "历史里没找到，正在让 AI 写脚本…（它只读看看相关目录，判断能不能写成固定脚本，写不了才交给 AI；不跑命令、不改东西）已等 \(sec) 秒，最多 3 分钟"
                 }
             }()
             Text(t).font(.system(size: FS.small)).foregroundStyle(Color(red: 1, green: 0.78, blue: 0.45))
@@ -356,7 +356,7 @@ struct ActionEditView: View {
             let keepCwd = d.cwd
             d.apply(g)
             if !keepCwd.isEmpty && g.cwd.isEmpty { d.cwd = keepCwd; d.syncParams() }
-            autoHint = d.writes ? (d.writeHits.isEmpty ? "Kiro 判断这个动作会对外写或删东西，已默认勾上「每次先确认」。不对可以取消勾选。" : writesHint) : ""
+            autoHint = d.writes ? (d.writeHits.isEmpty ? "AI 判断这个动作会对外写或删东西，已默认勾上「每次先确认」。不对可以取消勾选。" : writesHint) : ""
             generating = false; asking = false
             scriptNote = ""; scriptFailed = false
             autoScriptIfEmpty()
@@ -404,7 +404,7 @@ struct ActionEditView: View {
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
                     let sec = Int(ctx.date.timeIntervalSince(scriptStart))
                     Text(scriptPhase == .history ? "正在生成脚本…先查历史对话里 AI 有没有反复跑过（只读），已等 \(sec) 秒"
-                         : "正在生成脚本…历史里没找到，Kiro 正在只读看看相关目录写脚本（不跑命令、不改东西），已等 \(sec) 秒，最多 3 分钟")
+                         : "正在生成脚本…历史里没找到，AI 正在只读看看相关目录写脚本（不跑命令、不改东西），已等 \(sec) 秒，最多 3 分钟")
                         .font(.system(size: FS.small)).foregroundStyle(Color(red: 1, green: 0.78, blue: 0.45)).fixedSize(horizontal: false, vertical: true)
                 }
             } else {

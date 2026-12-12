@@ -15,6 +15,27 @@ macOS 桌面悬浮桌宠 AI 助手：桌面上一只可以拖动的小龙，点�
 
 「进行中」页签（本机此刻在跑的 AI 会话）目前隐藏了入口，进行中的会话数只看小龙尾尖的绿色圆点（没有就不显示）；代码和读取都保留，`notchctl run` 照常可用，`NotchModel.runningTabVisible` 改回 `true` 即可恢复页签。
 
+## AI 运行环境和外部工具
+
+所有 AI 命令行都是选填，装哪个用哪个：
+
+| 运行环境 | 命令 | 后台一次性问答 | 「助手」页签（ACP） | 一键安装 |
+|---|---|---|---|---|
+| Kiro | `kiro-cli` | ✓ | ✓ | 官方脚本 |
+| 灵基 | `lingee-cli`（找不到时用灵基客户端自带的 `lingeebuild`） | ✓ | ✓ | npm |
+| Claude Code | `claude` | ✓ | — | 官方脚本 |
+| Codex | `codex` | ✓ | — | npm |
+| Gemini CLI | `gemini` | ✓ | ✓ | npm |
+| OpenCode | `opencode` | ✓ | ✓ | 官方脚本 |
+| Qwen Code | `qwen` | ✓ | ✓ | npm |
+| Cursor CLI | `cursor-agent` | ✓ | ✓ | 官方脚本 |
+| ZCode | ZCode.app 自带 | ✓ | — | 只给官网链接 |
+
+- **设置 → 默认 AI**：一键动作、新建动作的判断、找可固化流程、每晚整合、主题卡片、云之家总结都用它；默认是本机第一个装了的（按上表顺序）。一个都没装时各处提示到设置里安装。回复 Kiro 对话固定用 Kiro。
+- **设置 → 外部工具**：列出上面这些和 `yzj-cli`，显示是否已装、版本、位置；没装的「一键安装」，装了的「更新」，过程和输出显示在面板里，失败时给原因和可复制的手动命令。npm 包按本机 npm 自己的配置装（下载源、全局目录都不改），没有 npm 时只提示先装 Node。
+- 只读的问答各家用自己的只读方式（Kiro 工具名单、Claude `--allowedTools`、Codex `read-only` 沙盒、Gemini/Qwen `plan`、OpenCode `plan` 智能体、Cursor 不加 `--force`、ZCode `plan`）。
+- 找命令统一走常见安装目录 + 登录 shell 的 PATH（`Runtimes.swift` 的 `ToolFinder`）。
+
 配套命令行：
 
 - `worktrack.py`：对话登记和问题库，各 AI 工具按全局规则调用，桌宠读同一个数据文件。
@@ -42,4 +63,6 @@ cd App && swift run
 ```sh
 python3 tests/test_worktrack.py   # 登记脚本
 python3 tests/test_hub.py         # 后台入口和 notchctl（无界面）
+python3 tests/test_runtimes.py    # 外部工具和 AI 运行环境（假命令，不联网）
+python3 tests/test_runtimes.py --install --real --acp   # 另装到临时目录、真跑一次问答、ACP 握手
 ```

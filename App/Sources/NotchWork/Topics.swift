@@ -81,7 +81,7 @@ final class TopicStore: ObservableObject {
     @Published private(set) var running: Set<TopicKind> = []
     @Published var drafts: [String: TopicDraft] = [:]
     /// 截图 / 测试：替换真正的 AI
-    var ai: DigestAI = TopicStore.kiroAI
+    var ai: DigestAI = TopicStore.liveAI
     /// 截图用：不自动跑 AI
     var paused = false
     private var dirty: Set<TopicKind> = []
@@ -554,18 +554,15 @@ final class TopicStore: ObservableObject {
         return sent
     }
 
-    // MARK: 真正调 kiro-cli（只读，和每晚整合一样）
-    static let kiroAI: DigestAI = { prompt in
-        guard let kiro = ActionProc.kiroPath() else { return .failure(AIError(msg: "本机没找到 kiro-cli")) }
+    // MARK: 真正调 AI（默认 AI，只读，和每晚整合一样）
+    static let liveAI: DigestAI = { prompt in
         let cwd = (AI.root as NSString).appendingPathComponent("topics")
         try? FileManager.default.createDirectory(atPath: cwd, withIntermediateDirectories: true)
-        let args = ActionStore.shared.kiroArgs(tools: ["fs_read", "grep", "glob"], prompt: prompt)
-        let o = await ActionProc.run(kiro, args, cwd: cwd, env: ActionProc.env(), timeout: 300)
+        guard let o = await AIRunner.ask(prompt, cwd: cwd, timeout: 300) else { return .failure(AIError(msg: AIPrefs.noneMsg)) }
         if o.timedOut { return .failure(AIError(msg: "超过 5 分钟没跑完，已停止")) }
-        let p = ActionProc.parse(o.out)
-        if let e = p.error, p.text.isEmpty { return .failure(AIError(msg: e)) }
-        if p.text.isEmpty { return .failure(AIError(msg: "没有回答（退出码 \(o.code)）")) }
-        return .success(p.text)
+        if let e = o.error, o.text.isEmpty || o.runtime != .kiro { return .failure(AIError(msg: e)) }
+        if o.text.isEmpty { return .failure(AIError(msg: o.problem ?? "没有回答")) }
+        return .success(o.text)
     }
 }
 

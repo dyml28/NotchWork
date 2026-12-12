@@ -177,7 +177,7 @@ final class AssistantStore: ObservableObject {
     private var stopped = false
 
     init() {
-        backend = AssistBackend(rawValue: UserDefaults.standard.string(forKey: Self.backendKey) ?? "") ?? .kiro
+        backend = AssistBackend(rawValue: UserDefaults.standard.string(forKey: Self.backendKey) ?? "") ?? AssistBackend.available.first ?? .kiro
         load()
     }
 
@@ -291,7 +291,7 @@ final class AssistantStore: ObservableObject {
             let c = try await connection()
             if boss == nil || boss?.backend != b {
                 let sid = try await c.newSession(cwd: AssistFiles.work, system: sys)
-                boss = (b, sid, b.systemPromptInSession)
+                boss = (b, sid, c.systemPromptInSession)
                 roles[sid] = .boss
                 freshBoss.insert(sid)
             }
@@ -395,7 +395,7 @@ final class AssistantStore: ObservableObject {
             helperText[sid] = ""
             active.insert(sid)
             defer { active.remove(sid); c.close(sid) }
-            let p = (c.backend.systemPromptInSession ? "" : sys + "\n\n") + "任务：" + t.task
+            let p = (c.systemPromptInSession ? "" : sys + "\n\n") + "任务：" + t.task
             let stop = try await c.prompt(sid, p, timeout: 900)
             let text = (helperText[sid] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let ok = !stopped && stop != "cancelled"

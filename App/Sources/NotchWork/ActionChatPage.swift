@@ -61,13 +61,14 @@ struct ActionChatView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         if !fromKiro {
-                            Text("Kiro 自己的对话记录读不到，下面是应用自己保存的内容，没有中间过程。")
+                            Text(run?.runtime == .kiro ? "Kiro 自己的对话记录读不到，下面是应用自己保存的内容，没有中间过程。"
+                                 : "下面是应用自己保存的对话（\(run?.runtime.label ?? "AI") 的中间过程不在这里显示）；追问时会把前面几轮一起带上。")
                                 .font(.callout).foregroundStyle(.orange)
                         }
                         ForEach(msgs) { m in bubble(m) }
                         if let p = store.chatPending[runId] { bubble(ChatMsg(id: "pending", role: "user", text: p)) }
                         if busy {
-                            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Kiro 正在回答…").foregroundStyle(.secondary) }.padding(.leading, 4)
+                            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("\(run?.runtime.label ?? "AI") 正在回答…").foregroundStyle(.secondary) }.padding(.leading, 4)
                         }
                         if let e = store.chatError[runId] { Text("没回答成：" + e).foregroundStyle(.red).textSelection(.enabled) }
                         Color.clear.frame(height: 1).id("bottom")
@@ -105,7 +106,7 @@ struct ActionChatView: View {
     var inputBar: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let c = store.cards.first(where: { $0.id == run?.cardId }), c.writes {
-                Text("这个动作会对外写东西（\(c.writesNote.isEmpty ? "推送、提缺陷、发消息等" : c.writesNote)）。追问时 Kiro 仍可能再次执行，说清楚你要它做什么。")
+                Text("这个动作会对外写东西（\(c.writesNote.isEmpty ? "推送、提缺陷、发消息等" : c.writesNote)）。追问时 AI 仍可能再次执行，说清楚你要它做什么。")
                     .font(.caption).foregroundStyle(.orange)
             }
             HStack(alignment: .bottom, spacing: 8) {
@@ -140,7 +141,7 @@ struct ActionChatView: View {
         HStack(alignment: .top, spacing: 0) {
             if mine { Spacer(minLength: 60) }
             VStack(alignment: .leading, spacing: 6) {
-                Text(mine ? "我" : "Kiro").font(.caption).foregroundStyle(.secondary)
+                Text(mine ? "我" : (run?.runtime.label ?? "AI")).font(.caption).foregroundStyle(.secondary)
                 if !m.text.isEmpty {
                     Text(md(m.text)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }

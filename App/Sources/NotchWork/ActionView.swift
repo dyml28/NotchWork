@@ -678,7 +678,7 @@ struct CandidateEditView: View {
                 let sec = Int(ctx.date.timeIntervalSince(judgeStart))
                 Text((mode == "script" ? "正在生成脚本…" : "正在判断能不能写成脚本…") + (judgePhase == .history
                         ? "先查历史对话和那几段对话里 AI 跑过的命令（只读），已等 \(sec) 秒"
-                        : "Kiro 正在照那几段对话里跑过的命令写脚本（只读，不跑命令、不改东西），已等 \(sec) 秒，最多 3 分钟"))
+                        : "AI 正在照那几段对话里跑过的命令写脚本（只读，不跑命令、不改东西），已等 \(sec) 秒，最多 3 分钟"))
                     .font(.system(size: FS.small)).foregroundStyle(Color(red: 1, green: 0.78, blue: 0.45)).fixedSize(horizontal: false, vertical: true)
             }
         } else {
@@ -708,7 +708,7 @@ struct CandidateEditView: View {
             let (g, ev) = await ActionGen.judgeCandidate(c, phase: { p in await MainActor.run { judgePhase = p } })
             evidence = ev
             judging = false
-            guard let g else { verdict = "这次没判断成（Kiro 没给出结果），先按找流程时的建议；切到「直接跑脚本」会自动写脚本"; return }
+            guard let g else { verdict = "这次没判断成（AI 没给出结果），先按找流程时的建议；切到「直接跑脚本」会自动写脚本"; return }
             verdict = g.verdict
             if g.mode == "script" {
                 if mode != "script" { swap(&text, &alt); mode = "script" }

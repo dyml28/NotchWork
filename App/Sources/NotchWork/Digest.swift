@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 
 // 挂了多久、待测列表、每晚 23:00 整合小结。
-// 整合的原则：先不用 AI 判断有没有变化；有变化才把「增量」交给只读的 kiro-cli，让它输出 JSON；
+// 整合的原则：先不用 AI 判断有没有变化；有变化才把「增量」交给只读的默认 AI（设置里选，默认本机第一个装了的），让它输出 JSON；
 // 所有改动（收起旧对话、改写待测试清单）都由应用自己执行，改之前先备份，之后都能撤销。
 
 // MARK: - 挂了多久
@@ -363,7 +363,7 @@ final class DigestEngine: ObservableObject {
         let ctx = Self.buildPrompt(changed: changedConvs, all: data.conversations, prior: state.lines,
                                    newLines: newLines, oldLines: allLines.filter { !newLines.contains($0) }, now: now)
         log("\(day) 有变化：\(changedConvs.count) 个对话、\(newLines.count) 条新待测行，交给 AI 整合", now: now)
-        let runner = ai ?? Self.kiroAI
+        let runner = ai ?? Self.liveAI
         let reply = await runner(ctx.prompt)
         let answer: String
         switch reply {
@@ -727,18 +727,15 @@ final class DigestEngine: ObservableObject {
         return msg
     }
 
-    // MARK: 真正调 kiro-cli（只读：只放开读文件和搜索）
-    static let kiroAI: DigestAI = { prompt in
-        guard let kiro = ActionProc.kiroPath() else { return .failure(AIError(msg: "本机没找到 kiro-cli")) }
+    // MARK: 真正调 AI（设置里选的默认 AI，只读：只放开读文件和搜索）
+    static let liveAI: DigestAI = { prompt in
         let cwd = (AI.root as NSString).appendingPathComponent("digest")
         try? FileManager.default.createDirectory(atPath: cwd, withIntermediateDirectories: true)
-        let args = ActionStore.shared.kiroArgs(tools: ["fs_read", "grep", "glob"], prompt: prompt)
-        let o = await ActionProc.run(kiro, args, cwd: cwd, env: ActionProc.env(), timeout: 600)
+        guard let o = await AIRunner.ask(prompt, cwd: cwd, timeout: 600) else { return .failure(AIError(msg: AIPrefs.noneMsg)) }
         if o.timedOut { return .failure(AIError(msg: "超过 10 分钟没跑完，已停止")) }
-        let p = ActionProc.parse(o.out)
-        if let e = p.error, p.text.isEmpty { return .failure(AIError(msg: e)) }
-        if p.text.isEmpty { return .failure(AIError(msg: "没有回答（退出码 \(o.code)）")) }
-        return .success(p.text)
+        if let e = o.error, o.text.isEmpty || o.runtime != .kiro { return .failure(AIError(msg: e)) }
+        if o.text.isEmpty { return .failure(AIError(msg: o.problem ?? "没有回答")) }
+        return .success(o.text)
     }
 }
 

@@ -545,10 +545,9 @@ struct SettingsView: View {
                                 : "现在：Kiro 对话的后台回复只能读文件和搜索。Orca 对话是发到原聊天，不受这个开关影响。")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("AI 能力（调本机的命令行，只读）") {
-                ForEach(AITool.allCases) { t in AIToolRow(tool: t) }
-            }
-            Section("每晚整合（23:00，用 Kiro 只读整理）") {
+            DefaultAISection()
+            ExternalToolsSection()
+            Section("每晚整合（23:00，用默认 AI 只读整理）") {
                 DigestSettingsRow()
             }
             Section("数据") {
@@ -563,41 +562,6 @@ struct SettingsView: View {
         .onAppear { reload() }
     }
     func reload() { rules = Actions.ruleStatus() }
-}
-
-/// 设置页：看某个 AI 命令行能不能用，点「试一下」真跑一句
-struct AIToolRow: View {
-    var tool: AITool
-    @State private var result = ""
-    @State private var running = false
-    var body: some View {
-        let missing = AI.check(tool)
-        HStack {
-            VStack(alignment: .leading) {
-                Text(tool.rawValue)
-                if !result.isEmpty { Text(result).font(.caption).foregroundStyle(.secondary).lineLimit(3) }
-            }
-            Spacer()
-            if let m = missing {
-                Badge(text: "没装", fg: Pal.orange, bg: Pal.orange.opacity(0.12)).help(m)
-            } else {
-                Badge(text: "找到了", fg: Pal.green, bg: Pal.green.opacity(0.12))
-                Button(running ? "在跑…" : "试一下") {
-                    running = true; result = ""
-                    let start = Date()
-                    Task {
-                        let r = await AI.run(tool, "只回复 OK 两个字母，不要做别的", timeout: 90)
-                        let s = Int(Date().timeIntervalSince(start))
-                        switch r {
-                        case .success(let t): result = "能用，\(s) 秒，回答：\(t)"
-                        case .failure(let e): result = e.msg
-                        }
-                        running = false
-                    }
-                }.disabled(running)
-            }
-        }
-    }
 }
 
 /// 表格里的「回复」：点开一个小窗口，里面就是卡片上的回复区

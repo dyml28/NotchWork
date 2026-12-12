@@ -23,7 +23,7 @@ enum YzjSnap {
             // 免打扰核对：假设所有有未读的群都开了免打扰（不写名单），看还剩哪些卡片、是否调 AI
             let allMuted = Set(y.convs.filter { $0.type == 2 }.map(\.groupId))
             let r3 = await YzjEngine.round(prev: YzjCache(updated: nil, convs: [], seenAt: [], names: [:], myOpenId: nil, myName: nil),
-                                           muted: allMuted, ai: { p in print("[yzj] 免打扰核对：调了 AI（提示词 \(p.count) 字）"); return await DigestEngine.kiroAI(p) })
+                                           muted: allMuted, ai: { p in print("[yzj] 免打扰核对：调了 AI（提示词 \(p.count) 字）"); return await DigestEngine.liveAI(p) })
             if case .success(let r) = r3 { print("[yzj] 全部群当免打扰：出卡片 \(r.convs.filter { !$0.isHidden }.count) 个（其中免打扰群 \(r.convs.filter { $0.isMuted && !$0.isHidden }.count) 个），忽略 \(r.convs.filter(\.isHidden).count) 个；顶部要处理 \(r.digest?.todo.count ?? -1) 条") } else if case .failure(let f) = r3 { print("[yzj] 免打扰核对失败：\(f)") }
             // 演示：登录过期 + 一张 AI 失败的卡片
             let now = Date(), f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"

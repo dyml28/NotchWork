@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if DigestCLI.requested { DigestCLI.runNow { code in fflush(stdout); exit(code) }; return }
         // 测试用：只开后台入口，不显示小龙（必须配合 NOTCH_HOME 指到测试目录）
         if HubOnly.requested { HubOnly.run(); return }
+        if let m = ProcessInfo.processInfo.environment["NOTCH_RUNTIME_TEST"] { RuntimeTest.run(m) { code in fflush(stdout); exit(code) }; return }
         if let m = ProcessInfo.processInfo.environment["NOTCH_ASSIST_TEST"] { AssistantTest.run(m) { code in fflush(stdout); exit(code) }; return }
         if let m = ProcessInfo.processInfo.environment["NOTCH_DIGEST_TEST"] { DigestTest.run(m) { NSApp.terminate(nil) }; return }
         if let d = ProcessInfo.processInfo.environment["NOTCH_DRAGON_SNAP"] { DragonSnap.run(d) { NSApp.terminate(nil) }; return }
@@ -39,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let p = ProcessInfo.processInfo.environment["NOTCH_PAGE"], let pg = Page(rawValue: p) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.nav.page = pg; self?.openClient(work: nil) }
         }
+        // 找命令用的登录 shell PATH：后台问一次，问到了再刷新一遍工具状态
+        ToolFinder.warmUp { Task { @MainActor in ToolsStore.shared.tick += 1 } }
         // 后台入口：命令行 notchctl 和「助手」页签的小助手都通过它读写桌宠里的数据
         if let e = HubServer.shared.start() { NSLog("后台入口没起来：%@", e) }
         ActionStore.shared.onOpenChat = { [weak self] rid in self?.nav.actionRun = rid; self?.nav.page = .actions; self?.openClient(work: nil) }

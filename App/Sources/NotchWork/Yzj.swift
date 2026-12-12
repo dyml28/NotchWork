@@ -66,7 +66,7 @@ enum YzjIssue: Equatable {
         switch self {
         case .auth: "云之家登录已过期，在终端运行 yzj-cli auth login"
         case .rateLimit: "云之家限流了，这轮跳过，5 分钟后再试"
-        case .missing: "本机没找到 yzj-cli，装好后会自动开始总结"
+        case .missing: "本机没找到 yzj-cli：到「设置 → 外部工具」一键安装，装好后会自动开始总结"
         case .other(let m): "这轮没拉到云之家：" + m
         }
     }
@@ -77,23 +77,8 @@ enum YzjIssue: Equatable {
 enum YzjCLI {
     enum Fail: Error { case auth, rateLimit, missing, other(String) }
 
-    static func path() -> String? {
-        let h = NSHomeDirectory()
-        let fixed = ["\(h)/.hermes/node/bin/yzj-cli", "\(h)/.local/bin/yzj-cli", "/opt/homebrew/bin/yzj-cli", "/usr/local/bin/yzj-cli"]
-        if let p = fixed.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) { return p }
-        return loginShellPath
-    }
-    /// 固定位置都没有时，问一次登录 shell 的 which（GUI 应用拿不到终端的 PATH）
-    private static let loginShellPath: String? = {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        p.arguments = ["-lc", "command -v yzj-cli"]
-        let o = Pipe(); p.standardOutput = o; p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return nil }
-        p.waitUntilExit()
-        let s = String(decoding: o.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        return s.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: s) ? s : nil
-    }()
+    /// 统一的查找：常见安装目录 + 登录 shell 的 PATH
+    static func path() -> String? { ToolFinder.find("yzj-cli") }
 
     /// 只允许这几种子命令
     private static let allowed: Set<String> = ["im group recent", "im message list", "whoami", "contact user get"]
@@ -103,9 +88,7 @@ enum YzjCLI {
         let head = args.prefix(while: { !$0.hasPrefix("-") }).joined(separator: " ")
         guard allowed.contains(head), !args.contains("--yes") else { return .failure(.other("不允许的命令")) }
         // yzj-cli 是 node 脚本：把它所在目录（里面有 node）放进 PATH
-        let dir = (exe as NSString).deletingLastPathComponent
-        var env = ActionProc.env()
-        env["PATH"] = dir + ":" + (env["PATH"] ?? "/usr/bin:/bin")
+        let env = ActionProc.env(forExe: exe)
         let o = await ActionProc.run(exe, args, cwd: NSHomeDirectory(), env: env, timeout: 40)
         if o.timedOut { return .failure(.other("云之家 40 秒没响应")) }
         let outJ = try? JSONSerialization.jsonObject(with: o.out) as? [String: Any]
@@ -241,7 +224,7 @@ enum YzjEngine {
                 let prompt = makePrompt(changed: batch.map { (list[$0.idx], $0.msgs) },
                                         kept: visible.filter { !changedSet.contains($0) }.map { list[$0] },
                                         names: names, me: me, myName: myName)
-                let res = await (ai ?? DigestEngine.kiroAI)(prompt)
+                let res = await (ai ?? DigestEngine.liveAI)(prompt)
                 var parsed: (items: [String: (String, Bool)], digest: YzjDigest?) = ([:], nil)
                 if case .success(let text) = res { parsed = parse(text) }
                 for (k, b) in batch.enumerated() {

@@ -3,7 +3,8 @@ import Foundation
 import UserNotifications
 
 // MARK: - 一键动作：动作卡（每个动作一个小文件）、后台执行、执行记录、AI 找可固化的流程
-// 后台执行一律用 kiro-cli：kiro-cli chat --no-interactive --v2 --trust-tools=<这个动作允许的工具> --output-format stream-json <提示词>
+// 后台执行用设置里选的默认 AI（见 Runtimes.swift：AIPrefs / AIRunner）。工具名单用 Kiro 的工具名，各家换成自己的权限参数：
+// Kiro：kiro-cli chat --no-interactive --v2 --trust-tools=<这个动作允许的工具> --output-format stream-json <提示词>
 // 为什么加 --v2：本机默认引擎 v3 不看 --trust-tools（放开读文件也照样能跑任何命令），v2 才会真的按名单拦。
 
 /// 动作卡里的一个参数：点按钮时填，或者自动取
@@ -105,10 +106,18 @@ struct ActionRun: Codable, Identifiable, Hashable {
     var followUps: Int? = nil
     /// 应用自己存的对话（Kiro 自己的记录读不到时兜底显示）
     var turns: [ActionTurn]? = nil
+    /// 这次用的哪个 AI（AIRuntime 的值）；nil = 老记录，都是 Kiro
+    var ai: String? = nil
     var isRunning: Bool { status == "running" }
     var failed: Bool { status == "failed" }
     var isDone: Bool { done == true }
-    var hasChat: Bool { mode != "script" && (sessionId ?? "").isEmpty == false }
+    var runtime: AIRuntime { AIRuntime(rawValue: ai ?? "") ?? .kiro }
+    /// Kiro 靠对话编号接着聊；别的 AI 把前面的对话带上重问，有内容就能追问
+    var hasChat: Bool {
+        guard mode != "script" else { return false }
+        if runtime == .kiro { return (sessionId ?? "").isEmpty == false }
+        return !(turns ?? []).filter { $0.role == "assistant" }.isEmpty
+    }
 }
 
 struct ActionTurn: Codable, Hashable {
@@ -185,18 +194,23 @@ enum ActionProc {
         var o = Data(), e = Data(), timedOut = false, cancelled = false
     }
 
-    static func kiroPath() -> String? {
-        let h = NSHomeDirectory()
-        return ["\(h)/.local/bin/kiro-cli", "/opt/homebrew/bin/kiro-cli", "/usr/local/bin/kiro-cli"].first { FileManager.default.isExecutableFile(atPath: $0) }
-    }
+    static func kiroPath() -> String? { AIRuntime.kiro.resolve()?.exe }
 
+    /// 子进程的环境：PATH 用统一的查找目录（常见目录 + 登录 shell 的 PATH）
     static func env(_ extra: [String: String] = [:]) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
-        let h = NSHomeDirectory()
-        env["PATH"] = ["\(h)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
+        env["PATH"] = ToolFinder.pathValue()
         env["NO_COLOR"] = "1"
         for (k, v) in extra { env[k] = v }
         return env
+    }
+
+    /// 跑某个命令时用：把它自己所在的目录（node 脚本旁边就是 node）放在 PATH 最前
+    static func env(forExe exe: String, _ extra: [String: String] = [:]) -> [String: String] {
+        var e = env(extra)
+        let dirs = [(exe as NSString).deletingLastPathComponent, (ToolFinder.realPath(exe) as NSString).deletingLastPathComponent]
+        e["PATH"] = ToolFinder.pathValue(first: dirs)
+        return e
     }
 
     /// register：把进程交出去，方便「停止」
@@ -493,20 +507,19 @@ final class ActionStore: ObservableObject {
             else { finish(rid, "ok", String((text.isEmpty ? "脚本跑完了，没有输出" : text).prefix(200)), text, nil) }
             return
         }
-        guard let kiro = ActionProc.kiroPath() else { finish(rid, "failed", "本机没找到 kiro-cli", "", nil); return }
+        guard let rt = AIPrefs.current() else { finish(rid, "failed", AIPrefs.noneMsg, "", nil); return }
+        if let i = runs.firstIndex(where: { $0.id == rid }) { runs[i].ai = rt.rawValue }
         let prompt = Self.wrapper + Self.fill(c.prompt, v)
-        let o = await ActionProc.run(kiro, kiroArgs(tools: c.tools, prompt: prompt), cwd: cwd, env: ActionProc.env(), timeout: 900, register: box.register)
-        let p = ActionProc.parse(o.out)
-        if o.timedOut { finish(rid, "failed", "超过 15 分钟没跑完，已停止", p.text, p.sessionId) }
-        else if procWasStopped(rid) { finish(rid, "failed", "已手动停止", p.text, p.sessionId) }
-        else if let e = p.error { finish(rid, "failed", "kiro 报错：" + e, p.text, p.sessionId) }
-        else if p.status != "success" && p.text.isEmpty {
-            let tail = ActionProc.clean(o.err).split(separator: "\n").suffix(3).joined(separator: "\n")
-            finish(rid, "failed", "没跑成功" + (tail.isEmpty ? "" : "：" + tail), p.text, p.sessionId)
+        let o = await AIRunner.run(rt, prompt, tools: c.tools, cwd: cwd, timeout: 900, register: box.register)
+        if o.timedOut { finish(rid, "failed", "超过 15 分钟没跑完，已停止", o.text, o.sessionId) }
+        else if procWasStopped(rid) { finish(rid, "failed", "已手动停止", o.text, o.sessionId) }
+        else if let e = o.error { finish(rid, "failed", e, o.text, o.sessionId) }
+        else if o.status != "success" && o.text.isEmpty {
+            finish(rid, "failed", "没跑成功" + (o.errTail.isEmpty ? "" : "：" + o.errTail), o.text, o.sessionId)
         } else {
-            let last = p.text.split(separator: "\n").last.map(String.init) ?? ""
+            let last = o.text.split(separator: "\n").last.map(String.init) ?? ""
             let asks = last.hasSuffix("?") || last.hasSuffix("？")
-            finish(rid, asks ? "needsReply" : "ok", String(p.text.prefix(200)), p.text, p.sessionId)
+            finish(rid, asks ? "needsReply" : "ok", String(o.text.prefix(200)), o.text, o.sessionId)
         }
     }
 
@@ -561,34 +574,35 @@ final class ActionStore: ObservableObject {
 
     static let followWrapper = "【桌宠追问】这是后台回答，不要运行 worktrack，不要登记对话跟进。\n\n"
 
-    /// 用 kiro-cli chat --v2 --no-interactive --resume-id <编号> 接着这次对话，工具只放开这个动作允许的
+    /// 接着这次对话问：Kiro 用 --resume-id <编号> 接上（工具只放开这个动作允许的）；
+    /// 别的 AI 没有统一的接续方式，就把应用自己存的前面几轮一起带上重问一次
     func followUp(_ rid: String, _ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, !chatBusy.contains(rid), let r = run(byId: rid), let sid = r.sessionId, !sid.isEmpty else { return }
-        guard let kiro = ActionProc.kiroPath() else { chatError[rid] = "本机没找到 kiro-cli"; return }
+        guard !t.isEmpty, !chatBusy.contains(rid), let r = run(byId: rid), r.hasChat else { return }
+        let rt = r.runtime
+        guard rt.installed else { chatError[rid] = "本机没找到 \(rt.cli)（这次是用 \(rt.label) 跑的），可以到「设置 → 外部工具」安装"; return }
         let tools = cards.first(where: { $0.id == r.cardId })?.tools ?? ["fs_read", "grep", "glob"]
         chatBusy.insert(rid); chatPending[rid] = t; chatError[rid] = nil
-        let args = kiroArgs(tools: tools, prompt: Self.followWrapper + t, resume: sid)
+        let prompt = rt == .kiro ? Self.followWrapper + t : Self.followWrapper + AIRunner.replayPrompt(r.turns ?? [], t)
+        let resume = rt == .kiro ? r.sessionId : nil
         Task {
-            let o = await ActionProc.run(kiro, args, cwd: r.cwd, env: ActionProc.env(), timeout: 900)
-            let p = ActionProc.parse(o.out)
+            let o = await AIRunner.run(rt, prompt, tools: tools, cwd: r.cwd, timeout: 900, resume: resume)
             self.chatBusy.remove(rid); self.chatPending[rid] = nil
             guard let i = self.runs.firstIndex(where: { $0.id == rid }) else { return }
             if o.timedOut { self.chatError[rid] = "超过 15 分钟没回答完，已停止"; return }
-            if let e = p.error { self.chatError[rid] = "kiro 报错：" + e; return }
-            if p.text.isEmpty { self.chatError[rid] = "kiro 没有给出回答" + (o.code != 0 ? "（退出码 \(o.code)）" : ""); return }
+            if let e = o.problem { self.chatError[rid] = e; return }
             var turns = self.runs[i].turns ?? []
             turns.append(ActionTurn(role: "user", text: t, at: Date()))
-            turns.append(ActionTurn(role: "assistant", text: p.text, at: Date()))
+            turns.append(ActionTurn(role: "assistant", text: o.text, at: Date()))
             self.runs[i].turns = turns
             self.runs[i].followUps = (self.runs[i].followUps ?? 0) + 1
-            self.runs[i].fullText = p.text
-            self.runs[i].summary = String(p.text.prefix(200))
-            let last = p.text.split(separator: "\n").last.map(String.init) ?? ""
+            self.runs[i].fullText = o.text
+            self.runs[i].summary = String(o.text.prefix(200))
+            let last = o.text.split(separator: "\n").last.map(String.init) ?? ""
             self.runs[i].status = last.hasSuffix("?") || last.hasSuffix("？") ? "needsReply" : "ok"
             self.runs[i].endedAt = Date()
             self.saveHistory()
-            self.notify("💬 " + self.runs[i].cardName + " 回答了", String(p.text.prefix(140)))
+            self.notify("💬 " + self.runs[i].cardName + " 回答了", String(o.text.prefix(140)))
         }
     }
 
@@ -611,15 +625,13 @@ final class ActionStore: ObservableObject {
         if d.code != 0 {
             endDiscover(error: "整理历史对话失败：" + String(decoding: d.err, as: UTF8.self).suffix(200)); return
         }
-        guard let kiro = ActionProc.kiroPath() else { endDiscover(error: "本机没找到 kiro-cli"); return }
+        guard let rt = AIPrefs.current() else { endDiscover(error: AIPrefs.noneMsg); return }
         let prompt = Self.wrapper + Self.discoverPrompt(digest: digest)
         let box = ProcBox(self, "discover")
-        // 2) 让 kiro 只读地分析：只放开读文件和搜索
-        let o = await ActionProc.run(kiro, kiroArgs(tools: ["fs_read", "grep", "glob"], prompt: prompt), cwd: stateDir, env: ActionProc.env(), timeout: 900, register: box.register)
-        let p = ActionProc.parse(o.out)
-        if o.timedOut { endDiscover(error: "超过 15 分钟没分析完，已停止"); return }
-        if let e = p.error { endDiscover(error: "kiro 报错：" + e); return }
-        if p.text.isEmpty { endDiscover(error: "kiro 没有给出结果" + (o.code != 0 ? "（退出码 \(o.code)）" : "")); return }
+        // 2) 让默认 AI 只读地分析：只放开读文件和搜索
+        let p = await AIRunner.run(rt, prompt, tools: ["fs_read", "grep", "glob"], cwd: stateDir, timeout: 900, register: box.register)
+        if p.timedOut { endDiscover(error: "超过 15 分钟没分析完，已停止"); return }
+        if let e = p.problem { endDiscover(error: e); return }
         guard let res = Self.parseDiscover(p.text) else {
             endDiscover(error: "结果不是预期的格式，开头是：" + String(p.text.prefix(120))); return
         }

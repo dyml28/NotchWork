@@ -1,7 +1,7 @@
 import Foundation
 
-// MARK: - ACP 客户端：和 kiro-cli acp / lingee-cli acp 对话（JSON-RPC 2.0，一行一帧，走标准输入输出）
-// 两个底层走同一套代码，只有启动命令和「系统提示怎么给」不一样（见 AssistBackend）。
+// MARK: - ACP 客户端：和 kiro-cli acp / lingee-cli acp / gemini --acp 等对话（JSON-RPC 2.0，一行一帧，走标准输入输出）
+// 各底层走同一套代码，只有启动命令和「系统提示怎么给」不一样（见 AssistBackend）。
 // 实测（2026-12）：
 //   Kiro 3.10：跑任何 shell 命令前都会发 session/request_permission（带 rawInput.command），选项有 allow_once / allow_always / reject_once；
 //              session/new 不收系统提示，只能放在第一句话前面；另有一堆 _kiro.dev/ 开头的通知，忽略即可。
@@ -9,32 +9,28 @@ import Foundation
 //              请求里没有命令原文，要按 toolCallId 去对之前的 tool_call；选项只有 allow_once / reject_once。
 //              session/new 收 systemPrompt：{"mode":"append","content":[{"type":"text","text":"…"}]}。
 
+/// 「助手」页签能切换的底层：只放原生支持 ACP 的运行环境（不支持的只用于一次性问答，不硬接适配层）。
+/// Kiro、灵基实测过；Gemini、OpenCode、Qwen、Cursor 照官方文档接（2026-12），授权请求按 ACP 标准格式处理。
 enum AssistBackend: String, CaseIterable, Codable, Sendable {
-    case kiro, lingee
-    var label: String { self == .kiro ? "Kiro" : "灵基" }
-
-    /// 启动命令；找不到就返回 nil
-    var command: (exe: String, args: [String])? {
-        let h = NSHomeDirectory()
-        switch self {
-        case .kiro:
-            guard let k = ActionProc.kiroPath() else { return nil }
-            return (k, ["acp"])
-        case .lingee:
-            let c = ["\(h)/.hermes/node/bin/lingee-cli", "\(h)/.local/bin/lingee-cli", "/opt/homebrew/bin/lingee-cli", "/usr/local/bin/lingee-cli"]
-            guard let l = c.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return nil }
-            return (l, ["acp", "--hide-thinking"])
-        }
+    case kiro, lingee, gemini, opencode, qwen, cursor
+    var runtime: AIRuntime { AIRuntime(rawValue: rawValue)! }
+    var label: String { runtime.label }
+    /// 页签上的短名字
+    var shortLabel: String {
+        switch self { case .kiro: "Kiro"; case .lingee: "灵基"; case .gemini: "Gemini"; case .opencode: "OpenCode"; case .qwen: "Qwen"; case .cursor: "Cursor" }
     }
-    /// 系统提示能不能放进 session/new
-    var systemPromptInSession: Bool { self == .lingee }
+    var installed: Bool { runtime.installed }
 
-    static var env: [String: String] {
-        var e = ActionProc.env()
-        let h = NSHomeDirectory()
-        e["PATH"] = "\(h)/.hermes/node/bin:" + (e["PATH"] ?? "/usr/bin:/bin")
-        return e
+    /// 启动命令；找不到就返回 nil。灵基找不到 lingee-cli 时用灵基客户端自带的程序（它的 acp 不带参数）
+    var command: (exe: String, args: [String], fallback: Bool)? {
+        guard let r = runtime.resolve(), let a = runtime.acpArgs else { return nil }
+        return (r.exe, r.fallback ? ["acp"] : a, r.fallback)
     }
+
+    /// 本机装了的（第一个就是默认）
+    static var available: [AssistBackend] { allCases.filter { $0.installed } }
+
+    static var env: [String: String] { ActionProc.env() }
 }
 
 struct ACPError: Error, LocalizedError { var message: String; var errorDescription: String? { message } }
@@ -59,6 +55,9 @@ final class ACPConn: @unchecked Sendable {
     private var buf = Data()
     private var errTail = ""
     private(set) var alive = false
+    /// 系统提示能不能放进 session/new（只有 lingee-cli 支持；其余放在第一句话前面）
+    private(set) var systemPromptInSession = false
+    private var closable = false
 
     /// 会话里的进展（文字片段、工具调用……），在主线程上回调
     var onUpdate: @MainActor (_ session: String, _ update: [String: Any]) -> Void = { _, _ in }
@@ -69,11 +68,13 @@ final class ACPConn: @unchecked Sendable {
     init(_ b: AssistBackend) { backend = b }
 
     func start(cwd: String) throws {
-        guard let c = backend.command else { throw ACPError(message: "本机没找到 \(backend == .kiro ? "kiro-cli" : "lingee-cli")") }
+        guard let c = backend.command else { throw ACPError(message: "本机没找到 \(backend.runtime.cli)：到「设置 → 外部工具」安装，或在上面换一个") }
+        systemPromptInSession = backend == .lingee && !c.fallback
+        closable = backend == .lingee && !c.fallback
         proc.executableURL = URL(fileURLWithPath: c.exe)
         proc.arguments = c.args
         proc.currentDirectoryURL = URL(fileURLWithPath: cwd)
-        proc.environment = AssistBackend.env
+        proc.environment = ActionProc.env(forExe: c.exe)
         proc.standardInput = inPipe; proc.standardOutput = outPipe; proc.standardError = errPipe
         outPipe.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData
@@ -217,7 +218,7 @@ final class ACPConn: @unchecked Sendable {
 
     func newSession(cwd: String, system: String?) async throws -> String {
         var p: [String: Any] = ["cwd": cwd, "mcpServers": [Any]()]
-        if let system, backend.systemPromptInSession {
+        if let system, systemPromptInSession {
             p["systemPrompt"] = ["mode": "append", "content": [["type": "text", "text": system]]]
         }
         let r = try await request("session/new", p, timeout: 120)
@@ -233,9 +234,9 @@ final class ACPConn: @unchecked Sendable {
 
     func cancel(_ sid: String) { notify("session/cancel", ["sessionId": sid]) }
 
-    /// 用完的会话关掉（灵基支持；Kiro 不支持就算了）
+    /// 用完的会话关掉（lingee-cli 支持；别的不支持就算了）
     func close(_ sid: String) {
-        guard backend == .lingee else { return }
+        guard closable else { return }
         Task { _ = try? await self.request("session/close", ["sessionId": sid], timeout: 10) }
     }
 }
