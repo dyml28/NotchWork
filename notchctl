@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""notchctl：在命令行里读写桌宠（个人工作台）里的数据。桌宠要开着。
+
+用法：notchctl [--home 数据目录] <功能> <命令> [--参数 值 ...]
+所有输出都是 JSON：成功 {"ok":true,"result":...}，失败 {"ok":false,"error":{"message":...}}（退出码 1）。
+写操作由桌宠自己执行（和在界面上点按钮走同一段代码），不会直接改数据文件。
+
+功能和命令：
+  todo   list [--refresh]                       AI 待办：Orca 里「需要你」的事项（回复过的也在，replied=true）
+         answer --id 事项 --answer 答案 [--answer 第二个答案 ...] [--index 第几个问题] [--again 已回复过仍要再回复]
+  note   list [--q 关键词] [--limit N]           备忘：列出 / 搜索
+         add --text 内容 | edit --id 编号 --text 新内容 | delete --id 编号
+  conv   list [--all] [--work 分组] [--waiting]  对话：进行中的对话（--waiting 只看等我的）
+         topics [--kind conv|test]              主题卡片（对话 / 待测）
+         tests                                  待测清单
+         tested --id 待测项或对话编号            标成测完了
+         end --id 对话编号                      标结束
+         reply --id 对话编号 --text 内容         回复这条对话
+  run    list | messages --id 会话              进行中：此刻在跑的 AI 会话
+         send --id 会话 --text 内容 | stop --id 会话
+         perms --id 会话 | allow --id 会话 --perm 请求 [--reply once|reject]
+  action list | status --run 执行 | stop --run 执行   动作
+         run --id 动作 [--param 名字=值 ...] [--wait 秒]
+         create --ask 一句话 | create --script 命令 [--name 名称] | create --prompt 提示词 [--name 名称]
+         delete --id 动作
+  yzj    summary [--limit N] | refresh          云之家：最新的未读总结 / 立即刷新一次
+  ping                                          看桌宠在不在
+"""
+import json, os, socket, sys
+
+LIST_KEYS = {"answer", "param"}
+
+
+def parse(argv):
+    home = os.environ.get("NOTCH_HOME") or os.path.expanduser("~/Documents/个人工作台")
+    rest = []
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--home" and i + 1 < len(argv):
+            home = argv[i + 1]; i += 2; continue
+        rest.append(argv[i]); i += 1
+    if not rest or rest[0] in ("-h", "--help", "help"):
+        return home, None, None, {}
+    group = rest[0]
+    cmd = ""
+    i = 1
+    if group != "ping":
+        if len(rest) < 2 or rest[1].startswith("--"):
+            raise SystemExit(out_err("「%s」后面要跟命令，见 notchctl help" % group))
+        cmd = rest[1]; i = 2
+    args = {}
+    while i < len(rest):
+        t = rest[i]
+        if not t.startswith("--"):
+            raise SystemExit(out_err("看不懂参数 %s：参数要写成 --名字 值" % t))
+        k = t[2:]
+        if i + 1 < len(rest) and not rest[i + 1].startswith("--"):
+            v = rest[i + 1]; i += 2
+        else:
+            v = True; i += 1
+        if k in LIST_KEYS:
+            args.setdefault(k, []).append(v)
+        else:
+            args[k] = v
+    return home, group, cmd, args
+
+
+def out_err(msg):
+    print(json.dumps({"ok": False, "error": {"message": msg}}, ensure_ascii=False, indent=1))
+    return 1
+
+
+def main():
+    home, group, cmd, args = parse(sys.argv[1:])
+    if group is None:
+        print(__doc__); return 0
+    hub = os.path.join(home, "hub")
+    try:
+        token = open(os.path.join(hub, "token")).read().strip()
+    except OSError:
+        return out_err("桌宠没开（找不到它的后台入口），先打开桌宠")
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(1260)
+    try:
+        s.connect(os.path.join(hub, "hub.sock"))
+    except OSError:
+        return out_err("连不上桌宠，先确认桌宠开着")
+    req = {"token": token, "group": group, "cmd": cmd, "args": args}
+    s.sendall((json.dumps(req, ensure_ascii=False) + "\n").encode())
+    buf = b""
+    while True:
+        try:
+            d = s.recv(65536)
+        except socket.timeout:
+            return out_err("桌宠太久没回应")
+        if not d:
+            break
+        buf += d
+        if b"\n" in d:
+            break
+    s.close()
+    try:
+        r = json.loads(buf.decode())
+    except ValueError:
+        return out_err("桌宠的回应看不懂")
+    print(json.dumps(r, ensure_ascii=False, indent=1))
+    return 0 if r.get("ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

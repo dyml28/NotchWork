@@ -1,0 +1,274 @@
+import SwiftUI
+
+private let asstPurple = Color(red: 0.49, green: 0.36, blue: 0.96)
+private let asstGreen = Color(red: 0.45, green: 0.85, blue: 0.62)
+private let asstOrange = Color(red: 1, green: 0.75, blue: 0.4)
+private let asstRed = Color(red: 1, green: 0.5, blue: 0.45)
+
+/// AI 写的加粗、行内代码按样式显示，换行原样保留
+func asstMarkdown(_ s: String) -> AttributedString {
+    (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+}
+
+// MARK: - 「助手」页签：顶上切换底层，中间是对话，底下是输入框
+
+struct AssistantTab: View {
+    @ObservedObject var model: NotchModel
+    @ObservedObject var a = AssistantStore.shared
+    @State private var text = ""
+    @State private var confirmClear = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                HStack(spacing: 0) {
+                    ForEach(AssistBackend.allCases, id: \.self) { b in
+                        Button { a.backend = b } label: {
+                            Text(b.label).font(.system(size: FS.small, weight: a.backend == b ? .semibold : .regular))
+                                .padding(.horizontal, 14).padding(.vertical, 4)
+                                .foregroundStyle(a.backend == b ? Color.black : Color(white: 0.65))
+                                .background(a.backend == b ? Color.white : Color.clear, in: Capsule())
+                        }.buttonStyle(.plain)
+                    }
+                }.padding(2).background(Color(white: 0.12), in: Capsule())
+                .disabled(a.busy).opacity(a.busy ? 0.5 : 1)
+                .help(a.busy ? "这一轮跑完才能切换" : "选这个页签用哪个 AI；会记住")
+                if a.busy || !a.statusText.isEmpty {
+                    HStack(spacing: 6) {
+                        if a.busy { ProgressView().controlSize(.small) }
+                        Text(a.statusText).font(.system(size: FS.small)).foregroundStyle(Color(white: 0.6)).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+                if a.busy {
+                    Button("停止") { a.stop() }.buttonStyle(.plain).font(.system(size: FS.button)).foregroundStyle(asstOrange)
+                } else if !a.messages.isEmpty {
+                    Button(confirmClear ? "确定清空？" : "清空") {
+                        if confirmClear { a.clear(); confirmClear = false } else { confirmClear = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { confirmClear = false } }
+                    }.buttonStyle(.plain).font(.system(size: FS.button)).foregroundStyle(confirmClear ? asstRed : Color.secondary)
+                }
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        if a.messages.isEmpty { AsstEmpty { text = $0 } }
+                        ForEach(a.messages) { m in AsstRow(m: m).id(m.id) }
+                        Color.clear.frame(height: 1).id("bottom")
+                    }.padding(.trailing, 4)
+                }
+                .onChange(of: a.messages.count) { _, _ in withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) } }
+                .onChange(of: a.messages.last?.text.count ?? 0) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
+                .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            composer
+        }
+    }
+
+    var composer: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            ZStack(alignment: .topLeading) {
+                ReplyTextField(text: $text, dark: true, onSubmit: submit, onAttach: { _ in })
+                    .frame(height: 58)
+                    .background(Color(white: 0.16), in: RoundedRectangle(cornerRadius: 8))
+                if text.isEmpty {
+                    Text("一句话交代事情，比如「记一条备忘：周五前交周报」。回车发送，Shift+回车换行")
+                        .font(.system(size: FS.body)).foregroundStyle(Color(white: 0.45)).padding(.top, 6).padding(.leading, 6).allowsHitTesting(false)
+                }
+            }
+            Button(action: submit) {
+                Text("发送").font(.system(size: FS.button, weight: .semibold)).frame(width: 58, height: 34)
+                    .foregroundStyle(.white).background(asstPurple.opacity(canSend ? 1 : 0.35), in: RoundedRectangle(cornerRadius: 8))
+            }.buttonStyle(.plain).disabled(!canSend)
+        }
+    }
+    var canSend: Bool { !a.busy && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    func submit() { guard canSend else { return }; a.send(text); text = "" }
+}
+
+/// 还没说过话时：说明 + 几个例子（点一下填进输入框）
+struct AsstEmpty: View {
+    var pick: (String) -> Void
+    let samples = ["我有几条待测？", "记一条备忘：周五前交周报", "哪些对话在等我？", "云之家有什么要我处理的？", "现在有哪些 AI 在跑？", "有哪些动作可以用？"]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("在这里一句话交代事情：总管判断归哪个功能，交给对应的小助手去做，做完在这里汇报。改东西不用你确认，判断不了才会问你。")
+                .font(.system(size: FS.body)).foregroundStyle(Color(white: 0.7)).fixedSize(horizontal: false, vertical: true)
+            FlowChips(items: samples, pick: pick)
+        }.padding(12).background(Color(red: 0.10, green: 0.10, blue: 0.11), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+struct FlowChips: View {
+    var items: [String]
+    var pick: (String) -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(stride(from: 0, to: items.count, by: 2)), id: \.self) { i in
+                HStack(spacing: 6) {
+                    ForEach(items[i..<min(i + 2, items.count)], id: \.self) { s in
+                        Button { pick(s) } label: {
+                            Text(s).font(.system(size: FS.small)).padding(.horizontal, 10).padding(.vertical, 4)
+                                .foregroundStyle(Color(white: 0.85)).background(Color(white: 0.17), in: Capsule())
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 一条消息
+
+struct AsstRow: View {
+    var m: AsstMsg
+    var body: some View {
+        switch m.role {
+        case .user:
+            HStack { Spacer(minLength: 60)
+                Text(m.text).font(.system(size: FS.body)).foregroundStyle(.white).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 8).padding(.horizontal, 12)
+                    .background(asstPurple.opacity(0.85), in: RoundedRectangle(cornerRadius: 12))
+            }
+        case .boss:
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles").font(.system(size: FS.iconSmall)).foregroundStyle(asstPurple)
+                    Text("总管" + (m.backend.flatMap { AssistBackend(rawValue: $0) }.map { " · " + $0.label } ?? ""))
+                        .font(.system(size: FS.small, weight: .semibold)).foregroundStyle(Color(white: 0.6))
+                }
+                Text(m.text.isEmpty ? "…" : asstMarkdown(m.text))
+                    .font(.system(size: FS.body)).foregroundStyle(Color(white: 0.92)).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 8).padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(red: 0.10, green: 0.10, blue: 0.11), in: RoundedRectangle(cornerRadius: 12))
+        case .helper: AsstHelperCard(m: m)
+        case .perm: AsstPermCard(m: m)
+        case .error:
+            Text(m.text).font(.system(size: FS.small)).foregroundStyle(asstRed).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                .padding(.horizontal, 12)
+        }
+    }
+}
+
+/// 小助手：名字 + 状态 + 任务；调了哪些命令可以展开看；下面是交回的结果
+struct AsstHelperCard: View {
+    var m: AsstMsg
+    @State private var open = false
+    var body: some View {
+        let calls = m.calls ?? []
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "person.crop.circle.badge.checkmark").font(.system(size: FS.iconSmall)).foregroundStyle(asstGreen)
+                Text(AssistFiles.names[m.helper ?? ""] ?? (m.helper ?? "小助手")).font(.system(size: FS.small, weight: .semibold)).foregroundStyle(Color(white: 0.85))
+                statusBadge
+                Spacer(minLength: 4)
+                if !calls.isEmpty {
+                    Button { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } } label: {
+                        HStack(spacing: 4) {
+                            Text("调了 \(calls.count) 条命令")
+                            Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 10, weight: .semibold))
+                        }.font(.system(size: FS.small)).foregroundStyle(Color(red: 0.62, green: 0.54, blue: 1))
+                    }.buttonStyle(.plain)
+                }
+            }
+            if let t = m.task, !t.isEmpty {
+                Text("任务：" + t).font(.system(size: FS.small)).foregroundStyle(Color(white: 0.55)).fixedSize(horizontal: false, vertical: true)
+            }
+            if open {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(calls) { c in callRow(c) }
+                }.padding(8).background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: 8))
+            } else if m.status == "running", let last = calls.last {
+                Text("正在跑：" + Self.short(last.command)).font(.system(size: FS.small, design: .monospaced)).foregroundStyle(Color(white: 0.5)).lineLimit(1)
+            }
+            if !m.text.isEmpty && m.status != "running" {
+                Text(asstMarkdown(m.text)).font(.system(size: FS.body)).foregroundStyle(Color(white: m.status == "failed" ? 0.7 : 0.85))
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled).lineLimit(open ? nil : 6)
+            }
+        }
+        .padding(.vertical, 8).padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(red: 0.08, green: 0.11, blue: 0.10), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 2).fill(m.status == "failed" ? asstRed : asstGreen).frame(width: 3).padding(.vertical, 4) }
+    }
+
+    @ViewBuilder var statusBadge: some View {
+        switch m.status {
+        case "running": Badge(text: "在跑", fg: Color(red: 0.56, green: 0.69, blue: 1), bg: Color(red: 0.11, green: 0.17, blue: 0.29), fs: FS.small)
+        case "done": Badge(text: "做完了", fg: asstGreen, bg: Color.green.opacity(0.15), fs: FS.small)
+        case "failed": Badge(text: "没成功", fg: asstRed, bg: Color.red.opacity(0.15), fs: FS.small)
+        default: Badge(text: "已停止", fg: Color(white: 0.7), bg: Color(white: 0.18), fs: FS.small)
+        }
+    }
+
+    /// 命令里那串很长的路径缩成 notchctl
+    static func short(_ c: String) -> String {
+        var s = c.replacingOccurrences(of: HubPaths.cliCommand, with: "notchctl").replacingOccurrences(of: HubPaths.cli, with: "notchctl")
+        s = s.replacingOccurrences(of: "python3 notchctl", with: "notchctl")
+        return s
+    }
+
+    func callRow(_ c: AsstCall) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: c.status == "completed" ? "checkmark.circle" : c.status == "failed" ? "xmark.circle" : "circle.dotted")
+                    .font(.system(size: 12)).foregroundStyle(c.status == "completed" ? asstGreen : c.status == "failed" ? asstRed : Color(white: 0.5))
+                Text(Self.short(c.command)).font(.system(size: 12, design: .monospaced)).foregroundStyle(Color(white: 0.85))
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                Spacer(minLength: 2)
+                if !c.auth.isEmpty { Text(c.auth).font(.system(size: 11)).foregroundStyle(Color(white: 0.5)) }
+            }
+            if !c.output.isEmpty {
+                Text(String(c.output.prefix(400))).font(.system(size: 11, design: .monospaced)).foregroundStyle(Color(white: 0.5))
+                    .lineLimit(5).fixedSize(horizontal: false, vertical: true).textSelection(.enabled).padding(.leading, 18)
+            }
+        }
+    }
+}
+
+/// 确认卡：底层想做我们没自动允许的事
+struct AsstPermCard: View {
+    var m: AsstMsg
+    @ObservedObject var a = AssistantStore.shared
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "hand.raised").font(.system(size: FS.iconSmall)).foregroundStyle(asstOrange)
+                Text(m.text).font(.system(size: FS.small, weight: .semibold)).foregroundStyle(Color(white: 0.85))
+                Spacer()
+                switch m.status {
+                case "allowed": Badge(text: "已允许这一次", fg: asstGreen, bg: Color.green.opacity(0.15), fs: FS.small)
+                case "rejected": Badge(text: "已拒绝", fg: asstRed, bg: Color.red.opacity(0.15), fs: FS.small)
+                case "expired": Badge(text: "已失效", fg: Color(white: 0.6), bg: Color(white: 0.18), fs: FS.small)
+                default: EmptyView()
+                }
+            }
+            Text(AsstHelperCard.short(m.command ?? "")).font(.system(size: 12, design: .monospaced)).foregroundStyle(Color(white: 0.9))
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                .padding(8).frame(maxWidth: .infinity, alignment: .leading).background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: 6))
+            if let r = m.reason, !r.isEmpty {
+                Text(r).font(.system(size: FS.small)).foregroundStyle(Color(white: 0.6)).lineLimit(4).fixedSize(horizontal: false, vertical: true)
+            }
+            if m.status == "pending" {
+                HStack(spacing: 8) {
+                    Button { a.answer(m.id, allow: true) } label: {
+                        Text("允许这一次").font(.system(size: FS.button, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 5)
+                            .foregroundStyle(.white).background(asstPurple, in: RoundedRectangle(cornerRadius: 6))
+                    }.buttonStyle(.plain)
+                    Button { a.answer(m.id, allow: false) } label: {
+                        Text("拒绝").font(.system(size: FS.button)).padding(.horizontal, 12).padding(.vertical, 5)
+                            .foregroundStyle(Color(white: 0.8)).background(Color(white: 0.18), in: RoundedRectangle(cornerRadius: 6))
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(asstOrange.opacity(0.35), lineWidth: 1))
+    }
+}

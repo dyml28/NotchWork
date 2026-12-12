@@ -1,0 +1,81 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    var notch: PetController!
+    var window: NSWindow?
+    let nav = ClientNav()
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        _ = Store.shared
+        // 调试用：NOTCH_SNAP=目录 时只在屏幕外渲染备忘界面、走一遍流程，然后退出
+        if let d = ProcessInfo.processInfo.environment["NOTCH_ICON"] { DragonSnap.runIcon(d) { NSApp.terminate(nil) }; return }
+        // 正式入口：--digest-now 不开界面立即整理一次，跑完退出
+        if DigestCLI.requested { DigestCLI.runNow { code in fflush(stdout); exit(code) }; return }
+        // 测试用：只开后台入口，不显示小龙（必须配合 NOTCH_HOME 指到测试目录）
+        if HubOnly.requested { HubOnly.run(); return }
+        if let m = ProcessInfo.processInfo.environment["NOTCH_ASSIST_TEST"] { AssistantTest.run(m) { code in fflush(stdout); exit(code) }; return }
+        if let m = ProcessInfo.processInfo.environment["NOTCH_DIGEST_TEST"] { DigestTest.run(m) { NSApp.terminate(nil) }; return }
+        if let d = ProcessInfo.processInfo.environment["NOTCH_DRAGON_SNAP"] { DragonSnap.run(d) { NSApp.terminate(nil) }; return }
+        if let d = ProcessInfo.processInfo.environment["NOTCH_QUICK_SNAP"] { QuickNoteSnap.run(d) { NSApp.terminate(nil) }; return }
+        if let d = ProcessInfo.processInfo.environment["NOTCH_SNAP"] { NoteSnap.run(d) { NSApp.terminate(nil) }; return }
+        if ProcessInfo.processInfo.environment["NOTCH_DRAG_TEST"] == "1" { DragTest.run { NSApp.terminate(nil) }; return }
+        if ProcessInfo.processInfo.environment["NOTCH_REPLY_KEYS"] == "1" { ReplyKeysTest.run { NSApp.terminate(nil) }; return }
+        if ProcessInfo.processInfo.environment["NOTCH_REPLY_TEST"] == "1" { ReplyTest.run { NSApp.terminate(nil) }; return }
+        if let d = ProcessInfo.processInfo.environment["NOTCH_REPLY_SNAP"] { ReplySnap.run(d) { NSApp.terminate(nil) }; return }
+        if let d = ProcessInfo.processInfo.environment["NOTCH_TODO_SNAP"] { TodoSnap.run(d) { NSApp.terminate(nil) }; return }
+        if let d = ProcessInfo.processInfo.environment["NOTCH_ACT_SNAP"] { ActionSnap.run(d) { NSApp.terminate(nil) }; return }
+        if let d = ProcessInfo.processInfo.environment["NOTCH_ACTEDIT_SNAP"] { ActionEditSnap.run(d) { NSApp.terminate(nil) }; return }
+        if let d = ProcessInfo.processInfo.environment["NOTCH_ACTGEN_SNAP"] { ActionGenSnap.run(d) { NSApp.terminate(nil) }; return }
+        if let d = ProcessInfo.processInfo.environment["NOTCH_PARAM_SNAP"] { ParamSnap.run(d) { NSApp.terminate(nil) }; return }
+        if let sid = ProcessInfo.processInfo.environment["NOTCH_LINGEE_TEST"] { LingeeTest.run(session: sid, matchId: ProcessInfo.processInfo.environment["NOTCH_LINGEE_MATCH"] ?? "", done: { NSApp.terminate(nil) }); return }
+        if let d = ProcessInfo.processInfo.environment["NOTCH_LINGEE_SNAP"] { LingeeSnap.run(d) { NSApp.terminate(nil) }; return }
+        if let m = ProcessInfo.processInfo.environment["NOTCH_TOPIC_TEST"] { TopicTest.run(m) { NSApp.terminate(nil) }; return }
+        if let d = ProcessInfo.processInfo.environment["NOTCH_YZJ_SNAP"] { YzjSnap.run(d) { NSApp.terminate(nil) }; return }
+        if let d = ProcessInfo.processInfo.environment["NOTCH_RUN_SNAP"] { RunSnap.run(d) { NSApp.terminate(nil) }; return }
+        // 调试用：带 NOTCH_PAGE=页面名 启动时直接打开客户端的这一页，方便截图核对
+        if let p = ProcessInfo.processInfo.environment["NOTCH_PAGE"], let pg = Page(rawValue: p) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.nav.page = pg; self?.openClient(work: nil) }
+        }
+        // 后台入口：命令行 notchctl 和「助手」页签的小助手都通过它读写桌宠里的数据
+        if let e = HubServer.shared.start() { NSLog("后台入口没起来：%@", e) }
+        ActionStore.shared.onOpenChat = { [weak self] rid in self?.nav.actionRun = rid; self?.nav.page = .actions; self?.openClient(work: nil) }
+        TopicStore.shared.start()
+        notch = PetController(onOpenClient: { [weak self] work in self?.openClient(work: work) },
+                              onOpenNotes: { [weak self] in self?.nav.page = .notes; self?.openClient(work: nil) })
+    }
+
+    /// 再次打开 App（比如在访达里双击）时，打开客户端
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openClient(work: nil); return true
+    }
+
+    func openClient(work: String?) {
+        if let w = work { nav.work = w; nav.page = .work }
+        if window == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 660),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            w.title = "个人工作台"
+            w.contentViewController = NSHostingController(rootView: ClientRoot(nav: nav))
+            w.isReleasedWhenClosed = false
+            w.delegate = self
+            w.setFrameAutosaveName("ClientWindow")
+            if w.frame.origin == .zero { w.center() }
+            window = w
+        }
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ n: Notification) { NSApp.setActivationPolicy(.accessory) }
+}
+
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    withExtendedLifetime(delegate) { app.run() }
+}
