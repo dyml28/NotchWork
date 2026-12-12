@@ -6,6 +6,7 @@ struct TabButton: View {
     var title: String
     var icon: String
     var badge: Int = 0
+    var badgeColor: Color = Pal.red
     var on: Bool
     var act: () -> Void
     @State private var hover = false
@@ -14,7 +15,7 @@ struct TabButton: View {
             HStack(spacing: 6) {
                 Image(systemName: icon).font(.system(size: FS.icon, weight: on ? .semibold : .regular))
                     .overlay(alignment: .topTrailing) {
-                        if badge > 0 { CountBadge(n: badge).fixedSize().offset(x: 10, y: -9) }
+                        if badge > 0 { CountBadge(n: badge, color: badgeColor).fixedSize().offset(x: 10, y: -9) }
                     }
                     .padding(.trailing, badge > 0 ? 6 : 0)
                 Text(title).font(.system(size: 15, weight: on ? .semibold : .regular)).lineLimit(1).fixedSize()
@@ -55,14 +56,15 @@ struct NotchExpanded: View {
                 Button("打开客户端") { model.set(false); if model.tab == 1 { model.onOpenNotes() } else { model.onOpenClient(model.focus) } }.buttonStyle(.plain).foregroundStyle(.secondary)
                 Button("收起") { model.set(false) }.buttonStyle(.plain).foregroundStyle(.secondary)
             }.font(.system(size: FS.button)).lineLimit(1).fixedSize(horizontal: false, vertical: true)
-            // 页签栏：浅色圆角底槽，七个页签平分宽度；「助手」放最前面
+            // 页签栏：浅色圆角底槽，六个页签平分宽度；「助手」放最前面。
+            // 「动作」页签已隐藏（代码和数据都留着，把 NotchModel.actionsTabVisible 改回 true 就恢复）；进行中的任务数用绿色圆点显示
             HStack(spacing: 2) {
                 TabButton(title: "助手", icon: "sparkles", badge: 0, on: model.tab == 6) { model.tab = 6 }
                 TabButton(title: "AI 待办", icon: "bell", badge: todo.badge, on: model.tab == 2) { model.tab = 2 }
                 TabButton(title: "备忘 \(store.notes.count)", icon: "note.text", on: model.tab == 1) { model.tab = 1 }
                 TabButton(title: "对话 \(open.count)", icon: "bubble.left.and.bubble.right", on: model.tab == 0) { model.tab = 0 }
-                TabButton(title: "进行中", icon: "bolt", badge: run.count, on: model.tab == 3) { model.tab = 3 }
-                TabButton(title: "动作", icon: "play.rectangle", badge: act.runningCount, on: model.tab == 4) { model.tab = 4 }
+                TabButton(title: "进行中", icon: "bolt", badge: run.count, badgeColor: Pal.green, on: model.tab == 3) { model.tab = 3 }
+                if NotchModel.actionsTabVisible { TabButton(title: "动作", icon: "play.rectangle", badge: act.runningCount, on: model.tab == 4) { model.tab = 4 } }
                 TabButton(title: "云之家", icon: "message", badge: yzj.atMeCount, on: model.tab == 5) { model.tab = 5 }
             }
             .padding(3)

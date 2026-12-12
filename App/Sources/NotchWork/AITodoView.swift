@@ -10,11 +10,12 @@ private let okGreen = Color(red: 0.45, green: 0.85, blue: 0.62)
 /// 数字角标（页签名旁、小龙上共用同一个数）
 struct CountBadge: View {
     var n: Int
+    var color: Color = Pal.red
     var body: some View {
         Text(n > 99 ? "99+" : "\(n)")
             .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
             .padding(.horizontal, 5).frame(minWidth: 16, minHeight: 16)
-            .background(Pal.red, in: Capsule())
+            .background(color, in: Capsule())
     }
 }
 
