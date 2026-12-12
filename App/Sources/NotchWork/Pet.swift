@@ -15,10 +15,10 @@ final class NotchModel: ObservableObject {
     /// 对话页签里的小分段：0 = 对话，1 = 待测
     @Published var convSub = 0
     @Published var folded: Set<String> = []
-    /// 编号：0 = 对话，1 = 备忘，2 = AI 待办，3 = 进行中，4 = 一键动作，5 = 云之家，6 = 助手（页签显示顺序见 PopupView：助手、AI 待办、备忘、对话、进行中、云之家）
+    /// 编号：0 = 对话，1 = 备忘，2 = AI 待办，3 = 进行中，4 = 一键动作，5 = 云之家，6 = 助手（页签显示顺序见 PopupView：助手、AI 待办、备忘、对话、动作、云之家）
     @Published var tab = 2   // 默认打开 AI 待办；之后记住上次所选
-    /// 「动作」页签是否显示。现在隐藏：代码、动作卡和执行记录都留着，改回 true 就恢复入口
-    static let actionsTabVisible = false
+    /// 「进行中」页签是否显示。现在隐藏：代码和读数据都留着（小龙尾尖绿珠照常数），改回 true 就恢复入口
+    static let runningTabVisible = false
     /// 页签隐藏时，停在它上面的要回落到的页签（AI 待办）
     static let fallbackTab = 2
     /// 每次弹窗打开加 1，让输入框拿到光标
@@ -133,8 +133,8 @@ final class PetController {
         dragon.onDragStart = { [weak self] in self?.setOpen(false) }
         dragon.onDragEnd = { [weak self] in self?.savePosition(); self?.updateFacing() }
         model.$tab.removeDuplicates().sink { [weak self] t in
-            // 「动作」页签隐藏了：不管从哪来的（调试参数、旧状态），停在它上面的都回落到 AI 待办
-            if t == 4 && !NotchModel.actionsTabVisible { DispatchQueue.main.async { self?.model.tab = NotchModel.fallbackTab }; return }
+            // 「进行中」页签隐藏了：不管从哪来的（调试参数、旧状态），停在它上面的都回落到 AI 待办
+            if t == 3 && !NotchModel.runningTabVisible { DispatchQueue.main.async { self?.model.tab = NotchModel.fallbackTab }; return }
             if t == 2 { DispatchQueue.main.async { AITodoStore.shared.refresh() } }
             if t == 3 { DispatchQueue.main.async { RunningStore.shared.refresh() } }
             if t == 4 { DispatchQueue.main.async { ActionStore.shared.reload() } }
