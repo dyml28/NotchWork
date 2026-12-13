@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // 测试用：只开后台入口，不显示小龙（必须配合 NOTCH_HOME 指到测试目录）
         if HubOnly.requested { HubOnly.run(); return }
         if let m = ProcessInfo.processInfo.environment["NOTCH_RUNTIME_TEST"] { RuntimeTest.run(m) { code in fflush(stdout); exit(code) }; return }
+        if let m = ProcessInfo.processInfo.environment["NOTCH_CREW_TEST"] { CrewTest.run(m) { code in fflush(stdout); exit(code) }; return }
         if let m = ProcessInfo.processInfo.environment["NOTCH_ASSIST_TEST"] { AssistantTest.run(m) { code in fflush(stdout); exit(code) }; return }
         if let m = ProcessInfo.processInfo.environment["NOTCH_DIGEST_TEST"] { DigestTest.run(m) { NSApp.terminate(nil) }; return }
         if let d = ProcessInfo.processInfo.environment["NOTCH_DRAGON_SNAP"] { DragonSnap.run(d) { NSApp.terminate(nil) }; return }

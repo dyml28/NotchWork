@@ -88,6 +88,7 @@ struct NotchExpanded: View {
                 else if d.hasPrefix("actedit:") { ActionEditView(cardId: String(d.dropFirst(8)), model: model, store: act).id(d) }
                 else if d.hasPrefix("actcand:") { CandidateEditView(candId: String(d.dropFirst(8)), model: model, store: act).id(d) }
                 else if d == "digest" { DigestDetailView(model: model) }
+                else if d == "crew" { CrewPage(model: model) }
                 else if d.hasPrefix("todo:") { TodoDetailView(itemId: String(d.dropFirst(5)), model: model, todo: todo) }
                 else { NoteDetail(id: d, model: model, store: store).id(d) }
             }
@@ -103,6 +104,7 @@ struct NotchExpanded: View {
                 chip("对话 \(open.count)", on: model.convSub == 0) { model.convSub = 0 }
                 chip("待测 \(pendingStore.items.count)", on: model.convSub == 1, badge: pendingStore.overdue) { model.convSub = 1 }
                 Spacer(minLength: 8)
+                CrewEntry { withAnimation(.easeOut(duration: 0.15)) { model.detail = "crew" } }
                 // 主题卡片 / 逐条 切换
                 HStack(spacing: 0) {
                     viewSwitch("主题卡片", "square.stack", on: topicMode) { topicMode = true }

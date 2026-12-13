@@ -414,7 +414,11 @@ enum Hub {
             let s = rs.state(c.id)
             switch s?.phase {
             case .failed?: throw HubError(message: s?.error ?? "发送失败")
-            case .running?: return ["sent": true, "message": "已发出，Kiro 正在后台回答，回答会显示在这条对话的卡片里"]
+            case .running?:
+                switch info.route {
+                case .crew, .crewFresh: return ["sent": true, "message": "已发到 Kiro Crew，正在后台回答，回答会显示在这条对话的卡片里"]
+                default: return ["sent": true, "message": "已发出，Kiro 正在后台回答，回答会显示在这条对话的卡片里"]
+                }
             case .sentLingee?: return ["sent": true, "message": "已发到灵基里的这个会话" + ((s?.answer ?? "").isEmpty ? "" : "（\(s!.answer)）")]
             default: return ["sent": true, "message": "已发到 Orca 里的原聊天"]
             }

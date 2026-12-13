@@ -197,7 +197,7 @@ enum ReplySnap {
         let f = demoConv("f", "每日巡检任务", "看巡检结果")
         Store.shared.mutate { $0.conversations = [a, b, c, d, e, f]; $0.works = [Work(name: "演示工作", createdAt: nowString())] }
         rs.routeOverride = [a.id: .kiro(session: a.session, cwd: "/tmp"), b.id: .kiro(session: b.session, cwd: "/tmp"), c.id: .kiro(session: c.session, cwd: "/tmp"),
-                            d.id: .orca(chat: "demo-chat"), e.id: .kiro(session: e.session, cwd: "/tmp"), f.id: .none(reason: "这是 Kiro Crew 里的对话，暂不支持在桌宠里回复")]
+                            d.id: .orca(chat: "demo-chat"), e.id: .kiro(session: e.session, cwd: "/tmp"), f.id: .crew(slot: "chat-demo-1", cwd: "/tmp")]
         rs.runningOverride = [e.id]
         func swatch(_ c: NSColor, _ w: CGFloat = 160, _ h: CGFloat = 100) -> ReplyAttachment? {
             ReplyFiles.attachment(image: NSImage(size: NSSize(width: w, height: h), flipped: false) { r in c.setFill(); r.fill(); NSColor.white.setFill(); NSBezierPath(rect: r.insetBy(dx: 20, dy: 30)).fill(); return true })
