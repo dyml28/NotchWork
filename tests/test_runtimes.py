@@ -29,7 +29,7 @@ def run(mode, extra=None, timeout=600):
 
 def main():
     subprocess.run(["swift", "build"], cwd=os.path.join(ROOT, "App"), check=True, capture_output=True)
-    codes = [run("unit")]
+    codes = [run("unit"), run("popup")]
     if "--install" in sys.argv:
         prefix = tempfile.mkdtemp(prefix="nw-rt-prefix-", dir="/tmp")
         try:

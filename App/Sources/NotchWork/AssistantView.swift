@@ -17,17 +17,17 @@ struct AssistantTab: View {
     @ObservedObject var a = AssistantStore.shared
     @ObservedObject var tools = ToolsStore.shared
     @State private var text = ""
-    /// 页签上显示的：本机装了的，加上当前选着的（哪怕没装，免得看不出在用谁）
+    /// 页签上只显示本机装好的（完整列表和安装在客户端「设置 → 外部工具」里）
     var shown: [AssistBackend] {
         _ = tools.tick
-        let av = AssistBackend.available
-        return av.contains(a.backend) ? av : [a.backend] + av
+        return AssistBackend.available
     }
     @State private var confirmClear = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
+                if !shown.isEmpty {
                 HStack(spacing: 0) {
                     ForEach(shown, id: \.self) { b in
                         Button { a.backend = b } label: {
@@ -39,7 +39,8 @@ struct AssistantTab: View {
                     }
                 }.padding(2).background(Color(white: 0.12), in: Capsule())
                 .disabled(a.busy).opacity(a.busy ? 0.5 : 1)
-                .help(a.busy ? "这一轮跑完才能切换" : "选这个页签用哪个 AI；会记住")
+                .help(a.busy ? "这一轮跑完才能切换" : "选这个页签用哪个 AI；会记住。只列本机装好的，要装别的到设置里")
+                }
                 if a.busy || !a.statusText.isEmpty {
                     HStack(spacing: 6) {
                         if a.busy { ProgressView().controlSize(.small) }
@@ -56,15 +57,20 @@ struct AssistantTab: View {
                     }.buttonStyle(.plain).font(.system(size: FS.button)).foregroundStyle(confirmClear ? asstRed : Color.secondary)
                 }
             }
+            if shown.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("本机还没装能用在这里的 AI。到设置里挑一个一键安装，装好后这里马上就能用。")
+                        .font(.system(size: FS.body)).foregroundStyle(asstOrange).fixedSize(horizontal: false, vertical: true)
+                    Button { model.set(false); OpenSettings.post() } label: {
+                        Text("打开设置 → 外部工具").font(.system(size: FS.small, weight: .semibold))
+                            .padding(.horizontal, 12).padding(.vertical, 5)
+                            .foregroundStyle(.white).background(asstPurple, in: Capsule())
+                    }.buttonStyle(.plain)
+                }
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        if !a.backend.installed {
-                            Text(AssistBackend.available.isEmpty
-                                 ? "本机还没装能接助手的 AI（Kiro、灵基、Gemini CLI、OpenCode、Qwen Code、Cursor CLI 任一个都行）。到「设置 → 外部工具」一键安装。"
-                                 : "本机没找到 \(a.backend.runtime.cli)，在上面换一个，或到「设置 → 外部工具」安装。")
-                                .font(.system(size: FS.body)).foregroundStyle(asstOrange).fixedSize(horizontal: false, vertical: true)
-                        }
                         if a.messages.isEmpty { AsstEmpty { text = $0 } }
                         ForEach(a.messages) { m in AsstRow(m: m).id(m.id) }
                         Color.clear.frame(height: 1).id("bottom")
@@ -76,7 +82,13 @@ struct AssistantTab: View {
             }
             composer
         }
-        .onAppear { if !a.backend.installed, !a.busy, let f = AssistBackend.available.first { a.backend = f } }
+        .onAppear { pickInstalled() }
+        .onChange(of: tools.tick) { _, _ in pickInstalled() }
+    }
+
+    /// 选着的没装（或刚被卸掉）：换成本机第一个装好的
+    func pickInstalled() {
+        if !a.backend.installed, !a.busy, let f = AssistBackend.available.first { a.backend = f }
     }
 
     var composer: some View {
@@ -96,7 +108,7 @@ struct AssistantTab: View {
             }.buttonStyle(.plain).disabled(!canSend)
         }
     }
-    var canSend: Bool { !a.busy && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSend: Bool { !shown.isEmpty && !a.busy && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     func submit() { guard canSend else { return }; a.send(text); text = "" }
 }
 

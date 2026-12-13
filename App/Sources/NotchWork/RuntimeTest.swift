@@ -8,6 +8,8 @@ import SwiftUI
 ///            另外只看官方安装脚本的地址能不能打开（不执行）。
 ///   real：本机装了的每个 AI 真跑一次「读文件」的只读问答，打印结果（没登录之类只报告，不算失败）。
 ///   acp：本机装了的、支持 ACP 的每个底层只做握手（initialize + session/new），不发问题。
+///   popup：弹窗的助手页签只列本机装好的：先一个都没装（提示 + 打开设置的入口），再假装在设置里装好两个，看列表马上出现它们；
+///          设了 NOTCH_RUNTIME_SNAP=目录 时把两种样子渲染成图。
 ///   snap：把设置页的「默认 AI」「外部工具」渲染成图（NOTCH_RUNTIME_SNAP=目录），含安装中、失败的样子。
 @MainActor
 enum RuntimeTest {
@@ -30,6 +32,7 @@ enum RuntimeTest {
             case "real": await real(home)
             case "acp": await acp(home)
             case "snap": await snap(env["NOTCH_RUNTIME_SNAP"] ?? home); done(0); return
+            case "popup": await popup(home, env["NOTCH_RUNTIME_SNAP"] ?? home)   // 要真渲染一次页签才会自动换
             default: print("[runtime] 不认识的模式 \(mode)"); done(2); return
             }
             print(fails == 0 ? "[runtime] 全部通过" : "[runtime] \(fails) 项没通过")
@@ -271,6 +274,48 @@ enum RuntimeTest {
             }
             conn.stop()
         }
+    }
+
+    // MARK: popup
+
+    static func shotPopup(_ dir: String?, _ name: String) async {
+        guard let dir else { return }
+        let m = NotchModel(); m.tab = 6
+        let w: CGFloat = 440, h: CGFloat = 420
+        let win = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: w, height: h), styleMask: [.borderless], backing: .buffered, defer: false)
+        win.appearance = NSAppearance(named: .darkAqua)
+        let host = NSHostingView(rootView: NotchExpanded(model: m, store: Store.shared).frame(width: w, height: h)
+            .background(Color(red: 0.07, green: 0.06, blue: 0.10)).environment(\.colorScheme, .dark))
+        win.contentView = host; win.alphaValue = 0; win.orderFront(nil)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        host.layoutSubtreeIfNeeded()
+        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: (dir as NSString).appendingPathComponent(name)))
+            print("[runtime] 截图：\(name)")
+        }
+        win.orderOut(nil)
+    }
+
+    static func popup(_ home: String, _ snapDir: String?) async {
+        let bin = home + "/fakebin-popup", apps = home + "/Apps-popup"
+        try? FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(atPath: apps, withIntermediateDirectories: true)
+        AIRuntime.appsRoot = apps
+        ToolFinder.setTestDirs([bin], only: true)
+        let a = AssistantStore.shared
+        a.backend = .kiro
+        print("[runtime] 一个都没装")
+        check("弹窗可切换的列表为空", AssistBackend.available.isEmpty)
+        await shotPopup(snapDir, "popup-none.png")
+        print("[runtime] 在设置里装好了 OpenCode 和 Claude Code（Claude 不支持助手）")
+        fake(bin, "opencode"); fake(bin, "claude")
+        ToolFinder.clearCache(); ToolsStore.shared.tick += 1   // 和设置里装完时一样
+        check("弹窗列表马上出现装好的 OpenCode，不出现不支持助手的 Claude、没装的 Kiro", AssistBackend.available == [.opencode], "\(AssistBackend.available)")
+        await shotPopup(snapDir, "popup-after.png")
+        check("原来选着的 Kiro 没装：自动换成装好的 OpenCode", a.backend == .opencode, a.backend.rawValue)
+        AIRuntime.appsRoot = "/Applications"
+        ToolFinder.setTestDirs([])
     }
 
     // MARK: snap

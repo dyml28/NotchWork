@@ -44,6 +44,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ToolFinder.warmUp { Task { @MainActor in ToolsStore.shared.tick += 1 } }
         // 后台入口：命令行 notchctl 和「助手」页签的小助手都通过它读写桌宠里的数据
         if let e = HubServer.shared.start() { NSLog("后台入口没起来：%@", e) }
+        NotificationCenter.default.addObserver(forName: .openSettings, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { guard let self else { return }; self.nav.page = .settings; self.openClient(work: nil) }
+        }
         ActionStore.shared.onOpenChat = { [weak self] rid in self?.nav.actionRun = rid; self?.nav.page = .actions; self?.openClient(work: nil) }
         TopicStore.shared.start()
         notch = PetController(onOpenClient: { [weak self] work in self?.openClient(work: work) },

@@ -6,6 +6,12 @@ import SwiftUI
 extension Notification.Name {
     static let petVisibilityChanged = Notification.Name("petVisibilityChanged")
     static let petResetPosition = Notification.Name("petResetPosition")
+    static let openSettings = Notification.Name("openSettings")
+}
+
+/// 从弹窗里打开客户端窗口的「设置」页（装工具在那里）
+enum OpenSettings {
+    @MainActor static func post() { NotificationCenter.default.post(name: .openSettings, object: nil) }
 }
 
 /// 弹窗里的工作台共用的状态
