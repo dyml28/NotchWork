@@ -275,12 +275,10 @@ enum CrewCLI {
 
     // MARK: 重新打开、在界面里打开
 
-    /// 把一个在界面里关掉的会话从历史里重新打开（就是 Kiro Crew「历史 → 打开」用的那个接口）。
-    /// 凭证用 kirocrew token 现取一个两分钟有效的，用完即弃，不落盘、不打日志。成功返回 nil，否则返回原因
-    @discardableResult
-    static func reopen(_ slot: String) -> String? {
+    /// 调 Kiro Crew 本机接口（就是它自己界面用的那些）。凭证用 kirocrew token 现取一个两分钟有效的，用完即弃，不落盘、不打日志。
+    /// 成功返回 nil，否则返回原因
+    static func api(_ method: String, _ path: String, _ body: [String: Any]) -> String? {
         guard let exe = exe() else { return notInstalled }
-        guard slot.range(of: #"^[A-Za-z0-9_.:\-]{1,128}$"#, options: .regularExpression) != nil else { return "会话位置不合法" }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = ["token", "--ttl", "2m"]
@@ -297,25 +295,46 @@ enum CrewCLI {
               let host = comps.host, let port = comps.port else { return "Kiro Crew 没在运行" }
         var u = URLComponents()
         u.scheme = "http"; u.host = host; u.port = port
-        u.percentEncodedPath = "/api/chat/slots/" + (slot.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "_.-"))) ?? slot) + "/resume"
+        u.percentEncodedPath = path
         u.queryItems = [URLQueryItem(name: "token", value: token)]
         guard let url = u.url else { return "地址不对" }
         var req = URLRequest(url: url, timeoutInterval: 60)
-        req.httpMethod = "POST"
+        req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = Data("{}".utf8)
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         let sem = DispatchSemaphore(value: 0)
-        final class Box: @unchecked Sendable { var code = 0; var body = "" }
+        final class Box: @unchecked Sendable { var code = 0 }
         let b = Box()
-        URLSession.shared.dataTask(with: req) { d, r, _ in
+        URLSession.shared.dataTask(with: req) { _, r, _ in
             b.code = (r as? HTTPURLResponse)?.statusCode ?? 0
-            b.body = String(decoding: (d ?? Data()).prefix(300), as: UTF8.self)
             sem.signal()
         }.resume()
         _ = sem.wait(timeout: .now() + 65)
         if b.code == 200 { return nil }
-        return b.code == 0 ? "Kiro Crew 没响应" : "Kiro Crew 没让重新打开（\(b.code)）"
+        return b.code == 0 ? "Kiro Crew 没响应" : "Kiro Crew 没接受（\(b.code)）"
     }
+
+    static func slotPath(_ slot: String, _ tail: String) -> String? {
+        guard slot.range(of: #"^[A-Za-z0-9_.:\-]{1,128}$"#, options: .regularExpression) != nil else { return nil }
+        return "/api/chat/slots/" + (slot.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "_.-"))) ?? slot) + tail
+    }
+
+    /// 把一个在界面里关掉的会话从历史里重新打开（就是 Kiro Crew「历史 → 打开」用的那个接口）
+    @discardableResult
+    static func reopen(_ slot: String) -> String? {
+        guard let p = slotPath(slot, "/resume") else { return "会话位置不合法" }
+        return api("POST", p, [:])
+    }
+
+    /// 给桌宠新开的会话起名：命令行开的会话默认叫「headless 时间」，在 Kiro Crew 侧栏里认不出来，改成要办的事
+    @discardableResult
+    static func rename(_ slot: String, _ title: String) -> String? {
+        guard let p = slotPath(slot, "/title") else { return "会话位置不合法" }
+        let t = title.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+        return api("PATCH", p, ["title": String(t.prefix(40))])
+    }
+
+    static func title(forTask t: String) -> String { "桌宠：" + t }
 
     /// 在 Kiro Crew 桌面应用里打开这个会话
     static func open(_ slot: String) {
@@ -453,6 +472,10 @@ final class CrewStore: ObservableObject {
                 Task { @MainActor in CrewStore.shared.update(id) { r in if !p.isEmpty { r.progress = p }; if r.slot.isEmpty { r.slot = s } } }
             }, register: { p in Task { @MainActor in CrewStore.shared.procs[id] = p } })
             self.procs[id] = nil
+            if slot == nil, !o.slot.isEmpty {
+                let s = o.slot, t = CrewCLI.title(forTask: seed)
+                _ = await CrewCLI.bg { CrewCLI.rename(s, t) }
+            }
             let wasCancelled = self.cancelled.remove(id) != nil
             self.update(id) { r in
                 if !o.slot.isEmpty { r.slot = o.slot }

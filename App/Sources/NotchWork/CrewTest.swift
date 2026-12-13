@@ -17,6 +17,8 @@ enum CrewTest {
         if mode == "live" { Task { done(await live()) }; return }
         if mode.hasPrefix("again:") { Task { done(await again(String(mode.dropFirst(6)))) }; return }
         if mode == "asked" { Task { done(await asked()) }; return }
+        if mode.hasPrefix("rename:") { let sl = String(mode.dropFirst(7)); Task { let e = await CrewCLI.bg { CrewCLI.rename(sl, CrewCLI.title(forTask: "【桌宠测试】请只回复 OK")) }; line("改名：" + (e ?? "成功")); done(e == nil ? 0 : 1) }; return }
+        if mode.hasPrefix("keep:") { Task { done(await keep(String(mode.dropFirst(5)))) }; return }
         if mode.hasPrefix("cards:") { cards(String(mode.dropFirst(6))) { done(0) }; return }
         if mode.hasPrefix("real:") { Task { done(await real(String(mode.dropFirst(5)))) }; return }
         if mode.hasPrefix("snap:") { snap(String(mode.dropFirst(5))) { done(0) }; return }
@@ -204,6 +206,21 @@ enum CrewTest {
             UserDefaults.standard.removeObject(forKey: "topicMode")
             done()
         }
+    }
+
+    /// 走「＋ Kiro Crew」的代码路径新开一个会话、再接着说一轮，测完不删（给主人在 Kiro Crew 里看）
+    static func keep(_ cwd: String) async -> Int32 {
+        let cs = CrewStore.shared
+        cs.setDemo([])
+        if let e = cs.start(task: "【桌宠测试】请只回复 OK", cwd: cwd) { line("开不了：" + e); return 1 }
+        guard let id = cs.runs.first?.id, let r1 = await waitRun(id) else { return 1 }
+        line("第一轮：\(r1.last?.phase ?? "?") 会话=\(r1.slot) 回答=\(r1.last?.answer ?? "") 错误=\(r1.last?.error ?? "")")
+        guard r1.last?.phase == "done" else { return 1 }
+        cs.reply(id, "请只回复 OK2")
+        guard let r2 = await waitRun(id) else { return 1 }
+        line("第二轮：\(r2.last?.phase ?? "?") 回答=\(r2.last?.answer ?? "") 错误=\(r2.last?.error ?? "")")
+        line("会话位置：\(r2.slot)")
+        return r2.last?.phase == "done" ? 0 : 1
     }
 
     static func shotAsync(_ view: AnyView, _ w: CGFloat, _ h: CGFloat, _ path: String, dark: Bool = true) async {

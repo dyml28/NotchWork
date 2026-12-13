@@ -348,6 +348,10 @@ final class ReplyStore: ObservableObject {
                 }
             }, register: box.register)
             self.procs[id] = nil
+            if slot == nil, !o.slot.isEmpty {
+                let s = o.slot, t = CrewCLI.title(forTask: "接着「" + title + "」")
+                _ = await CrewCLI.bg { CrewCLI.rename(s, t) }
+            }
             let wasCancelled = self.cancelled.remove(id) != nil
             var st = ReplyState(phase: .done, sent: shown, answer: o.answer, slot: o.slot.isEmpty ? slot : o.slot, note: note)
             if wasCancelled { st.phase = .failed; st.error = "已取消" }
