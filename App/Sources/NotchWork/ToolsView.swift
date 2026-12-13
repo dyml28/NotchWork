@@ -10,13 +10,13 @@ struct DefaultAISection: View {
     var body: some View {
         let _ = tools.tick
         let inst = AIRuntime.allCases.filter { $0.installed }
-        let auto = inst.first
+        let auto = inst.first { !HealthCache.unusable($0) } ?? inst.first
         Section("默认 AI（后台问答用哪个）") {
             Picker("用哪个", selection: $pick) {
-                Text("自动：" + (auto.map { "本机第一个装了的（现在是 \($0.label)）" } ?? "本机还没有")).tag("")
+                Text("自动：" + (auto.map { "本机第一个能用的（现在是 \($0.label)）" } ?? "本机还没有")).tag("")
                 ForEach(AIRuntime.allCases) { rt in
                     if inst.contains(rt) || pick == rt.rawValue {
-                        Text(rt.label + (inst.contains(rt) ? "" : "（没装）")).tag(rt.rawValue)
+                        Text(rt.label + (!inst.contains(rt) ? "（没装）" : HealthCache.unusable(rt) ? "（已装，不可用）" : "")).tag(rt.rawValue)
                     }
                 }
             }
@@ -26,6 +26,8 @@ struct DefaultAISection: View {
                     .font(.caption).foregroundStyle(Pal.orange)
             } else if let c = AIRuntime(rawValue: pick), !c.installed {
                 Text("选的 \(c.label) 没装，暂时用 \(auto?.label ?? "")。").font(.caption).foregroundStyle(Pal.orange)
+            } else if let c = AIRuntime(rawValue: pick), let h = HealthCache.get(c), h.state == .unusable {
+                Text("选的 \(c.label) 现在不可用：\(h.reason)").font(.caption).foregroundStyle(Pal.orange)
             } else {
                 Text("一键动作、新建动作时判断怎么做、找可固化的流程、每晚整合、主题卡片、云之家总结都用它。「助手」页签在页签上单独选；回复 Kiro 对话固定用 Kiro。")
                     .font(.caption).foregroundStyle(.secondary)
@@ -99,6 +101,10 @@ struct ToolRow: View {
     var body: some View {
         let st = store.status[tool.id]
         let job = store.jobs[tool.id]
+        let _ = store.tick
+        let health = tool.runtime.flatMap { HealthCache.get($0) }
+        let unusable = st?.installed == true && health?.state == .unusable
+        let checkingHealth = tool.runtime.map { store.healthChecking.contains($0) } ?? false
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -112,12 +118,21 @@ struct ToolRow: View {
                     if let st, st.installed {
                         Text((st.version.map { "版本 \($0) · " } ?? "") + (st.path ?? "")).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(2)
                         if !st.note.isEmpty { Text(st.note).font(.caption).foregroundStyle(Pal.orange) }
+                        if unusable, let h = health {
+                            Text("不可用：" + h.reason).font(.caption).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        }
+                        if checkingHealth { Text("正在检测能不能用…").font(.caption).foregroundStyle(.secondary) }
                     }
                     if !tryMsg.isEmpty { Text(tryMsg).font(.caption).foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled) }
                 }
                 Spacer()
                 if st == nil {
                     EmptyView()
+                } else if st!.installed && unusable {
+                    Badge(text: "已装，不可用", fg: Pal.orange, bg: Pal.orange.opacity(0.12))
+                    if let rt = tool.runtime {
+                        Button("重新检测") { store.checkHealth(force: true, only: [rt]) }.disabled(checkingHealth)
+                    }
                 } else if st!.installed {
                     Badge(text: "已装", fg: Pal.green, bg: Pal.green.opacity(0.12))
                 } else {

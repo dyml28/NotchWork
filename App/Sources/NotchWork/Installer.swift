@@ -140,7 +140,38 @@ final class ToolsStore: ObservableObject {
     @Published var jobs: [String: InstallJob] = [:]
     /// 默认 AI 变了、装了新的，大家刷新
     @Published var tick = 0
+    /// 正在检测能不能用的
+    @Published var healthChecking: Set<AIRuntime> = []
     private var procs: [String: Process] = [:]
+    private var healthQueue: [AIRuntime] = []
+    private var healthRunning = false
+
+    /// 检测装了的 AI 能不能用：force = 全部重测，否则只测没有有效结果的。后台一个一个来
+    func checkHealth(force: Bool = false, only: [AIRuntime]? = nil) {
+        let list = (only ?? AIRuntime.allCases).filter { $0.installed && (force || HealthCache.get($0) == nil) }
+        for rt in list where !healthQueue.contains(rt) && !healthChecking.contains(rt) { healthQueue.append(rt) }
+        guard !healthRunning else { return }
+        healthRunning = true
+        Task {
+            while !self.healthQueue.isEmpty {
+                let rt = self.healthQueue.removeFirst()
+                self.healthChecking.insert(rt)
+                let h = await HealthCheck.check(rt)
+                HealthCache.set(rt, h)
+                self.healthChecking.remove(rt)
+                self.tick += 1
+            }
+            self.healthRunning = false
+        }
+    }
+
+    /// 「试一下」的结果也记下来
+    func record(_ rt: AIRuntime, _ o: AIOut) {
+        var h = HealthCheck.fromAnswer(o)
+        h.path = rt.resolve()?.shown ?? ""
+        HealthCache.set(rt, h)
+        tick += 1
+    }
 
     var installedRuntimes: [AIRuntime] { AIRuntime.allCases.filter { rt in ExtTool.all.first { $0.runtime == rt }.flatMap { status[$0.id]?.installed } ?? rt.installed } }
 
@@ -159,6 +190,8 @@ final class ToolsStore: ObservableObject {
                 self.status = out
                 self.checking = false
                 self.tick += 1
+                // 点了「重新检测」：能不能用也全部重测
+                self.checkHealth(force: refreshShell)
             }
         }
     }
@@ -194,6 +227,7 @@ final class ToolsStore: ObservableObject {
                 let st = await Task.detached { Installer.status(t) }.value
                 self.status[id] = st
                 self.tick += 1
+                if let rt = t.runtime, st.installed { self.checkHealth(force: true, only: [rt]) }
                 guard var j = self.jobs[id] else { return }
                 if r.code == 0 && st.installed {
                     j.phase = .ok

@@ -349,7 +349,8 @@ enum AIPrefs {
     static func current() -> AIRuntime? {
         if let f = ProcessInfo.processInfo.environment["NOTCH_AI"], let r = AIRuntime(rawValue: f) { return r.installed ? r : nil }
         if let c = chosen, c.installed { return c }
-        return AIRuntime.allCases.first { $0.installed }
+        let inst = AIRuntime.allCases.filter { $0.installed }
+        return inst.first { !HealthCache.unusable($0) } ?? inst.first
     }
     static let noneMsg = "本机还没装能用的 AI 命令行：到「设置 → 外部工具」装一个（Kiro、Claude Code、Gemini CLI 等都可以）"
 }

@@ -8,6 +8,7 @@
       python3 tests/test_runtimes.py --install  再用本机 npm 把 yzj-cli 装到临时目录（npm --prefix，不动全局），并看官方安装脚本地址能不能打开
       python3 tests/test_runtimes.py --real     再让本机装了的每个 AI 真跑一次只读问答（只报告）
       python3 tests/test_runtimes.py --acp      再对支持 ACP 的每个底层做握手（只报告）
+      python3 tests/test_runtimes.py --health   再真跑本机每个 AI 的「能不能用」检测（只报告）
 """
 import os, shutil, subprocess, sys, tempfile
 
@@ -29,7 +30,7 @@ def run(mode, extra=None, timeout=600):
 
 def main():
     subprocess.run(["swift", "build"], cwd=os.path.join(ROOT, "App"), check=True, capture_output=True)
-    codes = [run("unit"), run("popup")]
+    codes = [run("unit"), run("popup"), run("docsgate")]
     if "--install" in sys.argv:
         prefix = tempfile.mkdtemp(prefix="nw-rt-prefix-", dir="/tmp")
         try:
@@ -38,6 +39,8 @@ def main():
             shutil.rmtree(prefix, ignore_errors=True)
     if "--real" in sys.argv:
         run("real", timeout=1500)
+    if "--health" in sys.argv:
+        run("health", timeout=900)
     if "--acp" in sys.argv:
         run("acp", timeout=900)
     bad = [c for c in codes if c != 0]

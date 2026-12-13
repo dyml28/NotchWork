@@ -34,7 +34,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-codesign --force --sign - "$APP"
+# 用固定的本机证书签名（见 sign.sh）：重装后系统还认得它，不再重复问「访问文稿」
+"$ROOT/sign.sh" "$APP"
 
 cp "$ROOT/worktrack.py" "$ROOT/actions_digest.py" "$ROOT/rules/rule-template.md" "$ROOT/notchctl" "$BIN/"
 chmod +x "$BIN/worktrack.py" "$BIN/notchctl"

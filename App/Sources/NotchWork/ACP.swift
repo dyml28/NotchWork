@@ -27,8 +27,8 @@ enum AssistBackend: String, CaseIterable, Codable, Sendable {
         return (r.exe, r.fallback ? ["acp"] : a, r.fallback)
     }
 
-    /// 本机装了的（第一个就是默认）
-    static var available: [AssistBackend] { allCases.filter { $0.installed } }
+    /// 本机装了、而且能用的（检测出没登录、模型不可用、账号停用的不算；没检测过的先算能用）。第一个就是默认
+    static var available: [AssistBackend] { allCases.filter { $0.installed && !HealthCache.unusable($0.runtime) } }
 
     static var env: [String: String] { ActionProc.env() }
 }

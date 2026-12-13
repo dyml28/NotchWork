@@ -59,7 +59,7 @@ struct AssistantTab: View {
             }
             if shown.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("本机还没装能用在这里的 AI。到设置里挑一个一键安装，装好后这里马上就能用。")
+                    Text("本机还没有能用在这里的 AI（没装，或装了但没登录、模型不可用）。到设置里一键安装或看原因，弄好后这里马上就能用。")
                         .font(.system(size: FS.body)).foregroundStyle(asstOrange).fixedSize(horizontal: false, vertical: true)
                     Button { model.set(false); OpenSettings.post() } label: {
                         Text("打开设置 → 外部工具").font(.system(size: FS.small, weight: .semibold))
@@ -86,9 +86,9 @@ struct AssistantTab: View {
         .onChange(of: tools.tick) { _, _ in pickInstalled() }
     }
 
-    /// 选着的没装（或刚被卸掉）：换成本机第一个装好的
+    /// 选着的没装、被卸掉或检测出不可用：换成本机第一个能用的
     func pickInstalled() {
-        if !a.backend.installed, !a.busy, let f = AssistBackend.available.first { a.backend = f }
+        if !AssistBackend.available.contains(a.backend), !a.busy, let f = AssistBackend.available.first { a.backend = f }
     }
 
     var composer: some View {

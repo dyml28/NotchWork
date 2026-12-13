@@ -32,6 +32,8 @@ enum RuntimeTest {
             case "real": await real(home)
             case "acp": await acp(home)
             case "snap": await snap(env["NOTCH_RUNTIME_SNAP"] ?? home); done(0); return
+            case "docsgate": await DocsGateTest.unit()
+            case "health": await health(); print("  弹窗能切换的：" + AssistBackend.available.map(\.label).joined(separator: "、")); await shotPopup(env["NOTCH_RUNTIME_SNAP"], "popup-usable.png"); print("  选着的：" + AssistantStore.shared.backend.label)
             case "popup": await popup(home, env["NOTCH_RUNTIME_SNAP"] ?? home)   // 要真渲染一次页签才会自动换
             default: print("[runtime] 不认识的模式 \(mode)"); done(2); return
             }
@@ -118,6 +120,32 @@ enum RuntimeTest {
         check("有 lingee-cli 时优先用它（acp --hide-thinking）", lc2?.exe == bin + "/lingee-cli" && lc2?.fallback == false && lc2?.args == ["acp", "--hide-thinking"])
         check("Cursor：叫 agent 但不是 Cursor 的不认", { fake(bin, "agent"); ToolFinder.clearCache(); return !AIRuntime.cursor.installed }())
         check("ZCode：没有 ZCode.app 时不可用", !AIRuntime.zcode.installed)
+
+        print("[runtime] 能不能用")
+        HealthCache.memoryOnly = true; HealthCache.clear()
+        let gpath = AIRuntime.gemini.resolve()?.shown ?? ""
+        check("没检测过的先算能用（弹窗里照常列）", AssistBackend.available.contains(.gemini))
+        HealthCache.set(.gemini, AIHealth(state: .unusable, reason: "没登录", path: gpath))
+        check("检测出不可用的不进弹窗列表", !AssistBackend.available.contains(.gemini) && AssistBackend.available.contains(.kiro), "\(AssistBackend.available)")
+        HealthCache.set(.kiro, AIHealth(state: .unusable, reason: "没登录", path: AIRuntime.kiro.resolve()?.shown ?? ""))
+        check("自动默认 AI 跳过不可用的（Kiro 不可用 → 灵基）", AIPrefs.current() == .lingee, "\(String(describing: AIPrefs.current()))")
+        HealthCache.set(.kiro, AIHealth(state: .unusable, reason: "x", at: Date().addingTimeInterval(-13 * 3600), path: AIRuntime.kiro.resolve()?.shown ?? ""))
+        check("超过 12 小时的结果作废，重新算能用", HealthCache.get(.kiro) == nil && AssistBackend.available.contains(.kiro))
+        HealthCache.set(.gemini, AIHealth(state: .unusable, reason: "x", path: "/别的位置/gemini"))
+        check("换了安装位置结果作废", HealthCache.get(.gemini) == nil)
+        HealthCache.set(.gemini, AIHealth(state: .unknown, reason: "检测超时", path: gpath))
+        check("检测超时不算不可用", !HealthCache.unusable(.gemini))
+        HealthCache.clear()
+        check("登录状态命令：没登录", HealthCheck.judge(.kiro, out("Not logged in. Run kiro-cli login", code: 1)).reason.contains("kiro-cli login"))
+        check("登录状态命令：正常", HealthCheck.judge(.kiro, out("Logged in with Builder ID")).state == .ok)
+        check("登录状态命令：别的错误写出退出码", HealthCheck.judge(.lingee, out("", err: "Error: service unreachable", code: 2)).reason.contains("退出码 2"))
+        check("登录状态命令：超时算不确定", HealthCheck.judge(.cursor, ActionProc.Out(code: 15, out: Data(), err: Data(), timedOut: true, cancelled: false)).state == .unknown)
+        let ocBad = HealthCheck.opencodeVerdict(model: "zhipuai-coding-plan/glm-4.7", models: "opencode/a\nzhipuai-coding-plan/glm-5.4\n")
+        check("OpenCode 配置的模型不在可用列表：不可用并写明模型", ocBad.state == .unusable && ocBad.reason.contains("glm-4.7"))
+        check("OpenCode 模型在列表里：能用", HealthCheck.opencodeVerdict(model: "opencode/a", models: "opencode/a\n").state == .ok)
+        check("问一句：没登录算不可用", HealthCheck.fromAnswer(AIRunner.interpret(.gemini, out("Opening authentication page in your browser."))).state == .unusable)
+        check("账号停用说人话", HealthCheck.fromAnswer(AIOut(runtime: .gemini, error: "Gemini CLI 没跑成功（退出码 1）：Error: This client is no longer supported for Gemini Code Assist")).reason.hasPrefix("账号不能用了"))
+        check("问一句：答出来算能用", HealthCheck.fromAnswer(AIRunner.interpret(.qwen, out("OK"))).state == .ok)
 
         print("[runtime] 一次性问答的参数")
         let ro = ["fs_read", "grep", "glob"], rw = ["fs_read", "fs_write", "execute_bash"]
@@ -235,6 +263,20 @@ enum RuntimeTest {
         }
     }
 
+    // MARK: health（真跑本机装了的每个 AI 的「能不能用」检测）
+
+    static func health() async {
+        HealthCache.memoryOnly = true
+        for rt in AIRuntime.allCases {
+            guard let r = rt.resolve() else { print("  - \(rt.label)：本机没装"); continue }
+            let t0 = Date()
+            let h = await HealthCheck.check(rt)
+            HealthCache.set(rt, h)
+            let s = String(format: "%.1f", Date().timeIntervalSince(t0))
+            print("  \(h.state == .ok ? "✓ 能用" : h.state == .unusable ? "✗ 不可用" : "? 不确定") \(rt.label)（\(r.shown)）\(s) 秒" + (h.reason.isEmpty ? "" : "：" + h.reason))
+        }
+    }
+
     // MARK: real
 
     static func real(_ home: String) async {
@@ -322,8 +364,14 @@ enum RuntimeTest {
 
     static func snap(_ dir: String) async {
         let s = ToolsStore.shared
+        HealthCache.memoryOnly = true
         s.check()
         _ = await Hub.wait(60) { !s.checking }
+        s.checkHealth(force: true)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        _ = await Hub.wait(180) { s.healthChecking.isEmpty }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        _ = await Hub.wait(180) { s.healthChecking.isEmpty }
         s.jobs["codex"] = InstallJob(phase: .running, command: "npm install -g @openai/codex@latest --no-fund --no-audit",
                                      output: "npm http fetch GET 200 https://registry.example/@openai%2fcodex 312ms\nadded 1 package in 3s\n")
         s.jobs["qwen"] = InstallJob(phase: .failed, command: "npm install -g @qwen-code/qwen-code@latest",

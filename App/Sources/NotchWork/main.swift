@@ -7,8 +7,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var window: NSWindow?
     let nav = ClientNav()
 
+    private var docsWait: DocsWaitPanel?
+
     func applicationDidFinishLaunching(_ n: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        // 测试用：只看「等文稿授权」的提示长什么样（屏幕外渲染）
+        if let d = ProcessInfo.processInfo.environment["NOTCH_DOCSGATE_SNAP"] { DocsGateTest.snap(d) { NSApp.terminate(nil) }; return }
+        // 数据在「文稿」里：先在后台试读一次，系统在问权限时先放出小龙和提示，不让整个界面卡住
+        guard DocsGate.needed else { launch(); return }
+        DocsGate.run(waiting: { [weak self] in
+            let w = DocsWaitPanel(); w.show(); self?.docsWait = w
+        }, ready: { [weak self] r in
+            self?.docsWait?.close(); self?.docsWait = nil
+            if case .denied = r {
+                ActionStore.osaNotify("个人工作台读不到数据", "没允许访问「文稿」。到 系统设置 → 隐私与安全性 → 文件与文件夹 里打开「个人工作台」的「文稿」，再重开桌宠")
+            }
+            self?.launch()
+        })
+    }
+
+    private func launch() {
         _ = Store.shared
         // 调试用：NOTCH_SNAP=目录 时只在屏幕外渲染备忘界面、走一遍流程，然后退出
         if let d = ProcessInfo.processInfo.environment["NOTCH_ICON"] { DragonSnap.runIcon(d) { NSApp.terminate(nil) }; return }
@@ -42,7 +60,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.nav.page = pg; self?.openClient(work: nil) }
         }
         // 找命令用的登录 shell PATH：后台问一次，问到了再刷新一遍工具状态
-        ToolFinder.warmUp { Task { @MainActor in ToolsStore.shared.tick += 1 } }
+        // 问到了再检测装了的 AI 能不能用（后台、有缓存，弹窗只读结果）
+        ToolFinder.warmUp { Task { @MainActor in ToolsStore.shared.tick += 1; ToolsStore.shared.checkHealth() } }
         // 后台入口：命令行 notchctl 和「助手」页签的小助手都通过它读写桌宠里的数据
         if let e = HubServer.shared.start() { NSLog("后台入口没起来：%@", e) }
         NotificationCenter.default.addObserver(forName: .openSettings, object: nil, queue: .main) { [weak self] _ in

@@ -9,9 +9,11 @@ enum AI {
     static let root = (Paths.home as NSString).appendingPathComponent("ai")
 
     /// 设置页「试一下」：只读地问一句，看能不能用
+    @MainActor
     static func tryOut(_ rt: AIRuntime, timeout: TimeInterval = 120) async -> Result<String, AIError> {
         let d = dir(rt.rawValue)
         let o = await AIRunner.run(rt, "只回复 OK 两个字母，不要做别的", tools: ["fs_read"], cwd: d, timeout: timeout)
+        ToolsStore.shared.record(rt, o)
         if o.timedOut { return .failure(AIError(msg: "超过 \(Int(timeout)) 秒没跑完，已停止")) }
         if let p = o.problem { return .failure(AIError(msg: p)) }
         return .success(o.text)
