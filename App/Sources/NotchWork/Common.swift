@@ -17,7 +17,8 @@ struct Badge: View {
     var bg: Color
     var fs: CGFloat = 11   // 客户端用 11；弹窗传 FS.small
     var body: some View {
-        Text(text).font(.system(size: fs)).padding(.horizontal, 6).padding(.vertical, 1)
+        // 标签不换行：宽度按文字来，不跟旁边的标题抢
+        Text(text).font(.system(size: fs)).lineLimit(1).fixedSize().padding(.horizontal, 6).padding(.vertical, 1)
             .foregroundStyle(fg).background(bg, in: RoundedRectangle(cornerRadius: 6))
     }
 }

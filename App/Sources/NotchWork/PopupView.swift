@@ -193,27 +193,28 @@ struct NotchExpanded: View {
         let stale = store.isStale(c)
         let open = model.expanded.contains(c.id)
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
-                // 标题这一块做成按钮：浮动弹窗第一次被点时，普通点按手势会漏掉这一下，按钮不会
-                Button { toggle(c.id) } label: { HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        whoBadge(c, dark: true, fs: FS.small)
-                        AgeTag(minutes: store.hangMinutes(c))
-                        Text(c.title).font(.system(size: FS.body)).lineLimit(open ? nil : 1)
-                            .fixedSize(horizontal: false, vertical: open)
-                    }
-                    if !open, let n = c.next, !n.isEmpty {
-                        Text("下一步：" + n).font(.system(size: FS.body)).foregroundStyle(Color(white: 0.8)).lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 4)
-                Image(systemName: open ? "chevron.up" : "chevron.down")
-                    .font(.system(size: FS.iconSmall, weight: .semibold)).foregroundStyle(Color(white: 0.45)).padding(.top, 5)
+            // 第一行：状态标签在左（不换行），按钮在右；标题和下一步放在下面占满整行，不再被标签和按钮挤成窄窄一列
+            HStack(alignment: .center, spacing: 8) {
+                // 做成按钮：浮动弹窗第一次被点时，普通点按手势会漏掉这一下，按钮不会
+                Button { toggle(c.id) } label: { HStack(spacing: 6) {
+                    whoBadge(c, dark: true, fs: FS.small)
+                    AgeTag(minutes: store.hangMinutes(c))
+                    Spacer(minLength: 4)
+                    Image(systemName: open ? "chevron.up" : "chevron.down")
+                        .font(.system(size: FS.iconSmall, weight: .semibold)).foregroundStyle(Color(white: 0.45))
                 }.contentShape(Rectangle()) }.buttonStyle(.plain)
                 ReplyButton(c: c, dark: true) { withAnimation(.easeOut(duration: 0.15)) { _ = model.expanded.insert(c.id) } }
                 smallBtn("回到对话") { model.set(false); Actions.goBack(c) }
             }
+            Button { toggle(c.id) } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(c.title).font(.system(size: FS.body, weight: .medium)).lineLimit(open ? nil : 1)
+                        .fixedSize(horizontal: false, vertical: open)
+                    if !open, let n = c.next, !n.isEmpty {
+                        Text("下一步：" + n).font(.system(size: FS.body)).foregroundStyle(Color(white: 0.8)).lineLimit(1)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }.buttonStyle(.plain)
             if open { detail(c, stale: stale) }
         }
         .padding(.vertical, 10).padding(.horizontal, 12)

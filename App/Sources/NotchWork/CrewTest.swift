@@ -17,6 +17,7 @@ enum CrewTest {
         if mode == "live" { Task { done(await live()) }; return }
         if mode.hasPrefix("again:") { Task { done(await again(String(mode.dropFirst(6)))) }; return }
         if mode == "asked" { Task { done(await asked()) }; return }
+        if mode.hasPrefix("cards:") { cards(String(mode.dropFirst(6))) { done(0) }; return }
         if mode.hasPrefix("real:") { Task { done(await real(String(mode.dropFirst(5)))) }; return }
         if mode.hasPrefix("snap:") { snap(String(mode.dropFirst(5))) { done(0) }; return }
         line("不认识的模式 \(mode)"); done(2)
@@ -175,6 +176,34 @@ enum CrewTest {
         // 3. 设置
         await shotAsync(AnyView(SettingsView().environmentObject(Store.shared).environment(\.colorScheme, .light)), 720, 1500, (dir as NSString).appendingPathComponent("3-设置-自动批准开关.png"), dark: false)
         return (st?.phase == .done && r2?.last?.phase == "done") ? 0 : 1
+    }
+
+    /// 对话卡片排版核对：各种状态标签 + 长短标题，展开和收起都截
+    static func cards(_ dir: String, done: @escaping () -> Void) {
+        let w = "演示工作"
+        func cv(_ id: String, _ t: String, who: String, mins: Int, stage: String? = nil, tool: String = "Kiro") -> Conv {
+            var c = Conv(id: id, tool: tool, session: "sess_demo_" + id, work: w, title: t, next: "看一下结论再决定下一步怎么做", who: who, size: "small", status: "open",
+                         updatedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(TimeInterval(-mins * 60))))
+            c.stage = stage
+            return c
+        }
+        let l = [cv("k1", "【测试】Kiro Crew 回复测试", who: "ai", mins: 5),
+                 cv("k2", "接口超时问题排查：网关到下游服务那一段为什么会偶发超时", who: "me", mins: 300),
+                 cv("k3", "周报模板调整", who: "me", mins: 5000, stage: "test"),
+                 cv("k4", "发布窗口脚本改造，发布时取生产编号并校验", who: "ai", mins: 30, stage: "dev", tool: "Kiro Crew")]
+        Store.shared.mutate { $0.conversations = l; $0.works = [Work(name: w, createdAt: nowString())] }
+        let rs = ReplyStore.shared
+        rs.routeOverride = Dictionary(uniqueKeysWithValues: l.map { ($0.id, ReplyRoute.crew(slot: "chat-1-1", cwd: "/tmp")) })
+        UserDefaults.standard.set(false, forKey: "topicMode")
+        let bg = Color(red: 0.07, green: 0.06, blue: 0.10)
+        let m1 = NotchModel(); m1.tab = 0
+        let m2 = NotchModel(); m2.tab = 0; for c in l { m2.expanded.insert(c.id) }
+        Task {
+            await shotAsync(AnyView(NotchExpanded(model: m1, store: Store.shared).background(bg).environment(\.colorScheme, .dark)), 460, 560, (dir as NSString).appendingPathComponent("收起.png"))
+            await shotAsync(AnyView(NotchExpanded(model: m2, store: Store.shared).background(bg).environment(\.colorScheme, .dark)), 460, 1300, (dir as NSString).appendingPathComponent("展开.png"))
+            UserDefaults.standard.removeObject(forKey: "topicMode")
+            done()
+        }
     }
 
     static func shotAsync(_ view: AnyView, _ w: CGFloat, _ h: CGFloat, _ path: String, dark: Bool = true) async {
