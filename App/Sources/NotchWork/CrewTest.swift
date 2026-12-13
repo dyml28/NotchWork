@@ -17,6 +17,7 @@ enum CrewTest {
         if mode == "live" { Task { done(await live()) }; return }
         if mode.hasPrefix("again:") { Task { done(await again(String(mode.dropFirst(6)))) }; return }
         if mode == "asked" { Task { done(await asked()) }; return }
+        if mode.hasPrefix("real:") { Task { done(await real(String(mode.dropFirst(5)))) }; return }
         if mode.hasPrefix("snap:") { snap(String(mode.dropFirst(5))) { done(0) }; return }
         line("不认识的模式 \(mode)"); done(2)
     }
@@ -116,6 +117,81 @@ enum CrewTest {
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         line("状态=\(r.last?.phase ?? "?") 要处理=\(r.last?.asks ?? []) 回答=\(r.last?.answer.prefix(80) ?? "") 错误=\(r.last?.error ?? "") 会话=\(r.slot) 之后界面里开着=\(CrewCLI.openSlots().contains(r.slot))")
         return 0
+    }
+
+    /// 真跑并截图（屏幕外渲染真实界面，不动主人的屏幕）：NOTCH_CREW_TEST=real:截图目录，
+    /// 还要 NOTCH_CREW_SID=要回复的 Kiro Crew 对话编号、NOTCH_CREW_DIR=新开会话用的目录
+    static func real(_ dir: String) async -> Int32 {
+        let env = ProcessInfo.processInfo.environment
+        guard let sid = env["NOTCH_CREW_SID"], let cwd = env["NOTCH_CREW_DIR"] else { line("缺 NOTCH_CREW_SID / NOTCH_CREW_DIR"); return 2 }
+        UserDefaults.standard.set(false, forKey: "topicMode")
+        UserDefaults.standard.set(cwd, forKey: "crewLastDir")
+        UserDefaults.standard.removeObject(forKey: CrewStore.trustKey)
+        let conv = Conv(id: "Kiro::" + sid, tool: "Kiro", session: sid, work: "个人工作台桌宠App", title: "【测试】Kiro Crew 回复测试", next: "在桌宠里回复测试", who: "me", size: "small", status: "open", updatedAt: nowString())
+        Store.shared.mutate { $0.conversations = [conv]; $0.works = [Work(name: "个人工作台桌宠App", createdAt: nowString())] }
+        let bg = Color(red: 0.07, green: 0.06, blue: 0.10)
+        func popup(_ m: NotchModel, _ name: String, h: CGFloat = 760) async {
+            await shotAsync(AnyView(NotchExpanded(model: m, store: Store.shared).background(bg).environment(\.colorScheme, .dark)), 460, h, (dir as NSString).appendingPathComponent(name))
+        }
+        func waitUntil(_ secs: Int, _ cond: () -> Bool) async -> Bool {
+            for _ in 0..<(secs * 2) { if cond() { return true }; try? await Task.sleep(nanoseconds: 500_000_000) }
+            return cond()
+        }
+        // 1. 对话跟进里回复
+        let rs = ReplyStore.shared
+        let m1 = NotchModel(); m1.tab = 0; m1.expanded.insert(conv.id)
+        await rs.refresh(conv)
+        line("1 路由：\(String(describing: rs.info[conv.id]?.route))")
+        guard let route = rs.info[conv.id]?.route, case .crew = route else { return 1 }
+        rs.demoComposing = [conv.id]; rs.demoText = "回复 OK"
+        await popup(m1, "1a-对话跟进-回复框.png")
+        rs.demoComposing = []
+        rs.send(conv, route: route, text: "回复 OK")
+        _ = await waitUntil(20) { !(rs.state(conv.id)?.progress ?? "").isEmpty }
+        await popup(m1, "1b-对话跟进-Kiro Crew 在跑.png")
+        _ = await waitUntil(600) { rs.state(conv.id)?.phase != .running }
+        let st = rs.state(conv.id)
+        line("1 结果：\(st?.phase.rawValue ?? "?") 回答=\(st?.answer ?? "") 错误=\(st?.error ?? "")")
+        await popup(m1, "1c-对话跟进-收到 Kiro Crew 回复.png")
+        // 2. 新开会话 + 接着说
+        let cs = CrewStore.shared
+        cs.setDemo([])
+        let m2 = NotchModel(); m2.tab = 0; m2.detail = "crew"
+        await popup(m2, "2a-新开会话-填写前.png", h: 900)
+        if let e = cs.start(task: "这是桌宠新开会话的测试：请只回复 OK，不要做别的，也不要运行任何命令或登记对话跟进。", cwd: cwd) { line("2 开不了：" + e); return 1 }
+        guard let id = cs.runs.first?.id else { return 1 }
+        _ = await waitUntil(20) { !(cs.runs.first?.slot ?? "").isEmpty }
+        await popup(m2, "2b-新开会话-过程.png", h: 900)
+        _ = await waitUntil(600) { !(cs.runs.first(where: { $0.id == id })?.running ?? true) }
+        let r1 = cs.runs.first { $0.id == id }
+        line("2 第一轮：\(r1?.last?.phase ?? "?") 会话=\(r1?.slot ?? "") 回答=\(r1?.last?.answer ?? "") 错误=\(r1?.last?.error ?? "")")
+        await popup(m2, "2c-新开会话-结果.png", h: 900)
+        cs.reply(id, "再测一轮：请只回复 OK2。")
+        _ = await waitUntil(600) { !(cs.runs.first(where: { $0.id == id })?.running ?? true) }
+        let r2 = cs.runs.first { $0.id == id }
+        line("2 第二轮：\(r2?.last?.phase ?? "?") 回答=\(r2?.last?.answer ?? "") 错误=\(r2?.last?.error ?? "")")
+        await popup(m2, "2d-新开会话-接着说结果.png", h: 900)
+        line("测试会话位置：\(r2?.slot ?? "")")
+        // 3. 设置
+        await shotAsync(AnyView(SettingsView().environmentObject(Store.shared).environment(\.colorScheme, .light)), 720, 1500, (dir as NSString).appendingPathComponent("3-设置-自动批准开关.png"), dark: false)
+        return (st?.phase == .done && r2?.last?.phase == "done") ? 0 : 1
+    }
+
+    static func shotAsync(_ view: AnyView, _ w: CGFloat, _ h: CGFloat, _ path: String, dark: Bool = true) async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let win = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: w, height: h), styleMask: [.borderless], backing: .buffered, defer: false)
+            win.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            let host = NSHostingView(rootView: view.frame(width: w, height: h))
+            win.contentView = host; win.alphaValue = 0; win.orderFront(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                host.layoutSubtreeIfNeeded()
+                if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+                }
+                win.orderOut(nil); c.resume()
+            }
+        }
     }
 
     static func snap(_ dir: String, done: @escaping () -> Void) {

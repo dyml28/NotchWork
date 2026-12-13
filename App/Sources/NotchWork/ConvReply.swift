@@ -234,6 +234,7 @@ final class ReplyStore: ObservableObject {
     /// 截图用：这些对话的输入框默认展开并带一句话
     var demoComposing: Set<String> = []
     var demoFiles: [String: [ReplyAttachment]] = [:]
+    var demoText: String? = nil
     func setDemo(_ m: [String: ReplyState]) { states = m }
     /// 每条对话的判断结果（走哪条路、是不是在跑）；nil 表示还没判断完
     @Published private(set) var info: [String: ReplyInfo] = [:]
@@ -584,7 +585,7 @@ struct ReplyArea: View {
         }
         .task(id: c.id) {
             await rs.refresh(c)
-            if rs.demoComposing.contains(c.id) { rs.composing.insert(c.id); text = "先按第二种方案做，\n做完告诉我改了哪些文件"; files = rs.demoFiles[c.id] ?? [] }
+            if rs.demoComposing.contains(c.id) { rs.composing.insert(c.id); text = rs.demoText ?? "先按第二种方案做，\n做完告诉我改了哪些文件"; files = rs.demoFiles[c.id] ?? [] }
         }
         .task(id: isLingee) {
             // 灵基对话：卡片显示着就每 4 秒看一次在不在跑、有没有等你允许的命令
