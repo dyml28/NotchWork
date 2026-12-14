@@ -21,7 +21,7 @@ final class NotchModel: ObservableObject {
     /// 对话页签里的小分段：0 = 对话，1 = 待测
     @Published var convSub = 0
     @Published var folded: Set<String> = []
-    /// 编号：0 = 对话，1 = 备忘，2 = AI 待办，3 = 进行中，4 = 一键动作，5 = 云之家，6 = 助手（页签显示顺序见 PopupView：助手、AI 待办、备忘、对话、动作、云之家）
+    /// 编号：0 = 对话，1 = 备忘，2 = AI 待办，3 = 进行中，4 = 一键动作，6 = 助手（5 号已停用；页签显示顺序见 PopupView：助手、AI 待办、备忘、对话、动作）
     @Published var tab = 2   // 默认打开 AI 待办；之后记住上次所选
     /// 「进行中」页签是否显示。现在隐藏：代码和读数据都留着（小龙尾尖绿珠照常数），改回 true 就恢复入口
     static let runningTabVisible = false
@@ -139,16 +139,12 @@ final class PetController {
         dragon.onDragStart = { [weak self] in self?.setOpen(false) }
         dragon.onDragEnd = { [weak self] in self?.savePosition(); self?.updateFacing() }
         model.$tab.removeDuplicates().sink { [weak self] t in
-            // 「进行中」页签隐藏了：不管从哪来的（调试参数、旧状态），停在它上面的都回落到 AI 待办
-            if t == 3 && !NotchModel.runningTabVisible { DispatchQueue.main.async { self?.model.tab = NotchModel.fallbackTab }; return }
+            // 「进行中」页签隐藏了、5 号页签已移除：不管从哪来的（调试参数、旧状态），停在它们上面的都回落到 AI 待办
+            if (t == 3 && !NotchModel.runningTabVisible) || t == 5 { DispatchQueue.main.async { self?.model.tab = NotchModel.fallbackTab }; return }
             if t == 2 { DispatchQueue.main.async { AITodoStore.shared.refresh() } }
             if t == 3 { DispatchQueue.main.async { RunningStore.shared.refresh() } }
             if t == 4 { DispatchQueue.main.async { ActionStore.shared.reload() } }
             if t == 0 { DispatchQueue.main.async { PendingStore.shared.reload() } }
-        }.store(in: &bag)
-        // 弹窗开着且停在云之家页签时，把 @我 记成已看过
-        model.$tab.combineLatest(model.$panelOpen).map { $0 == 5 && $1 }.removeDuplicates().sink { v in
-            DispatchQueue.main.async { YzjStore.shared.setViewing(v) }
         }.store(in: &bag)
         // 每分钟（和数据变化时）刷新待测列表，小龙头上的「超过 3 天」提示跟着变
         Store.shared.$tick.sink { _ in DispatchQueue.main.async { PendingStore.shared.reload() } }.store(in: &bag)
@@ -157,15 +153,11 @@ final class PetController {
         }.store(in: &bag)
         PendingStore.shared.reload()
         DigestEngine.shared.startScheduler()
-        // 尾尖红珠子：AI 待办里「需要你」的事项条数（回复过的也算）+ 云之家里还没看过的 @我
+        // 尾尖红珠子：AI 待办里「需要你」的事项条数（回复过的也算）
         AITodoStore.shared.objectWillChange.sink { [weak self] _ in
-            DispatchQueue.main.async { self?.dragon.setBadge(AITodoStore.shared.badge + YzjStore.shared.newAtMe) }
+            DispatchQueue.main.async { self?.dragon.setBadge(AITodoStore.shared.badge) }
         }.store(in: &bag)
         AITodoStore.shared.start()
-        YzjStore.shared.objectWillChange.sink { [weak self] _ in
-            DispatchQueue.main.async { self?.dragon.setBadge(AITodoStore.shared.badge + YzjStore.shared.newAtMe); self?.refreshInfo() }
-        }.store(in: &bag)
-        YzjStore.shared.start()
         RunningStore.shared.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async { self?.dragon.setRunning(RunningStore.shared.count) }
         }.store(in: &bag)
@@ -279,9 +271,7 @@ final class PetController {
         // 挂了 3 天以上的：没结束的对话 + 清单里的待测行
         let overdue = s.open.filter { s.hangMinutes($0) > 4320 }.count + PendingStore.shared.items.filter { $0.convId == nil && $0.minutes > 4320 }.count
         if overdue > 0 { text += " · \(overdue) 件超过 3 天" }
-        let at = YzjStore.shared.newAtMe
-        if at > 0 { text += " · 云之家 @我 \(at)" }
-        dragon.setCaption(text, alert: waiting > 0 || at > 0)
+        dragon.setCaption(text, alert: waiting > 0)
         if waiting != lastWaiting {
             lastWaiting = waiting
             dragon.setWaiting(waiting)

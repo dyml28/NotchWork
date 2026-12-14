@@ -5,7 +5,7 @@
 安装命令怎么拼、失败原因、输出判断。不联网、不调 AI、不动本机安装。
 
 用法：python3 tests/test_runtimes.py            只跑 unit
-      python3 tests/test_runtimes.py --install  再用本机 npm 把 yzj-cli 装到临时目录（npm --prefix，不动全局），并看官方安装脚本地址能不能打开
+      python3 tests/test_runtimes.py --install  再用本机 npm 把 lingee-cli 装到临时目录（npm --prefix，不动全局），并看官方安装脚本地址能不能打开
       python3 tests/test_runtimes.py --real     再让本机装了的每个 AI 真跑一次只读问答（只报告）
       python3 tests/test_runtimes.py --acp      再对支持 ACP 的每个底层做握手（只报告）
       python3 tests/test_runtimes.py --health   再真跑本机每个 AI 的「能不能用」检测（只报告）

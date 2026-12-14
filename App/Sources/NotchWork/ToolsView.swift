@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: - 设置页：默认 AI、外部工具（一键安装/更新）
 
-/// 默认 AI：一键动作、生成动作、找可固化流程、每晚整合、主题卡片、云之家总结都用它
+/// 默认 AI：一键动作、生成动作、找可固化流程、每晚整合、主题卡片都用它
 struct DefaultAISection: View {
     @ObservedObject var tools = ToolsStore.shared
     @State private var pick = AIPrefs.chosen?.rawValue ?? ""
@@ -29,7 +29,7 @@ struct DefaultAISection: View {
             } else if let c = AIRuntime(rawValue: pick), let h = HealthCache.get(c), h.state == .unusable {
                 Text("选的 \(c.label) 现在不可用：\(h.reason)").font(.caption).foregroundStyle(Pal.orange)
             } else {
-                Text("一键动作、新建动作时判断怎么做、找可固化的流程、每晚整合、主题卡片、云之家总结都用它。「助手」页签在页签上单独选；回复 Kiro 对话固定用 Kiro。")
+                Text("一键动作、新建动作时判断怎么做、找可固化的流程、每晚整合、主题卡片都用它。「助手」页签在页签上单独选；回复 Kiro 对话固定用 Kiro。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -193,7 +193,6 @@ struct JobView: View {
                     Text(job.update ? "更新好了" : "装好了").font(.caption).foregroundStyle(Pal.green)
                     if let v = store.status[tool.id]?.version { Text("版本 \(v)").font(.caption).foregroundStyle(.secondary) }
                     if let rt = tool.runtime, !job.update { Text("第一次用先在终端运行 \(rt.loginHint) 登录").font(.caption).foregroundStyle(.secondary) }
-                    else if tool.id == "yzj-cli", !job.update { Text("第一次用先在终端运行 yzj-cli auth login 登录").font(.caption).foregroundStyle(.secondary) }
                 case .failed:
                     Text(job.update ? "没更新成" : "没装成").font(.caption).foregroundStyle(.red)
                 }

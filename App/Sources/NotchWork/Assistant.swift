@@ -53,8 +53,8 @@ enum AssistFiles {
     static var helpers: String { (dir as NSString).appendingPathComponent("helpers") }
     static var work: String { (dir as NSString).appendingPathComponent("work") }
     static var chat: String { (dir as NSString).appendingPathComponent("chat.json") }
-    static let keys = ["todo", "note", "conv", "run", "action", "yzj"]
-    static let names = ["todo": "AI 待办小助手", "note": "备忘小助手", "conv": "对话小助手", "run": "进行中小助手", "action": "动作小助手", "yzj": "云之家小助手"]
+    static let keys = ["todo", "note", "conv", "run", "action"]
+    static let names = ["todo": "AI 待办小助手", "note": "备忘小助手", "conv": "对话小助手", "run": "进行中小助手", "action": "动作小助手"]
 
     static func fill(_ s: String) -> String { s.replacingOccurrences(of: "{{CLI}}", with: HubPaths.cliCommand) }
 

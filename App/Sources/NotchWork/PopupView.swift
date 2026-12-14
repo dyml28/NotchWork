@@ -38,7 +38,6 @@ struct NotchExpanded: View {
     @ObservedObject private var run = RunningStore.shared
     @ObservedObject private var act = ActionStore.shared
     @ObservedObject private var pendingStore = PendingStore.shared
-    @ObservedObject private var yzj = YzjStore.shared
     /// 对话 / 待测默认按主题卡片看；关掉就是原来的逐条列表
     @AppStorage("topicMode") private var topicMode = true
     var waitCount: Int { store.open.filter { $0.waitingMe }.count }
@@ -55,7 +54,7 @@ struct NotchExpanded: View {
                 Button("打开客户端") { model.set(false); if model.tab == 1 { model.onOpenNotes() } else { model.onOpenClient(model.focus) } }.buttonStyle(.plain).foregroundStyle(.secondary)
                 Button("收起") { model.set(false) }.buttonStyle(.plain).foregroundStyle(.secondary)
             }.font(.system(size: FS.button)).lineLimit(1).fixedSize(horizontal: false, vertical: true)
-            // 页签栏：浅色圆角底槽，六个页签平分宽度；「助手」放最前面。
+            // 页签栏：浅色圆角底槽，五个页签平分宽度；「助手」放最前面。
             // 「进行中」页签已隐藏（代码和数据都留着，把 NotchModel.runningTabVisible 改回 true 就恢复）；进行中的会话数只看小龙尾尖的绿珠
             HStack(spacing: 2) {
                 TabButton(title: "助手", icon: "sparkles", badge: 0, on: model.tab == 6) { model.tab = 6 }
@@ -64,12 +63,10 @@ struct NotchExpanded: View {
                 TabButton(title: "对话 \(open.count)", icon: "bubble.left.and.bubble.right", on: model.tab == 0) { model.tab = 0 }
                 if NotchModel.runningTabVisible { TabButton(title: "进行中", icon: "bolt", badge: run.count, on: model.tab == 3) { model.tab = 3 } }
                 TabButton(title: "动作", icon: "play.rectangle", badge: act.runningCount, on: model.tab == 4) { model.tab = 4 }
-                TabButton(title: "云之家", icon: "message", badge: yzj.atMeCount, on: model.tab == 5) { model.tab = 5 }
             }
             .padding(3)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 13))
             if model.tab == 6 { AssistantTab(model: model) }
-            else if model.tab == 5 { YzjTab(yzj: yzj) }
             else if model.tab == 4 { ActionsTab(model: model, store: act) }
             else if model.tab == 3 { RunningTab(model: model, run: run) }
             else if model.tab == 2 { AITodoTab(model: model, todo: todo) }

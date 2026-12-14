@@ -23,7 +23,6 @@
          run --id 动作 [--param 名字=值 ...] [--wait 秒]
          create --ask 一句话 | create --script 命令 [--name 名称] | create --prompt 提示词 [--name 名称]
          delete --id 动作
-  yzj    summary [--limit N] | refresh          云之家：最新的未读总结 / 立即刷新一次
   ping                                          看桌宠在不在
 """
 import json, os, socket, sys

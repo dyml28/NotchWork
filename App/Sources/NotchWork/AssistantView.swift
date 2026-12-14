@@ -115,7 +115,7 @@ struct AssistantTab: View {
 /// 还没说过话时：说明 + 几个例子（点一下填进输入框）
 struct AsstEmpty: View {
     var pick: (String) -> Void
-    let samples = ["我有几条待测？", "记一条备忘：周五前交周报", "哪些对话在等我？", "云之家有什么要我处理的？", "现在有哪些 AI 在跑？", "有哪些动作可以用？"]
+    let samples = ["我有几条待测？", "记一条备忘：周五前交周报", "哪些对话在等我？", "现在有哪些 AI 在跑？", "有哪些动作可以用？"]
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("在这里一句话交代事情：总管判断归哪个功能，交给对应的小助手去做，做完在这里汇报。改东西不用你确认，判断不了才会问你。")

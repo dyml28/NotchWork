@@ -43,7 +43,7 @@ class T(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0, n); self.assertIn(to, r.stderr, n)
 
     def test_different_not_blocked(self):
-        for n in ("Docker 部署问题", "周报整理", "云之家机器人"):
+        for n in ("Docker 部署问题", "周报整理", "邮件机器人"):
             r = self.up("y" + n, n, "--new-work", "--desc", "d"); self.assertEqual(r.returncode, 0, n + r.stderr)
         r = self.up("z", "示例项目 demo-web"); self.assertEqual(r.returncode, 0)
 

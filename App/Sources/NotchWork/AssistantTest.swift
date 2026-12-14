@@ -96,9 +96,9 @@ enum AssistantTest {
                     AsstMsg(role: .user, text: "记一条备忘：周五前交周报；再看看我有几条待测"),
                     AsstMsg(role: .helper, text: "新建了一条备忘「周五前交周报」（编号 3fa2c1d0e9b4）。", helper: "note", task: "新建一条备忘：周五前交周报", status: "done",
                             calls: [AsstCall(id: "1", title: "", command: cli + " note add --text 周五前交周报", status: "completed", auth: "自动允许")]),
-                    AsstMsg(role: .helper, text: "待测清单里现在有 3 条，最久的一条挂了 4 天：桌宠云之家页签。", helper: "conv", task: "数一下待测有几条，列出标题", status: "done",
+                    AsstMsg(role: .helper, text: "待测清单里现在有 3 条，最久的一条挂了 4 天：桌宠备忘页签。", helper: "conv", task: "数一下待测有几条，列出标题", status: "done",
                             calls: [AsstCall(id: "2", title: "", command: cli + " conv tests", status: "completed", auth: "自动允许")]),
-                    AsstMsg(role: .boss, text: "都办好了：\n- 记了一条备忘「周五前交周报」\n- 你现在有 **3 条待测**，最久的是「桌宠云之家页签」，挂了 4 天", backend: "kiro"),
+                    AsstMsg(role: .boss, text: "都办好了：\n- 记了一条备忘「周五前交周报」\n- 你现在有 **3 条待测**，最久的是「桌宠备忘页签」，挂了 4 天", backend: "kiro"),
                 ])
                 shot(m, dir, "assist-done.png") { done(0) }
             }

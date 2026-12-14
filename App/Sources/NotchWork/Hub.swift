@@ -118,7 +118,7 @@ final class HubServer: @unchecked Sendable {
                     out = await Hub.handle(g, cmd, argsBox.v)
                     sem.signal()
                 }
-                // 最长等 20 分钟（立即刷新云之家、等动作跑完会比较久）
+                // 最长等 20 分钟（等动作跑完会比较久）
                 if sem.wait(timeout: .now() + 1200) == .timedOut { reply = Self.fail("桌宠处理超时") } else { reply = out }
             }
         } else {
@@ -166,9 +166,8 @@ enum Hub {
             case "conv": r = try await conv(cmd, a)
             case "run": r = try await running(cmd, a)
             case "action": r = try await action(cmd, a)
-            case "yzj": r = try await yzj(cmd, a)
             case "ping": r = ["pong": true, "home": Paths.home]
-            default: throw HubError(message: "没有「\(group)」这组命令，可用：todo note conv run action yzj")
+            default: throw HubError(message: "没有「\(group)」这组命令，可用：todo note conv run action")
             }
             return ["ok": true, "result": r]
         } catch let e as HubError {
@@ -594,32 +593,6 @@ enum Hub {
         var j: [String: Any] = ["runId": r.id, "action": r.cardName, "status": ["running": "执行中", "ok": "做完了", "failed": "没成功", "needsReply": "做完了，最后在问你"][r.status] ?? r.status,
                                 "summary": r.summary, "startedAt": ts(r.startedAt), "endedAt": ts(r.endedAt)]
         if full { j["output"] = String(r.fullText.prefix(4000)); j["values"] = r.values }
-        return j
-    }
-
-    // MARK: 云之家
-    static func yzj(_ cmd: String, _ a: [String: Any]) async throws -> Any {
-        let y = YzjStore.shared
-        switch cmd {
-        case "summary": return yzjJSON(y, limit: int(a, "limit", 20))
-        case "refresh":
-            await wait(300) { !y.refreshing }
-            y.refresh()
-            await wait(600) { !y.refreshing }
-            if let i = y.issue { throw HubError(message: i.text) }
-            return yzjJSON(y, limit: int(a, "limit", 20))
-        default: throw unknown("yzj", cmd, "summary refresh")
-        }
-    }
-
-    static func yzjJSON(_ y: YzjStore, limit: Int) -> [String: Any] {
-        var j: [String: Any] = ["updated": ts(y.updated), "atMe": y.atMeCount, "refreshing": y.refreshing, "problem": y.issue?.text ?? "", "note": y.aiNote ?? ""]
-        if let d = y.digest {
-            j["digest"] = ["todo": d.todo.map { ["who": $0.who, "what": $0.what, "place": $0.place] }, "info": d.info, "rest": d.rest] as [String: Any]
-        }
-        j["chats"] = y.sorted.prefix(limit).map { c in
-            ["name": c.name, "unread": c.unread, "atMe": c.atMe, "needReply": c.needReply, "summary": c.summary ?? c.lastText, "lastTime": c.lastTime, "muted": c.isMuted] as [String: Any]
-        }
         return j
     }
 }

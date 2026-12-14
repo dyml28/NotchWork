@@ -36,7 +36,7 @@ def make_home():
     for f in ["data.json", "topics.json"]:
         if os.path.exists(os.path.join(REAL, f)):
             shutil.copy2(os.path.join(REAL, f), t)
-    for d in ["actions", "yzj"]:
+    for d in ["actions"]:
         if os.path.isdir(os.path.join(REAL, d)):
             shutil.copytree(os.path.join(REAL, d), os.path.join(t, d))
     os.makedirs(os.path.join(t, "bin"))
@@ -243,13 +243,6 @@ def test_cli(home, cl):
             check("action delete 删除 " + a, ok(j), j)
     check("删掉后动作文件没了", not os.path.exists(os.path.join(home, "actions", (aid or "x") + ".json")))
 
-    print("\n[云之家]")
-    j = ctl(home, "yzj", "summary")
-    check("yzj summary 读缓存里的总结", ok(j) and "chats" in res(j), j)
-    j = ctl(home, "yzj", "refresh", timeout=700)
-    check("yzj refresh 立即刷新一次（出问题时给出原因）", ok(j) or err(j), j)
-    if ok(j):
-        check("刷新后更新时间是刚才", res(j).get("updated", "") != "", j)
 
     print("\n[没碰真实数据]")
     rd = open(os.path.join(REAL, "data.json")).read()

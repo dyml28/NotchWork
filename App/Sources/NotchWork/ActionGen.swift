@@ -41,7 +41,7 @@ enum ActionGen {
         "java", "mvn", "gradle", "go", "cargo", "tar", "zip", "unzip", "du", "df", "ps", "kill", "pkill", "killall", "osascript", "echo",
         "cat", "tail", "head", "wc", "sed", "awk", "jq", "pip", "pip3", "launchctl", "defaults", "chmod", "chown", "touch", "ln", "xcodebuild",
         "pod", "uv", "deno", "bun", "lsof", "top", "date", "mdfind", "pbcopy", "pbpaste", "say", "sqlite3", "psql", "mysql", "redis-cli",
-        "gh", "orca", "kiro-cli", "linky", "yzj", "rsync", "sudo", "env", "export", "source", "./",
+        "gh", "orca", "kiro-cli", "linky", "rsync", "sudo", "env", "export", "source", "./",
     ]
     static let scriptPhrases = ["执行脚本", "跑脚本", "运行脚本", "跑这个脚本", "执行这个脚本", "跑这个命令", "执行这个命令", "运行这个命令",
                                 "执行命令", "运行命令", "跑命令", "跑一下命令", "执行这条", "跑这条", "运行这条", "这条命令", "这几条命令"]

@@ -4,7 +4,7 @@ import SwiftUI
 /// 测试用：NOTCH_RUNTIME_TEST=unit|install|real|acp|snap（必须配合 NOTCH_HOME 指到临时目录）
 ///   unit：不联网、不调 AI。用临时目录里的假命令核对：统一查找、各运行环境的参数、默认 AI 怎么选、助手能切哪些、
 ///         安装命令怎么拼、失败原因、输出怎么判断（没登录、退出码不为 0）、动作追问。
-///   install：真的用本机 npm 把 yzj-cli 装到临时目录（npm --prefix），走一遍设置页的安装流程，不动本机全局；
+///   install：真的用本机 npm 把 lingee-cli 装到临时目录（npm --prefix），走一遍设置页的安装流程，不动本机全局；
 ///            另外只看官方安装脚本的地址能不能打开（不执行）。
 ///   real：本机装了的每个 AI 真跑一次「读文件」的只读问答，打印结果（没登录之类只报告，不算失败）。
 ///   acp：本机装了的、支持 ACP 的每个底层只做握手（initialize + session/new），不发问题。
@@ -72,7 +72,7 @@ enum RuntimeTest {
         check("没有任何 AI 时提示指向设置里的安装", AIPrefs.noneMsg.contains("设置 → 外部工具"))
         check("助手页签没有可切换的", AssistBackend.available.isEmpty)
         check("找不到 npm", Installer.npm() == nil)
-        if case .failure(let e) = Installer.plan(ExtTool.all.first { $0.id == "yzj-cli" }!, update: false, current: ToolStatus()) {
+        if case .failure(let e) = Installer.plan(ExtTool.all.first { $0.id == "lingee-cli" }!, update: false, current: ToolStatus()) {
             check("没有 npm 时不装，提示先装 Node", e.msg.contains("Node") && e.msg.contains("nodejs.org"), e.msg)
         } else { check("没有 npm 时不装，提示先装 Node", false, "居然给了安装命令") }
 
@@ -193,11 +193,11 @@ enum RuntimeTest {
 
         print("[runtime] 安装命令")
         let tools = Dictionary(uniqueKeysWithValues: ExtTool.all.map { ($0.id, $0) })
-        check("至少列出 lingee-cli、yzj-cli、kiro-cli 和各运行环境", ["lingee-cli", "yzj-cli", "kiro-cli", "claude", "codex", "gemini", "opencode", "qwen", "cursor-agent", "zcode"].allSatisfy { tools[$0] != nil })
+        check("至少列出 lingee-cli、kiro-cli 和各运行环境", ["lingee-cli", "kiro-cli", "claude", "codex", "gemini", "opencode", "qwen", "cursor-agent", "zcode"].allSatisfy { tools[$0] != nil })
         fake(bin, "npm")
         ToolFinder.clearCache()
-        if case .success(let p) = Installer.plan(tools["yzj-cli"]!, update: false, current: ToolStatus()) {
-            check("npm 装：用找到的 npm，install -g 包名@latest", p.exe == bin + "/npm" && p.args.prefix(3) == ["install", "-g", "@yunzhijia/cli@latest"], p.shown)
+        if case .success(let p) = Installer.plan(tools["lingee-cli"]!, update: false, current: ToolStatus()) {
+            check("npm 装：用找到的 npm，install -g 包名@latest", p.exe == bin + "/npm" && p.args.prefix(3) == ["install", "-g", "@lingee-ai/lingee-cli@latest"], p.shown)
             check("npm 装：代码里不指定源（用本机 npm 配置）", !p.args.contains { $0.contains("registry") })
             check("测试时装到临时目录", Installer.testPrefix == nil || p.args.suffix(2) == ["--prefix", Installer.testPrefix!])
             check("npm 装：npm 所在目录在 PATH 最前（找得到 node）", (p.env["PATH"] ?? "").hasPrefix(bin))
@@ -229,11 +229,11 @@ enum RuntimeTest {
     static func install(_ home: String) async {
         guard let pre = Installer.testPrefix else { print("  ✗ 要设 NOTCH_INSTALL_PREFIX"); fails += 1; return }
         guard let npm = Installer.npm() else { print("  - 本机没有 npm，跳过"); return }
-        print("[runtime] 用本机 npm（\(npm)）把 yzj-cli 装到临时目录 \(pre)")
+        print("[runtime] 用本机 npm（\(npm)）把 lingee-cli 装到临时目录 \(pre)")
         let reg = await ActionProc.run(npm, ["config", "get", "registry"], cwd: home, env: ActionProc.env(forExe: npm), timeout: 30)
         print("  本机 npm 的源：" + String(decoding: reg.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
         let s = ToolsStore.shared
-        let t = ExtTool.all.first { $0.id == "yzj-cli" }!
+        let t = ExtTool.all.first { $0.id == "lingee-cli" }!
         s.status[t.id] = ToolStatus()   // 当作没装
         s.install(t)
         check("开始安装，界面显示进行中", s.jobs[t.id]?.phase == .running)
@@ -243,11 +243,11 @@ enum RuntimeTest {
         print("  输出最后几行：" + (j?.output.split(separator: "\n").suffix(3).joined(separator: " | ") ?? ""))
         check("5 分钟内装完", ok)
         check("装成功", j?.phase == .ok, j?.error ?? "")
-        let exe = pre + "/bin/yzj-cli"
+        let exe = pre + "/bin/lingee-cli"
         check("装在临时目录里", FileManager.default.isExecutableFile(atPath: exe))
         if FileManager.default.isExecutableFile(atPath: exe) {
             ToolFinder.setTestDirs([pre + "/bin"])
-            check("装完重新检测找得到", ToolFinder.find("yzj-cli") == exe, ToolFinder.find("yzj-cli") ?? "nil")
+            check("装完重新检测找得到", ToolFinder.find("lingee-cli") == exe, ToolFinder.find("lingee-cli") ?? "nil")
             let v = ToolFinder.version(exe)
             check("能跑出版本号", v != nil, "nil")
             print("  版本：\(v ?? "-")")

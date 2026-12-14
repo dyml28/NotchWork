@@ -27,8 +27,6 @@ struct ExtTool: Identifiable, Hashable, Sendable {
     static let all: [ExtTool] = [
         ExtTool(id: "lingee-cli", name: "灵基命令行", cli: "lingee-cli", what: "灵基 AI（助手页签可切换，也可做默认 AI）",
                 how: .npm("@lingee-ai/lingee-cli"), site: "https://www.npmjs.com/package/@lingee-ai/lingee-cli", runtime: .lingee),
-        ExtTool(id: "yzj-cli", name: "云之家命令行", cli: "yzj-cli", what: "云之家页签读未读消息用；装好后运行 yzj-cli auth login 登录",
-                how: .npm("@yunzhijia/cli"), site: "https://www.npmjs.com/package/@yunzhijia/cli"),
         ExtTool(id: "kiro-cli", name: "Kiro CLI", cli: "kiro-cli", what: "Kiro AI；Kiro 对话的后台回复要用它",
                 how: .script("curl -fsSL https://cli.kiro.dev/install | bash"), site: "https://kiro.dev/docs/cli/", selfUpdate: ["update"], runtime: .kiro),
         ExtTool(id: "claude", name: "Claude Code", cli: "claude", what: "Anthropic 的 AI 命令行（只用于后台问答）",
