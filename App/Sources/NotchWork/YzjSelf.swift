@@ -477,7 +477,7 @@ final class YzjSelfChat: ObservableObject {
     /// 太长就截断，提示去桌宠里看全文
     static func fit(_ s: String) -> String {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard t.count > maxLen else { return t.isEmpty ? "（总管没有回答）" : t }
+        guard t.count > maxLen else { return t.isEmpty ? "（\(bossName)没有回答）" : t }
         return String(t.prefix(maxLen)) + "\n\n……（太长了，后面的到桌宠「助手」页签里看全文）"
     }
 

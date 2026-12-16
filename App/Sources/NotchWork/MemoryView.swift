@@ -139,7 +139,7 @@ struct GroupHeader: View {
                 Text("\(count) 条").foregroundStyle(.secondary)
                 Spacer()
                 Toggle("每次对话都带上", isOn: Binding(get: { info?.always == true }, set: { store.setMemGroupAlways(name, $0) }))
-                    .help("开着时，助手的总管和每个 bot 开始干活前都会先看这一组；适合偏好、规则这类。其余分组要用时才去查。")
+                    .help("开着时，助手的\(bossName)和每个 bot 开始干活前都会先看这一组；适合偏好、规则这类。其余分组要用时才去查。")
             }
             TextField("这组记什么（一句话，AI 归类时看）", text: $desc).textFieldStyle(.plain).foregroundStyle(.secondary)
                 .focused($descFocus).onSubmit { store.setMemGroupDesc(name, desc) }

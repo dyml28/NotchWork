@@ -33,8 +33,13 @@ struct BotDoc: Equatable {
     }
 }
 
+/// 总管给主人看的名字。内部键、文件名、存档里仍用 coordinator / 总管的旧写法，改名不影响旧数据
+let bossName = "彼岸终焉の断罪代行者·改"
+
 enum BotAdmin {
     static let coordinatorKey = "coordinator"
+    /// 主人以前改过、存着旧名字的总管说明，读出来时换成新名字
+    static func renameBoss(_ t: String) -> String { t.replacingOccurrences(of: "总管", with: bossName) }
     static var overrides: String { (AssistFiles.helpers as NSString).appendingPathComponent("overrides") }
     static func basePath(_ key: String) -> String { (AssistFiles.helpers as NSString).appendingPathComponent(key + ".md") }
     static func overridePath(_ key: String) -> String { (overrides as NSString).appendingPathComponent(key + ".md") }
@@ -93,8 +98,8 @@ enum BotAdmin {
     static func entries() -> [Entry] {
         var out: [Entry] = []
         let cp = effectivePath(coordinatorKey)
-        var ce = Entry(key: coordinatorKey, name: "总管", kind: .coordinator, file: cp)
-        if !FileManager.default.fileExists(atPath: basePath(coordinatorKey)) { ce.error = "缺少总管的分派规则，重新安装一次桌宠" }
+        var ce = Entry(key: coordinatorKey, name: bossName, kind: .coordinator, file: cp)
+        if !FileManager.default.fileExists(atPath: basePath(coordinatorKey)) { ce.error = "缺少\(bossName)的分派规则，重新安装一次桌宠" }
         else { do { _ = try read(cp) } catch { ce.error = reason(error) } }
         out.append(ce)
         let files = ((try? FileManager.default.contentsOfDirectory(atPath: AssistFiles.helpers)) ?? [])
@@ -128,7 +133,7 @@ enum BotAdmin {
     // MARK: 读写
 
     static func doc(_ key: String) throws -> BotDoc { BotDoc.from(key: key, text: try read(effectivePath(key))) }
-    static func coordinatorText() throws -> String { try read(effectivePath(coordinatorKey)) }
+    static func coordinatorText() throws -> String { renameBoss(try read(effectivePath(coordinatorKey))) }
 
     /// 写一份：内置 bot 和总管写覆盖文件（和内置的一模一样时删掉覆盖文件），自定义 bot 写它自己的文件
     private static func write(_ key: String, _ text: String) throws {
@@ -167,7 +172,7 @@ enum BotAdmin {
         if t.isEmpty { return "名字不能空着" }
         if t.count > 24 { return "名字太长了，最多 24 个字" }
         if t.contains("\n") || t.contains("\r") { return "名字里不能换行" }
-        if t == "总管" { return "「总管」是第一层的名字，bot 不能叫这个" }
+        if t == "总管" || t == bossName { return "「\(bossName)」是第一层的名字，bot 不能叫这个" }
         for e in entries() where e.key != except && e.kind != .coordinator && e.error == nil {
             if e.name.compare(t, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame { return "名字重复：已经有一个叫「\(e.name)」的 bot 了，换一个名字" }
         }
@@ -197,7 +202,7 @@ enum BotAdmin {
 
     /// 删除自定义 bot
     static func delete(_ key: String) throws {
-        if key == coordinatorKey { throw Failure.reason("总管不能删") }
+        if key == coordinatorKey { throw Failure.reason("\(bossName)不能删") }
         if isBuiltin(key) { throw Failure.reason("内置 bot 不能删，改坏了可以点「恢复默认」") }
         let fm = FileManager.default
         guard fm.fileExists(atPath: basePath(key)) else { throw Failure.reason("这个 bot 已经不在了") }
