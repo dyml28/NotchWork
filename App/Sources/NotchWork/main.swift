@@ -2,9 +2,8 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     var notch: PetController!
-    var window: NSWindow?
     let nav = ClientNav()
 
     private var docsWait: DocsWaitPanel?
@@ -46,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let d = ProcessInfo.processInfo.environment["NOTCH_DRAGON_SNAP"] { DragonSnap.run(d) { NSApp.terminate(nil) }; return }
         if let d = ProcessInfo.processInfo.environment["NOTCH_QUICK_SNAP"] { QuickNoteSnap.run(d) { NSApp.terminate(nil) }; return }
         if let d = ProcessInfo.processInfo.environment["NOTCH_SNAP"] { NoteSnap.run(d) { NSApp.terminate(nil) }; return }
+        if ProcessInfo.processInfo.environment["NOTCH_CLIENTWIN_TEST"] == "1" { ClientWinTest.run { code in fflush(stdout); exit(code) }; return }
         if ProcessInfo.processInfo.environment["NOTCH_DRAG_TEST"] == "1" { DragTest.run { NSApp.terminate(nil) }; return }
         if ProcessInfo.processInfo.environment["NOTCH_REPLY_KEYS"] == "1" { ReplyKeysTest.run { NSApp.terminate(nil) }; return }
         if ProcessInfo.processInfo.environment["NOTCH_REPLY_TEST"] == "1" { ReplyTest.run { NSApp.terminate(nil) }; return }
@@ -86,28 +86,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         openClient(work: nil); return true
     }
 
+    /// 客户端窗口（记位置、叫到前面、拖动交给系统，见 ClientWindow.swift）
+    private lazy var client: ClientWindowController = {
+        let c = ClientWindowController { [nav] in AnyView(ClientRoot(nav: nav)) }
+        c.onClose = { NSApp.setActivationPolicy(.accessory) }
+        return c
+    }()
+
     func openClient(work: String?) {
         if let w = work { nav.work = w; nav.page = .work }
-        if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 660),
-                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-            w.title = appName
-            // 标题栏透明、不显示标题：左侧菜单顶到窗口最上面，应用名写在菜单顶上
-            w.titlebarAppearsTransparent = true
-            w.titleVisibility = .hidden
-            w.contentViewController = NSHostingController(rootView: ClientRoot(nav: nav))
-            w.isReleasedWhenClosed = false
-            w.delegate = self
-            w.setFrameAutosaveName("ClientWindow")
-            if w.frame.origin == .zero { w.center() }
-            window = w
-        }
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
+        client.show()
     }
-
-    func windowWillClose(_ n: Notification) { NSApp.setActivationPolicy(.accessory) }
 }
 
 MainActor.assumeIsolated {

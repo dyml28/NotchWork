@@ -1,0 +1,89 @@
+import AppKit
+import SwiftUI
+
+/// 客户端窗口核对：NOTCH_CLIENTWIN_TEST=1。不动键盘鼠标，窗口全透明、不接鼠标，跑完退出。
+/// 查：记住的位置能还原、不在屏幕上就回默认、关了再开不挪、重启后还在原处、界面切页不改窗口大小、顶部拖动条在最上层。
+@MainActor
+enum ClientWinTest {
+    static func run(_ finish: @escaping (Int32) -> Void) {
+        var fails = 0
+        func check(_ ok: Bool, _ name: String) { print((ok ? "通过 " : "失败 ") + name); if !ok { fails += 1 } }
+        let d = UserDefaults.standard
+        let keepNew = d.string(forKey: ClientWindowController.frameKey), keepOld = d.string(forKey: ClientWindowController.legacyKey)
+        // 跑完把记住的位置还原成跑之前的样子
+        func done(_ code: Int32) {
+            if let k = keepNew { d.set(k, forKey: ClientWindowController.frameKey) } else { d.removeObject(forKey: ClientWindowController.frameKey) }
+            if let k = keepOld { d.set(k, forKey: ClientWindowController.legacyKey) } else { d.removeObject(forKey: ClientWindowController.legacyKey) }
+            finish(code)
+        }
+
+        // 一、算位置（两块并排的 1920×1080 屏）
+        let screens = [NSRect(x: 0, y: 0, width: 1920, height: 1050), NSRect(x: 1920, y: 0, width: 1920, height: 1080)]
+        let F = ClientWindowController.restoredFrame
+        let saved = NSRect(x: 2300, y: 150, width: 1200, height: 720)
+        check(F(NSStringFromRect(saved), screens, screens[0]) == saved, "记住的位置在第二块屏上：原处、原尺寸打开")
+        let def = F(nil, screens, screens[0])
+        check(def.size == ClientWindowController.defaultSize && abs(def.midX - 960) <= 1 && abs(def.midY - 525) <= 1, "没记过：主屏中间、默认大小")
+        check(F(NSStringFromRect(NSRect(x: 4200, y: 100, width: 1000, height: 660)), screens, screens[0]) == def, "记住的位置已不在任何屏幕上（拔了外接屏）：回默认位置")
+        check(F(NSStringFromRect(NSRect(x: 300, y: 1060, width: 1000, height: 660)), screens, screens[0]) == def, "窗口顶部跑到屏幕上沿外面、抓不到：回默认位置")
+        let half = NSRect(x: -700, y: 200, width: 1000, height: 660)
+        check(F(NSStringFromRect(half), screens, screens[0]) == half, "一半拖出屏幕但顶部还能抓到：照旧在那里")
+        let tiny = F(NSStringFromRect(NSRect(x: 100, y: 100, width: 300, height: 200)), screens, screens[0])
+        check(tiny.size == ClientWindowController.minSize && tiny.origin == NSPoint(x: 100, y: 100), "记的尺寸比最小还小：按最小尺寸")
+
+        // 二、旧版系统存的位置接过来
+        d.removeObject(forKey: ClientWindowController.frameKey)
+        d.set("379 143 1197 711 0 0 1920 1050 ", forKey: ClientWindowController.legacyKey)
+        check(ClientWindowController.savedString().map(NSRectFromString) == NSRect(x: 379, y: 143, width: 1197, height: 711), "升级后第一次打开：沿用旧版记住的位置")
+
+        // 三、真窗口（透明、不接鼠标、不切前台）
+        guard let vf = NSScreen.main?.visibleFrame else { print("没有屏幕，跳过真窗口核对"); done(fails == 0 ? 0 : 1); return }
+        let start = NSRect(x: vf.minX + 40, y: vf.minY + 40, width: 1100, height: 700)
+        d.set(NSStringFromRect(start), forKey: ClientWindowController.frameKey)
+        let nav = ClientNav()
+        func makeController() -> ClientWindowController {
+            let c = ClientWindowController { AnyView(ClientRoot(nav: nav)) }
+            c.activates = false
+            c.prepare = { w in w.alphaValue = 0; w.ignoresMouseEvents = true }
+            return c
+        }
+        let c = makeController()
+        c.show()
+        guard let w = c.window else { check(false, "窗口建出来"); done(1); return }
+        check(w.frame == start, "打开在记住的位置和尺寸：\(NSStringFromRect(w.frame))")
+        let strip = w.contentView?.subviews.last
+        check(strip is TitleDragStrip && strip?.frame.maxY == w.contentView?.bounds.maxY && strip?.frame.height == ClientWindowController.dragStripHeight && strip?.mouseDownCanMoveWindow == false,
+              "顶部拖动条在最上层、贴着窗口顶，按下交给系统拖")
+
+        let pages = Page.allCases
+        var i = 0
+        func next() {
+            if i < pages.count { nav.page = pages[i]; i += 1; DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: next); return }
+            if let out = ProcessInfo.processInfo.environment["NOTCH_CLIENTWIN_SHOT"], let v = w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                nav.page = .today
+                v.layoutSubtreeIfNeeded(); v.cacheDisplay(in: v.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+            }
+            check(w.frame == start && w.contentMinSize == ClientWindowController.minSize, "切遍所有页面：窗口位置、大小、最小尺寸都没被界面改动")
+            // 模拟拖完、改完大小（系统拖动结束会发「窗口挪了」）
+            let moved = NSRect(x: start.minX + 120, y: start.minY + 30, width: 1180, height: 690)
+            w.setFrame(moved, display: false)
+            check(d.string(forKey: ClientWindowController.frameKey).map(NSRectFromString) == moved, "拖完 / 改完大小：马上记下新位置和尺寸")
+            w.close()
+            c.show()
+            check(c.window === w && w.frame == moved && w.isVisible, "关了再打开：还是那个窗口，在关之前的位置")
+            // 被别的窗口挡住时再点打开：只叫到前面，不挪
+            c.show()
+            check(w.frame == moved, "已经开着再点打开：不重置位置")
+            w.close()
+            // 模拟重启应用：新的窗口管理器读记住的位置
+            let c2 = makeController()
+            c2.show()
+            check(c2.window?.frame == moved, "重启后打开：在上次关窗时的位置和尺寸")
+            c2.window?.close()
+            print(fails == 0 ? "[clientwin] 全部通过" : "[clientwin] 有 \(fails) 项没通过")
+            done(fails == 0 ? 0 : 1)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: next)
+    }
+}

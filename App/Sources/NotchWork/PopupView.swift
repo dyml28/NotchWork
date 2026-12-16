@@ -40,16 +40,15 @@ struct NotchExpanded: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // 操作行：打开客户端、收起在右（新建备忘改成备忘页签顶上的直接输入框）
-            HStack(spacing: 14) {
+            // 右上角只留一个「打开客户端」图标，悬停时左边浮出说明；收起靠点弹窗外面
+            HStack(spacing: 0) {
                 Spacer()
-                Button("打开客户端") { model.set(false); if model.tab == 1 { model.onOpenNotes() } else { model.onOpenClient(model.focus) } }.buttonStyle(.plain).foregroundStyle(.secondary)
-                Button("收起") { model.set(false) }.buttonStyle(.plain).foregroundStyle(.secondary)
-            }.font(.system(size: FS.button)).lineLimit(1).fixedSize(horizontal: false, vertical: true)
+                OpenClientButton(notes: model.tab == 1) { model.set(false); if model.tab == 1 { model.onOpenNotes() } else { model.onOpenClient(model.focus) } }
+            }
             PopupTabBar(model: model, store: store)
             PopupTabContent(model: model, store: store)
         }
-        .padding(.top, 20)
+        .padding(.top, 10)
         .padding(.horizontal, 24).padding(.bottom, 20)
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -57,6 +56,31 @@ struct NotchExpanded: View {
         // 右键「引用到对话」后的悬浮对话框：盖在当前页签（和详情页）底部，不切页签
         .overlay { QuoteComposerLayer(model: model) }
         .overlay { if let p = model.preview { ImagePreview(name: p) { model.preview = nil } } }
+    }
+}
+
+/// 弹窗右上角的「打开客户端」：圆形图标按钮，悬停时变亮、左边浮出一行说明（弹窗不抢焦点时系统提示可能不出，所以自己画）
+struct OpenClientButton: View {
+    var notes: Bool
+    var act: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: act) {
+            HStack(spacing: 8) {
+                if hover {
+                    Text(notes ? "在客户端里看备忘" : "打开客户端").font(.system(size: FS.small)).foregroundStyle(Color(white: 0.78))
+                        .transition(.opacity.combined(with: .offset(x: 6)))
+                }
+                Image(systemName: "macwindow").font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(hover ? Color.white : Color(white: 0.62))
+                    .frame(width: 30, height: 30)
+                    .background(Color.white.opacity(hover ? 0.14 : 0.06), in: Circle())
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
+        .help(notes ? "在客户端里看备忘" : "打开客户端")
     }
 }
 

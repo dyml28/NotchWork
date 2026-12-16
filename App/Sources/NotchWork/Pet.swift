@@ -97,6 +97,7 @@ final class PetController {
     private var open = false
     private var animID = 0
     private var monitor: Any?
+    private var localMonitor: Any?
     private var bag: Set<AnyCancellable> = []
     private var lastWaiting = -1
 
@@ -381,11 +382,21 @@ final class PetController {
         }
     }
 
+    /// 点弹窗外面就收起：别的 App、桌面（全局监听），以及本应用的客户端窗口（本地监听；弹窗、小龙、右键菜单不算）
     private func watchOutside() {
         stopWatch()
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated { self?.setOpen(false) }
         }
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
+            MainActor.assumeIsolated {
+                if let w = e.window, !(w is NSPanel), w.level == .normal { self?.setOpen(false) }
+            }
+            return e
+        }
     }
-    private func stopWatch() { if let m = monitor { NSEvent.removeMonitor(m); monitor = nil } }
+    private func stopWatch() {
+        if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
+        if let m = localMonitor { NSEvent.removeMonitor(m); localMonitor = nil }
+    }
 }
