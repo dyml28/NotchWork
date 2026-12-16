@@ -57,6 +57,11 @@ enum YzjSelfTest {
     elif a[:3] == ["im", "message", "send"]:
         st["seq"] += 1
         m = {"msgId": "s%d" % st["seq"], "msgType": opt("--msg-type"), "content": opt("--content"), "fromOpenId": "me", "sendTime": t(st["seq"])}
+        rid = opt("--reply-msg-id")
+        if rid:
+            src = next((x for x in st["msgs"] if x["msgId"] == rid), {})
+            root = ((src.get("param") or {}).get("replyRootMsgId")) or rid
+            m["param"] = {"replyMsgId": rid, "replyRootMsgId": root, "replySummary": (src.get("content") or "")[:20]}
         st["msgs"].append(m); st["sent"].append(m)
         out = {"msgId": m["msgId"]}
     else:
@@ -72,15 +77,23 @@ enum YzjSelfTest {
         if let d = try? JSONSerialization.data(withJSONObject: j) { try? d.write(to: URL(fileURLWithPath: fakeFile)) }
     }
     /// 主人在云之家里发一条
-    static func say(_ text: String, type: String = "text") {
+    /// replyTo：引用回复哪条（param 里带上 replyMsgId、replyRootMsgId、replySummary，和云之家一样）
+    static func say(_ text: String, type: String = "text", replyTo: String? = nil, root: String? = nil, summary: String? = nil) {
         var j = read()
         var seq = (j["seq"] as? Int) ?? 0
         seq += 1
         var ms = (j["msgs"] as? [[String: Any]]) ?? []
-        ms.append(["msgId": "m\(seq)", "msgType": type, "content": text, "fromOpenId": "me", "sendTime": String(format: "2026-12-16 15:%02d:%02d.000", seq / 60, seq % 60)])
+        var m: [String: Any] = ["msgId": "m\(seq)", "msgType": type, "content": text, "fromOpenId": "me", "sendTime": String(format: "2026-12-16 15:%02d:%02d.000", seq / 60, seq % 60)]
+        if let r = replyTo {
+            let src = ms.first { ($0["msgId"] as? String) == r }
+            let srcRoot = ((src?["param"] as? [String: Any])?["replyRootMsgId"] as? String) ?? r
+            m["param"] = ["replyMsgId": r, "replyRootMsgId": root ?? srcRoot, "replySummary": summary ?? String(((src?["content"] as? String) ?? "").prefix(20))]
+        }
+        ms.append(m)
         j["seq"] = seq; j["msgs"] = ms
         write(j)
     }
+    static var lastId: String { ((read()["msgs"] as? [[String: Any]])?.last?["msgId"] as? String) ?? "" }
     static var calls: [String] { (read()["calls"] as? [String]) ?? [] }
     static var sent: [[String: Any]] { (read()["sent"] as? [[String: Any]]) ?? [] }
     static func set(_ k: String, _ v: Any) { var j = read(); j[k] = v; write(j) }
@@ -137,11 +150,13 @@ enum YzjSelfTest {
         check("多行的用 Markdown 发", YzjSelfChat.looksMarkdown("一\n二") && !YzjSelfChat.looksMarkdown("一句话"))
 
         var got: [String] = []
+        var threads: [String] = []
+        var bgs: [String?] = []
         var block = false
         func make() -> YzjSelfChat {
             let y = YzjSelfChat()
-            y.handler = { text in
-                got.append(text)
+            y.handler = { text, th, bg in
+                got.append(text); threads.append(th); bgs.append(bg)
                 if block { while block { try? await Task.sleep(nanoseconds: 100_000_000) } }
                 try? await Task.sleep(nanoseconds: 300_000_000)
                 if text.contains("失败") { return (false, "测试用的失败原因") }
@@ -212,6 +227,49 @@ enum YzjSelfTest {
         check("限流前读到的 10 条照常做完", got.count == g1 + 10, "\(got.count - g1)")
         await y.tick(); await idle(y, 60)
         check("1 分钟后接着翻，后面 5 条也做了，顺序不乱", Array(got[g1...]) == (1...15).map { "限流翻页第 \($0) 条" }, got[g1...].joined(separator: " | "))
+
+        print("[yzj] 引用回复：接着聊还是新任务")
+        say("帮我查一下待测")
+        let a1 = lastId
+        await y.tick(); await idle(y)
+        let t1 = threads.last ?? ""
+        check("不引用的开新对话", t1 == a1, t1)
+        let tail = sent.suffix(2)
+        check("「收到」和结果都引用主人那条发", tail.allSatisfy { (($0["param"] as? [String: Any])?["replyMsgId"] as? String) == a1 })
+        let res1 = (tail.last?["msgId"] as? String) ?? ""
+        check("发回的「收到」和结果都记在这个对话下", tail.allSatisfy { y.thread(of: ($0["msgId"] as? String) ?? "") == a1 })
+        await y.tick(); await idle(y)
+        say("其中最久的是哪条？", replyTo: res1)
+        await y.tick(); await idle(y)
+        check("引用桌宠的结果：接着那个对话聊", threads.last == a1 && bgs.last! == nil, threads.last ?? "")
+        let a2 = lastId
+        await y.tick(); await idle(y)
+        say("再补充一句", replyTo: a1)
+        await y.tick(); await idle(y)
+        check("引用自己之前的指令：也接着那个对话", threads.last == a1)
+        await y.tick(); await idle(y)
+        say("只认得开头那条", replyTo: "不认识的编号", root: a1)
+        await y.tick(); await idle(y)
+        check("直接回复的那条不认得、开头那条认得：按开头那条接着聊", threads.last == a1)
+        await y.tick(); await idle(y)
+        say("新的事：记个备忘")
+        let b1 = lastId
+        await y.tick(); await idle(y)
+        check("不引用就是新任务，开新对话", threads.last == b1 && b1 != a1)
+        await y.tick(); await idle(y)
+        say("这条以前的你看看", replyTo: "m1", summary: "很早以前的一句")
+        let c1 = lastId
+        await y.tick(); await idle(y)
+        check("引用桌宠没处理过的旧消息：开新对话，带上被引用的摘要", threads.last == c1 && bgs.last! == "很早以前的一句", "\(threads.last ?? "") \(String(describing: bgs.last))")
+        _ = a2
+        await y.tick(); await idle(y)
+
+        print("[yzj] 页签里同一个对话放在一起")
+        let ms: [AsstMsg] = [AsstMsg(role: .user, text: "A1", thread: "a"), AsstMsg(role: .boss, text: "A1 结果", thread: "a"),
+                             AsstMsg(role: .user, text: "B1", thread: "b"), AsstMsg(role: .boss, text: "B1 结果", thread: "b"),
+                             AsstMsg(role: .user, text: "页签里说的"), AsstMsg(role: .user, text: "A2", thread: "a", followUp: true), AsstMsg(role: .boss, text: "A2 结果", thread: "a")]
+        let order = AssistantStore.grouped(ms).map(\.text)
+        check("A 的两轮排在一起，B 和页签里说的跟在后面", order == ["A1", "A1 结果", "A2", "A2 结果", "B1", "B1 结果", "页签里说的"], order.joined(separator: ","))
 
         print("[yzj] 长结果")
         say("给个长的")
@@ -304,6 +362,18 @@ enum YzjSelfTest {
         let users = a.messages.filter { $0.role == .user }.count
         await y.tick(); await idle(y)
         check("下一轮读到自己发回的，不当指令", a.messages.filter { $0.role == .user }.count == users && sent.count == 2)
+        // 引用桌宠的结果接着问：同一个总管对话，能接上上一轮
+        let res = (sent.last?["msgId"] as? String) ?? ""
+        let follow = env("NOTCH_YZJ_FOLLOW") ?? "刚才说的那个数，再加 100 是多少？只回数字"
+        say(follow, replyTo: res)
+        await y.tick()
+        _ = await Hub.wait(900) { !y.working && y.queued == 0 }
+        let th = a.messages.first { $0.role == .user && $0.text == ask }?.thread
+        let f = a.messages.first { $0.role == .user && $0.text == follow }
+        print("[yzj] 接着问：")
+        for m in sent.suffix(2) { print("  发回云之家：\(((m["content"] as? String) ?? "").replacingOccurrences(of: "\n", with: " ⏎ ").prefix(300))") }
+        check("引用回复的一句接在同一个对话里", th != nil && f?.thread == th && f?.followUp == true)
+        check("接着问也有结果发回", sent.count == 4 && !((sent.last?["content"] as? String) ?? "").contains("没做成"))
     }
 
     static func env(_ k: String) -> String? { ProcessInfo.processInfo.environment[k].flatMap { $0.isEmpty ? nil : $0 } }

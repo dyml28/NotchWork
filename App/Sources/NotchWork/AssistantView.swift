@@ -75,7 +75,7 @@ struct AssistantTab: View {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         if a.messages.isEmpty { AsstEmpty { text = $0 } }
                         // 被别的 bot 叫来的卡片嵌在叫它的那张卡里，这里只列第一层
-                        ForEach(a.messages.filter { $0.parent == nil }) { m in AsstRow(m: m).id(m.id) }
+                        ForEach(AssistantStore.grouped(a.messages.filter { $0.parent == nil })) { m in AsstRow(m: m).id(m.id) }
                         Color.clear.frame(height: 1).id("bottom")
                     }.padding(.trailing, 4)
                 }
@@ -157,7 +157,7 @@ struct AsstRow: View {
             HStack { Spacer(minLength: 60)
                 VStack(alignment: .trailing, spacing: 3) {
                     if m.source == "yzj" {
-                        Label("来自云之家", systemImage: "iphone").font(.system(size: FS.small)).foregroundStyle(Color(white: 0.6))
+                        Label(m.followUp == true ? "来自云之家 · 接着上一轮" : "来自云之家", systemImage: "iphone").font(.system(size: FS.small)).foregroundStyle(Color(white: 0.6))
                     }
                     Text(m.text).font(.system(size: FS.body)).foregroundStyle(.white).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)

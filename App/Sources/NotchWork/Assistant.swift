@@ -48,6 +48,10 @@ struct AsstMsg: Codable, Identifiable, Hashable {
     var backend: String? = nil
     /// 主人的话从哪来的：yzj = 云之家里发给自己的（空 = 在桌宠里说的）
     var source: String? = nil
+    /// 属于哪个对话：云之家里每个新任务一个对话（引用回复的接着那个对话聊）；空 = 页签里那条主对话
+    var thread: String? = nil
+    /// 主人的话：是接着这个对话聊的后续一轮
+    var followUp: Bool? = nil
 }
 
 /// 一个 bot 的定义（来自 assistant/helpers/<内部编号>.md）。名单不写死：文件夹里放一个文件就多一个 bot。
@@ -361,6 +365,11 @@ final class AssistantStore: ObservableObject {
 
     private var conns: [AssistBackend: ACPConn] = [:]
     private var boss: (backend: AssistBackend, session: String, primed: Bool)?
+    /// 云之家来的每个对话一个总管会话（最多留 20 个，旧的关掉；重启后新开，把这个对话之前的几轮带上）
+    private var threadBoss: [String: (backend: AssistBackend, session: String, primed: Bool)] = [:]
+    private var threadOrder: [String] = []
+    /// 这一轮属于哪个对话（这一轮里新加的消息都记上）
+    private var curThread: String? = nil
     private enum Role { case boss, helper(msg: String, key: String) }
     private var roles: [String: Role] = [:]
     /// 总管这一轮的回答：hidden 时收进 capture（分派用的 JSON，不显示），visible 时写进这条消息
@@ -422,7 +431,11 @@ final class AssistantStore: ObservableObject {
 
     private func idx(_ id: String) -> Int? { messages.lastIndex { $0.id == id } }
     @discardableResult
-    private func append(_ m: AsstMsg) -> String { messages.append(m); save(); return m.id }
+    private func append(_ m: AsstMsg) -> String {
+        var m = m
+        if m.thread == nil { m.thread = curThread }
+        messages.append(m); save(); return m.id
+    }
     private func edit(_ id: String, _ f: (inout AsstMsg) -> Void) {
         guard let i = idx(id) else { return }
         f(&messages[i]); save()
@@ -439,6 +452,7 @@ final class AssistantStore: ObservableObject {
     private func dropBoss() {
         guard !busy else { return }
         boss = nil
+        threadBoss = [:]; threadOrder = []
         for (b, c) in conns where b != backend { c.stop(); conns[b] = nil }
     }
 
@@ -465,13 +479,21 @@ final class AssistantStore: ObservableObject {
 
     /// 外部入口（云之家里发给自己的话）：等手上这一轮做完，当作主人的一句话跑一轮，返回总管最后说的话。
     /// 在页签里照常显示，主人的话上标着从哪来的
-    func runExternal(_ text: String, source: String) async -> (ok: Bool, text: String) {
+    /// thread：这句属于哪个对话（同一个对话接着同一个总管会话聊）；background：引用了桌宠没处理过的旧消息时，被引用的内容摘要
+    func runExternal(_ text: String, source: String, thread: String? = nil, background: String? = nil) async -> (ok: Bool, text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return (false, "是空的") }
         while busy { try? await Task.sleep(nanoseconds: 500_000_000) }
-        let uid = append(AsstMsg(role: .user, text: t, backend: backend.rawValue, source: source))
+        let follow = thread.map { th in messages.contains { $0.thread == th } } ?? false
+        let uid = append(AsstMsg(role: .user, text: t, backend: backend.rawValue, source: source, thread: thread, followUp: follow ? true : nil))
         busy = true; stopped = false
-        await turn(t, note: source == "yzj" ? "（这句是主人在云之家里发给自己的，你最后的汇报会原样发回云之家，写短一点）\n" : "")
+        curThread = thread
+        var note = source == "yzj" ? "（这句是主人在云之家里发给自己的，你最后的汇报会原样发回云之家，写短一点）\n" : ""
+        if let bg = background?.trimmingCharacters(in: .whitespacesAndNewlines), !bg.isEmpty {
+            note += "（主人引用了之前的一条消息，内容摘要：「\(bg.prefix(500))」，作为背景参考）\n"
+        }
+        await turn(t, note: note, thread: thread)
+        curThread = nil
         busy = false; phase = ""
         saveNow()
         guard let i = idx(uid) else { return (false, "没找到这一轮的记录") }
@@ -500,6 +522,7 @@ final class AssistantStore: ObservableObject {
             guard let self else { return }
             if self.conns[b] === c { self.conns[b] = nil }
             if self.boss?.backend == b { self.boss = nil }
+            self.threadBoss = self.threadBoss.filter { $0.value.backend != b }
         }
         try FileManager.default.createDirectory(atPath: AssistFiles.work, withIntermediateDirectories: true)
         try c.start(cwd: AssistFiles.work)
@@ -508,7 +531,7 @@ final class AssistantStore: ObservableObject {
         return c
     }
 
-    private func turn(_ text: String, note: String = "") async {
+    private func turn(_ text: String, note: String = "", thread: String? = nil) async {
         let b = backend
         do {
             guard let sys = AssistFiles.coordinator() else { throw ACPError(message: "缺少总管说明文件 assistant/helpers/coordinator.md，重新跑一次 install.sh") }
@@ -516,23 +539,40 @@ final class AssistantStore: ObservableObject {
             let c = try await connection()
             // 主人在客户端改了总管的说明：总管换个新会话，用上新说明
             let raw = (try? BotAdmin.coordinatorText()) ?? ""
-            if boss != nil, raw != bossRaw { boss = nil }
+            if boss != nil || !threadBoss.isEmpty, raw != bossRaw { boss = nil; threadBoss = [:]; threadOrder = [] }
             bossRaw = raw
-            if boss == nil || boss?.backend != b {
-                let sid = try await c.newSession(cwd: AssistFiles.work, system: sys)
-                boss = (b, sid, c.systemPromptInSession)
-                roles[sid] = .boss
-                freshBoss.insert(sid)
+            let bs: (backend: AssistBackend, session: String, primed: Bool)
+            if let th = thread {
+                // 云之家来的：每个对话自己一个总管会话
+                if let x = threadBoss[th], x.backend == b { bs = x } else {
+                    let sid = try await c.newSession(cwd: AssistFiles.work, system: sys)
+                    bs = (b, sid, c.systemPromptInSession)
+                    roles[sid] = .boss
+                    freshBoss.insert(sid)
+                    threadBoss[th] = bs
+                    threadOrder.append(th)
+                    while threadOrder.count > 20 { let o = threadOrder.removeFirst(); if let x = threadBoss.removeValue(forKey: o) { c.close(x.session) } }
+                }
+                threadBoss[th]?.primed = true
+            } else {
+                if boss == nil || boss?.backend != b {
+                    let sid = try await c.newSession(cwd: AssistFiles.work, system: sys)
+                    boss = (b, sid, c.systemPromptInSession)
+                    roles[sid] = .boss
+                    freshBoss.insert(sid)
+                }
+                guard let x = boss else { return }
+                bs = x
+                boss?.primed = true
             }
-            guard let bs = boss else { return }
             var prompt = ""
             let roster = AssistFiles.roster()
-            if !bs.primed { prompt += sys + "\n\n"; boss?.primed = true }
+            if !bs.primed { prompt += sys + "\n\n" }
             else if roster != bossRoster { prompt += "（bot 名单有变化，以这份为准）\n" + roster + "\n\n" }
             bossRoster = roster
             // 新开的总管会话：带上最近几轮对话
             if freshBoss.remove(bs.session) != nil {
-                let rc = recap()
+                let rc = recap(thread: thread)
                 if !rc.isEmpty { prompt += "（之前在这个页签里的对话，供参考）\n" + rc + "\n\n" }
             }
             prompt += note + "主人说：" + text
@@ -577,8 +617,9 @@ final class AssistantStore: ObservableObject {
     private var bossRaw = ""
 
     /// 最近几轮主人和总管说的话（不含刚发的这一句）
-    private func recap() -> String {
-        let l = messages.dropLast().filter { $0.role == .user || $0.role == .boss }.suffix(12)
+    /// thread 不为空时只带这个对话的（云之家的新任务就是从头开始）
+    private func recap(thread: String? = nil) -> String {
+        let l = messages.dropLast().filter { ($0.role == .user || $0.role == .boss) && (thread == nil ? $0.thread == nil : $0.thread == thread) }.suffix(12)
         return l.map { ($0.role == .user ? "主人：" : "总管：") + String($0.text.prefix(300)) }.joined(separator: "\n")
     }
 
@@ -787,6 +828,16 @@ final class AssistantStore: ObservableObject {
     func answer(_ msgId: String, allow: Bool) {
         guard let w = permWait.removeValue(forKey: msgId) else { return }
         w.resume(returning: allow)
+    }
+
+    /// 页签里怎么排：同一个对话（云之家来的）的几轮放在一起，排在这个对话第一次出现的位置
+    static func grouped(_ msgs: [AsstMsg]) -> [AsstMsg] {
+        var seen = Set<String>(), out: [AsstMsg] = []
+        for m in msgs {
+            guard let th = m.thread else { out.append(m); continue }
+            if seen.insert(th).inserted { out += msgs.filter { $0.thread == th } }
+        }
+        return out
     }
 
     /// 截图用：直接放一组消息

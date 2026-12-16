@@ -10,6 +10,9 @@ import Foundation
 // - 防死循环：桌宠自己发出去的每条消息记下 msgId（和发送放在同一把锁里，读不到「刚发出、还没记上」的那条），读到就跳过；
 //   另外自己发的都带「【桌宠】」开头、最近发过的原文也记着，作为后备。
 // - 只收文字（text / md）；文件、图片、系统提示跳过。
+// - 多轮对话按引用回复分：主人引用回复某条（自己以前的指令，或桌宠发回的「收到」、结果），就接着那条所属的总管对话聊；
+//   不是引用回复的一律开新对话。引用的是桌宠没处理过的旧消息，也开新对话，把被引用内容的摘要带上作背景。
+//   每条消息属于哪个对话记在 threads 里（按 replyMsgId 找，找不到再按 replyRootMsgId 找）；桌宠发回的都引用主人那条指令。
 // - 限流（10000429 / rate_limit / 请求过于频繁）：下一次延后 1 分钟；读失败不推进游标，不漏消息。
 // - 登录过期、本机没有 yzj-cli：停下不再每 10 秒试，设置里那一项上显示一句原因；之后每 5 分钟悄悄再试一次，或主人重开开关时马上试。
 
@@ -44,9 +47,19 @@ final class YzjSelfChat: ObservableObject {
         var sentText: [String] = []
         /// 游标后面已经做完的（前面还有没做完的时，游标推不过去）
         var done: [String] = []
+        /// 每条消息属于哪个对话（主人的指令、桌宠发回的「收到」和结果都记），值是这个对话第一条指令的编号
+        var threads: [String: String]? = nil
+        /// 记的先后（太多时先丢旧的）
+        var threadKeys: [String]? = nil
     }
 
-    struct Entry: Equatable { var id: String; var text: String?; var finished: Bool }
+    struct Entry: Equatable {
+        var id: String; var text: String?; var finished: Bool
+        /// 引用回复：直接回复的那条、这串回复最开始的那条、被引用内容的摘要
+        var replyTo: String? = nil
+        var replyRoot: String? = nil
+        var summary: String? = nil
+    }
 
     /// 设置里那一项上显示的一句话；problem 为真时显示成提醒色
     @Published private(set) var status = ""
@@ -68,8 +81,9 @@ final class YzjSelfChat: ObservableObject {
         return await ActionProc.run(exe, args, cwd: NSHomeDirectory(), env: ActionProc.env(forExe: exe), timeout: 40)
     }
     /// 交给总管（测试时换成假的）：返回做没做成和要发回去的话
-    var handler: (String) async -> (ok: Bool, text: String) = { text in
-        await AssistantStore.shared.runExternal(text, source: "yzj")
+    /// thread：这句属于哪个对话；background：引用了桌宠没处理过的旧消息时，被引用的摘要
+    var handler: (_ text: String, _ thread: String, _ background: String?) async -> (ok: Bool, text: String) = { text, thread, bg in
+        await AssistantStore.shared.runExternal(text, source: "yzj", thread: thread, background: bg)
     }
 
     static var file: String { (Paths.home as NSString).appendingPathComponent("yzj-self.json") }
@@ -266,7 +280,8 @@ final class YzjSelfChat: ObservableObject {
                     if pending.contains(where: { $0.id == id }) { continue }
                     if state.done.contains(id) { pending.append(Entry(id: id, text: nil, finished: true)); continue }
                     let t = pick(m)
-                    pending.append(Entry(id: id, text: t, finished: t == nil))
+                    let r = Self.reply(m)
+                    pending.append(Entry(id: id, text: t, finished: t == nil, replyTo: r.to, replyRoot: r.root, summary: r.summary))
                 }
                 let more = ((j["data"] as? [String: Any])?["more"] as? Bool) == true
                 if !more || !moved { break pages }
@@ -276,6 +291,28 @@ final class YzjSelfChat: ObservableObject {
         advance()
         if let f = failed { fail(f) } else { problem = false; listening() }
         drain()
+    }
+
+    /// 引用回复的信息（在 param 里；普通消息没有）。param 可能是对象，也可能是一段 JSON 文字
+    static func reply(_ m: [String: Any]) -> (to: String?, root: String?, summary: String?) {
+        var p = m["param"] as? [String: Any]
+        if p == nil, let s = m["param"] as? String { p = (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] }
+        func str(_ k: String) -> String? { (p?[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        return (str("replyMsgId"), str("replyRootMsgId"), str("replySummary"))
+    }
+
+    /// 某条消息属于哪个对话
+    func thread(of id: String) -> String? { state.threads?[id] }
+    private func link(_ id: String, _ th: String) {
+        if state.threads == nil { state.threads = [:]; state.threadKeys = [] }
+        if state.threads?[id] == nil { state.threadKeys?.append(id) }
+        state.threads?[id] = th
+        while (state.threadKeys?.count ?? 0) > 1000, let o = state.threadKeys?.removeFirst() { state.threads?[o] = nil }
+    }
+    /// 这条指令归哪个对话：引用了记得的消息就接着那个对话；否则开新对话（编号就是这条）
+    func resolve(_ e: Entry) -> (thread: String, background: String?) {
+        if let t = e.replyTo.flatMap(thread(of:)) ?? e.replyRoot.flatMap(thread(of:)) { return (t, nil) }
+        return (e.id, e.replyTo != nil || e.replyRoot != nil ? e.summary : nil)
     }
 
     /// 这条要不要交给总管：要就返回文字，跳过返回 nil
@@ -311,12 +348,14 @@ final class YzjSelfChat: ObservableObject {
         advance()
         // 刚遇到限流、登录过期的，那句提示留着，不盖掉
         if !problem && Date() >= notBefore { listening() }
+        let (th, bg) = resolve(e)
+        link(e.id, th); save()
         Task {
-            _ = await self.send(Self.mark + "收到，处理中：" + Self.clip(text, 30))
-            let r = await self.handler(text)
+            _ = await self.send(Self.mark + "收到，处理中：" + Self.clip(text, 30), replyTo: e.id, thread: th)
+            let r = await self.handler(text, th, bg)
             if self.halted { return }
             let body = r.ok ? r.text : "没做成：" + r.text
-            _ = await self.send(Self.mark + Self.fit(body), md: Self.looksMarkdown(body))
+            _ = await self.send(Self.mark + Self.fit(body), md: Self.looksMarkdown(body), replyTo: e.id, thread: th)
             if let i = self.pending.firstIndex(where: { $0.id == e.id }) { self.pending[i].finished = true }
             self.working = false
             self.advance()
@@ -344,15 +383,21 @@ final class YzjSelfChat: ObservableObject {
 
     /// 发一条到自聊对话，记下编号。限流时等 1 分钟重试，最多 3 次
     @discardableResult
-    func send(_ text: String, md: Bool = false) async -> Bool {
+    /// replyTo：引用回复主人的哪条指令；thread：发出去的这条记到哪个对话
+    func send(_ text: String, md: Bool = false, replyTo: String? = nil, thread: String? = nil) async -> Bool {
         guard let gid = state.groupId else { return false }
         for _ in 0..<3 {
             let wait = notBefore.timeIntervalSinceNow
             if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
             let r: Result<[String: Any], YzjFail> = await gated {
-                let r = await call(["im", "message", "send", "--group-id", gid, "--msg-type", md ? "md" : "text", "--content", text])
+                var args = ["im", "message", "send", "--group-id", gid, "--msg-type", md ? "md" : "text", "--content", text]
+                if let rt = replyTo { args += ["--reply-msg-id", rt] }
+                let r = await call(args)
                 state.sentText.append(text.trimmingCharacters(in: .whitespacesAndNewlines))
-                if case .success(let j) = r, let id = Self.findMsgId(j) { state.sent.append(id) }
+                if case .success(let j) = r, let id = Self.findMsgId(j) {
+                    state.sent.append(id)
+                    if let th = thread { link(id, th) }
+                }
                 save()
                 return r
             }
