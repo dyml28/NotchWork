@@ -253,8 +253,9 @@ enum BuildRuntime {
     struct Reply: Sendable { var text: String; var session: String; var model: String }
 
     /// 发起一次 Build 对话并等回复。context 作为给 AI 的补充上下文（主人在 Build 里看不到），超过 2 万字时并进消息里。
-    /// sandbox：nil = Build 默认（full-access，不停下来问权限）
-    static func chat(message: String, context: String?, agent: String, model: String?, sandbox: String?, timeout: TimeInterval,
+    /// 权限一律显式给完全权限（主人定的：总管和 bot 都一样，不靠 Build 的默认值）
+    static let sandbox = "full-access"
+    static func chat(message: String, context: String?, agent: String, model: String?, timeout: TimeInterval,
                      cancel: BuildCancel? = nil) async -> Result<Reply, BuildFail> {
         var msg = message
         var ctxFile: String? = nil
@@ -267,7 +268,7 @@ enum BuildRuntime {
         defer { if let p = ctxFile { try? FileManager.default.removeItem(atPath: p) } }
         var a = ["build", "chat", "start", "--message", msg, "--agent", agent, "--no-reply"]
         if let m = model, !m.isEmpty { a += ["--model", m] }
-        if let s = sandbox { a += ["--sandbox", s] }
+        a += ["--sandbox", sandbox]
         if let p = ctxFile { a += ["--context-file", p] }
         // 1) 下发，拿请求号
         let rid: String

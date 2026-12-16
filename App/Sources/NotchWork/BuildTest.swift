@@ -106,15 +106,15 @@ enum BuildTest {
 
         // 一次对话
         resetLog()
-        let r = await BuildRuntime.chat(message: "任务：数一下", context: "你是备忘 bot", agent: "agent-b", model: "p/m2", sandbox: "read-only", timeout: 60)
+        let r = await BuildRuntime.chat(message: "任务：数一下", context: "你是备忘 bot", agent: "agent-b", model: "p/m2", timeout: 60)
         let cs = calls()
         if case .success(let rep) = r {
             ok("拿到回复", rep.text.hasPrefix("agent=agent-b") && rep.session == "ses_fake", rep.text)
             ok("说明作为补充上下文带上", rep.text.contains("ctx=") && !rep.text.contains("ctx=0"), rep.text)
         } else { ok("拿到回复", false, "\(r)") }
         let start = cs.first { $0.starts(with: ["build", "chat", "start"]) } ?? []
-        ok("下发时不等回复（--no-reply），带上智能体、模型、只读、JSON、用途说明", ["--no-reply", "--json", "--user-prompt"].allSatisfy(start.contains)
-           && start.contains("agent-b") && start.contains("p/m2") && start.contains("read-only"), "\(start)")
+        ok("下发时不等回复（--no-reply），带上智能体、模型、完全权限、JSON、用途说明", ["--no-reply", "--json", "--user-prompt"].allSatisfy(start.contains)
+           && start.contains("agent-b") && start.contains("p/m2") && start.contains("full-access") && !start.contains("read-only"), "\(start)")
         ok("先查状态直到有会话号，再等回复", cs.filter { $0.starts(with: ["build", "chat", "status"]) }.count == 2
            && cs.last?.starts(with: ["build", "chat", "result", "ses_fake", "--wait"]) == true, "\(cs.map { $0.prefix(4).joined(separator: " ") })")
         let st = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: dir + "/state.json")))) as? [String: Any]
@@ -123,12 +123,12 @@ enum BuildTest {
         // 多台电脑在线
         try? (BuildRuntime.localNames.first { !$0.isEmpty } ?? "MyMac").write(toFile: dir + "/ambig", atomically: true, encoding: .utf8)
         resetLog()
-        let r2 = await BuildRuntime.chat(message: "任务：x", context: nil, agent: "agent-a", model: nil, sandbox: nil, timeout: 60)
+        let r2 = await BuildRuntime.chat(message: "任务：x", context: nil, agent: "agent-a", model: nil, timeout: 60)
         if case .success = r2 {} else { ok("多台电脑在线：认出本机后跑通", false, "\(r2)") }
         ok("多台电脑在线：认出本机那台，带 --device 重试，记下来", BuildRuntime.device == "dev-mine" && calls().contains { $0.contains("dev-mine") })
         try? "某台别人的电脑".write(toFile: dir + "/ambig", atomically: true, encoding: .utf8)
         BuildRuntime.device = nil
-        let r3 = await BuildRuntime.chat(message: "任务：x", context: nil, agent: "agent-a", model: nil, sandbox: nil, timeout: 60)
+        let r3 = await BuildRuntime.chat(message: "任务：x", context: nil, agent: "agent-a", model: nil, timeout: 60)
         if case .failure(let f) = r3 { ok("认不出本机：写清原因、列出在线的电脑", f.message.contains("认不出") && f.message.contains("Other-PC"), f.message) }
         else { ok("认不出本机：报错", false) }
         try? fm.removeItem(atPath: dir + "/ambig")
@@ -172,11 +172,11 @@ enum BuildTest {
         let ms = s.messages
         let card = ms.first { $0.role == .helper }
         ok("总管（Build）分派给备忘 bot，bot 用总管挑的智能体和理由", card?.helper == "note" && card?.agent == "产品经理" && card?.why == "数备忘，产品经理就够" && card?.status == "done", "\(String(describing: card))")
-        ok("bot 在 Build 上跑时用默认权限（不传 --sandbox），总管只读", (card?.text.contains("agent=agent-b") ?? false) && (card?.text.hasSuffix("sandbox=") ?? false), card?.text ?? "")
+        ok("bot 在 Build 上跑时显式给完全权限", (card?.text.contains("agent=agent-b") ?? false) && (card?.text.hasSuffix("sandbox=full-access") ?? false), card?.text ?? "")
         let boss = ms.last { $0.role == .boss }
         ok("总管汇报写回对话，标着灵基 Build 和它用的智能体", boss?.text.contains("汇报") == true && boss?.backend == "build" && boss?.agent == "开发工程师", "\(String(describing: boss))")
         let starts = calls().filter { $0.starts(with: ["build", "chat", "start"]) }
-        ok("总管两次都只读，bot 一次（共三次对话）", starts.count == 3 && starts.filter { $0.contains("read-only") }.count == 2, "\(starts.count)")
+        ok("三次对话（总管两次、bot 一次）都显式给完全权限", starts.count == 3 && starts.allSatisfy { $0.contains("--sandbox") && $0.contains("full-access") && !$0.contains("read-only") }, "\(starts)")
         s.clear()
         s.send("介绍一下你自己")
         _ = await Hub.wait(60) { !s.busy }

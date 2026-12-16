@@ -669,17 +669,17 @@ final class AssistantStore: ObservableObject {
     }
 
     /// 跑一次 Build 对话（登记好「停止」）
-    private func buildChat(_ message: String, context: String?, agent: String, model: String?, sandbox: String?, timeout: TimeInterval) async -> Result<BuildRuntime.Reply, BuildFail> {
+    private func buildChat(_ message: String, context: String?, agent: String, model: String?, timeout: TimeInterval) async -> Result<BuildRuntime.Reply, BuildFail> {
         let id = UUID().uuidString
         let cc = BuildCancel()
         buildCancels[id] = cc
         defer { buildCancels[id] = nil }
         if stopped { cc.stop() }
-        return await BuildRuntime.chat(message: message, context: context, agent: agent, model: model, sandbox: sandbox, timeout: timeout, cancel: cc)
+        return await BuildRuntime.chat(message: message, context: context, agent: agent, model: model, timeout: timeout, cancel: cc)
     }
 
     /// 总管用灵基 Build：每一轮是 Build 里的一次新对话（Build 不能接着某个会话说），说明和最近几轮对话作为补充上下文带上。
-    /// 总管自己用 Build 的默认智能体（第一个已装的）；只读权限，它只回 JSON 或汇报，不跑命令
+    /// 总管自己用 Build 的默认智能体（第一个已装的）；权限和 bot 一样给完全权限（主人定的），它只回 JSON 或汇报
     private func turnBuild(_ text: String, note: String, thread: String?) async {
         let b = AssistBackend.build
         let bm = model
@@ -696,13 +696,13 @@ final class AssistantStore: ObservableObject {
             let ctx = sys + (rc.isEmpty ? "" : "\n\n（灵基 Build 每一轮是新会话，下面是之前在这个页签里的对话，供参考）\n" + rc)
             let msg = await buildBossNote() + note + "主人说：" + text
             phase = "\(bossName)在判断归谁…"
-            let r1 = await buildChat(msg, context: ctx, agent: ag.id, model: bm, sandbox: "read-only", timeout: 300)
+            let r1 = await buildChat(msg, context: ctx, agent: ag.id, model: bm, timeout: 300)
             if stopped { append(AsstMsg(role: .error, text: "已停止")); return }
             let first: BuildRuntime.Reply
             switch r1 { case .success(let r): first = r; case .failure(let f): throw ACPError(message: "灵基 Build：" + f.message) }
             try await handlePlan(Self.parsePlan(first.text), b, bm, agent: ag.name) { p2, mid in
                 let ctx2 = ctx + "\n\n（这一轮主人说：「\(text)」。你已经按上面的规则把活分给了 bot，下面是它们交回的结果）"
-                let r2 = await self.buildChat(p2, context: ctx2, agent: ag.id, model: bm, sandbox: "read-only", timeout: 300)
+                let r2 = await self.buildChat(p2, context: ctx2, agent: ag.id, model: bm, timeout: 300)
                 switch r2 {
                 case .success(let r): self.edit(mid) { $0.text = r.text }
                 case .failure(let f): throw ACPError(message: "\(bossName)汇报时灵基 Build 出错：" + f.message)
@@ -883,7 +883,7 @@ final class AssistantStore: ObservableObject {
         nodes[token] = ChainNode(session: "build-" + token, key: t.helper, chain: chain, msg: mid)
         defer { nodes[token] = nil }
         if stopped { return fail("已停止") }
-        let r = await buildChat("任务：" + t.task, context: sys, agent: ag.id, model: p.model, sandbox: nil, timeout: limit)
+        let r = await buildChat("任务：" + t.task, context: sys, agent: ag.id, model: p.model, timeout: limit)
         switch r {
         case .failure(let f): return fail("灵基 Build：" + f.message)
         case .success(let rep):
