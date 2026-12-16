@@ -36,13 +36,20 @@ enum WorkItemFilter: String, CaseIterable {
     }
 }
 
-// MARK: - 「工作项」页签：上面「同步」和筛选标签，下面先是待测（从对话页签挪过来），再按进度分组（要关注的在前），点一行就地展开详情
+/// 工作项类型标签的颜色：缺陷红、用户故事青、需求紫，其他（任务等）灰
+func typeColors(_ t: String) -> (fg: Color, bg: Color) {
+    switch t {
+    case "缺陷": return (Color(red: 1, green: 0.55, blue: 0.62), Color(red: 0.32, green: 0.10, blue: 0.14))
+    case "用户故事": return (Color(red: 0.42, green: 0.86, blue: 0.92), Color(red: 0.06, green: 0.22, blue: 0.26))
+    case "需求": return (Color(red: 0.78, green: 0.66, blue: 1), Color(red: 0.21, green: 0.14, blue: 0.36))
+    default: return (Color(white: 0.75), Color(white: 0.17))
+    }
+}
+
+// MARK: - 「工作项」页签：上面「同步」和筛选标签，下面按工作区分组，组内按进度排（开发中、已完成、未开始、判断不了），点一行就地展开详情
 
 struct WorkItemsTab: View {
     @ObservedObject var store: WorkItemStore
-    @ObservedObject private var pending = PendingStore.shared
-    /// 待测这一段收没收起，记住上次的选择
-    @AppStorage("pendingFolded") private var pendingFolded = false
     /// 一键执行阈值：设置里改了，这里马上跟着变
     @AppStorage(WorkItemJudge.thresholdKey) private var threshold = 80
     @State private var filter: WorkItemFilter
@@ -56,13 +63,12 @@ struct WorkItemsTab: View {
 
     var body: some View {
         let t = WorkItemJudge.testThreshold ?? min(100, max(0, threshold))
-        let shown = store.items.filter { filter.match($0, t) }
+        let shown = WorkItemJudge.sort(store.items.filter { filter.match($0, t) })
         VStack(alignment: .leading, spacing: 8) {
             header
             if !store.items.isEmpty { chips(t) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
-                    if !pending.items.isEmpty { pendingSection }
                     if store.result == nil {
                         if !store.syncing {
                             Text("还没同步过。点「同步」查一次 Linky 里你处理的和你提的工作项，工作项 bot 会判断每条做到哪了，并给没做完的打信心分（AI 能不能直接做完）。")
@@ -73,14 +79,14 @@ struct WorkItemsTab: View {
                     } else if shown.isEmpty {
                         Text("「\(filter.rawValue)」下没有工作项").font(.system(size: FS.body)).foregroundStyle(.secondary)
                     }
-                    ForEach(WorkItemJudge.order, id: \.self) { v in
-                        let l = shown.filter { $0.verdict == v }
-                        if !l.isEmpty {
-                            Text("\(v) \(l.count)").font(.system(size: FS.title, weight: .semibold)).padding(.top, 4)
-                            ForEach(l) { it in
-                                WorkItemRow(item: it, threshold: t, expanded: open == it.code, store: store) {
-                                    withAnimation(.easeOut(duration: 0.15)) { open = open == it.code ? nil : it.code }
-                                }
+                    ForEach(WorkItemJudge.groups(shown), id: \.workspace) { g in
+                        HStack(spacing: 8) {
+                            Text(g.workspace).font(.system(size: FS.title, weight: .semibold)).lineLimit(1)
+                            Text("\(g.list.count)").font(.system(size: FS.small, weight: .semibold)).foregroundStyle(Color(white: 0.6))
+                        }.padding(.top, 4)
+                        ForEach(g.list) { it in
+                            WorkItemRow(item: it, threshold: t, expanded: open == it.code, store: store) {
+                                withAnimation(.easeOut(duration: 0.15)) { open = open == it.code ? nil : it.code }
                             }
                         }
                     }
@@ -90,18 +96,6 @@ struct WorkItemsTab: View {
                 }
             }
         }
-    }
-
-    /// 待测：改完等主人测的需求和缺陷（来自待测试清单和阶段是待测试的对话）
-    @ViewBuilder var pendingSection: some View {
-        Button { withAnimation(.easeOut(duration: 0.15)) { pendingFolded.toggle() } } label: {
-            HStack(spacing: 6) {
-                Text((pendingFolded ? "▸ " : "▾ ") + "待测 \(pending.items.count)").font(.system(size: FS.title, weight: .semibold))
-                if pending.overdue > 0 { Text("\(pending.overdue) 件超过 3 天").font(.system(size: FS.small)).foregroundStyle(warnRed) }
-                Spacer()
-            }.contentShape(Rectangle())
-        }.buttonStyle(.plain).padding(.top, 4)
-        if !pendingFolded { ForEach(pending.items) { it in PendingRow(it: it) } }
     }
 
     func chips(_ t: Int) -> some View {
@@ -180,13 +174,17 @@ struct WorkItemRow: View {
         .onHover { hover = $0 }
     }
 
-    /// 一行：标题、进度、分数，下面一句话结论
+    /// 一行：标题、类型、进度、分数，下面一句话结论
     var head: some View {
         let vc = verdictColors(item.verdict)
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(item.title).font(.system(size: FS.body, weight: .medium)).lineLimit(expanded ? 3 : 1)
                 Spacer(minLength: 6)
+                if !item.typeName.isEmpty {
+                    let tc = typeColors(item.typeName)
+                    Badge(text: item.typeName, fg: tc.fg, bg: tc.bg, fs: FS.small)
+                }
                 Badge(text: item.verdict, fg: vc.fg, bg: vc.bg, fs: FS.small)
                 scoreBadge
                 Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color(white: 0.45))
@@ -268,7 +266,7 @@ struct WorkItemRow: View {
                     HStack(spacing: 3) { Text(item.code); Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold)) }
                         .font(.system(size: FS.small, weight: .medium)).foregroundStyle(linkColor)
                 }.buttonStyle(.plain).help("在浏览器打开 Linky 里这条工作项")
-                Text(([item.typeName, item.status] + (item.mine ? ["我处理"] : []) + (item.created ? ["我提的"] : [])).filter { !$0.isEmpty }.joined(separator: " · "))
+                Text(([item.status] + (item.mine ? ["我处理"] : []) + (item.created ? ["我提的"] : [])).filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.system(size: FS.small)).foregroundStyle(Color(white: 0.5)).lineLimit(1)
                 Spacer(minLength: 0)
             }

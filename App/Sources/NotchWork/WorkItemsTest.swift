@@ -46,6 +46,17 @@ enum WorkItemsTest {
         let sys = WorkItemJudge.system(AssistFiles.load("issue"))
         ok("判断用的是工作项能力的说明（含怎么判断进度、怎么打信心分）", sys.contains("工作项 bot") && sys.contains("怎么判断进度") && sys.contains("怎么打信心分") && sys.contains("不要运行任何命令") && sys.contains("目标与结果(25)"))
 
+        print("\n[按工作区分组、组内按进度排]")
+        func wi(_ code: String, _ ws: String, _ v: String, _ sc: Int?) -> WorkItem {
+            var w = WorkItem(id: code, code: code, title: code, type: "", typeName: "", workspace: ws, status: "", statusCategory: "", mine: true, created: false, url: "", verdict: v, reason: "")
+            w.score = sc; return w
+        }
+        let gs = WorkItemJudge.groups(WorkItemJudge.sort([wi("a", "乙", "未开始", 90), wi("b", "甲", "判断不了", nil), wi("c", "甲", "已完成", nil), wi("d", "甲", "开发中", 40),
+                                                         wi("e", "甲", "开发中", 80), wi("f", "乙", "开发中", 10), wi("g", "", "未开始", 50)]))
+        ok("条数多的工作区在前、没写工作区的单独一组", gs.map(\.workspace) == ["甲", "乙", "没写工作区"], "\(gs.map(\.workspace))")
+        ok("组内：开发中、已完成、未开始、判断不了，同一档分高的在前", gs.first?.list.map(\.code) == ["e", "d", "c", "b"] && gs[1].list.map(\.code) == ["f", "a"], "\(gs.map { $0.list.map(\.code) })")
+        ok("类型标签：缺陷和用户故事颜色不同", typeColors("缺陷").fg != typeColors("用户故事").fg && typeColors("任务").fg == typeColors("").fg)
+
         print("\n[工作项 bot 在名单里]")
         let spec = AssistFiles.load("issue")
         ok("说明文件读得到、内置、能力是 issue", spec?.builtin == true && spec?.caps == ["issue"] && spec?.name == "工作项 bot", "\(String(describing: spec))")
@@ -225,8 +236,9 @@ enum WorkItemsTest {
 
     static func demo() -> WorkItemsResult {
         func it(_ code: String, _ title: String, _ type: String, _ st: String, _ mine: Bool, _ created: Bool, _ v: String, _ why: String,
-                _ score: Int? = nil, _ sum: String? = nil, _ dims: [Int]? = nil, needs: [String]? = nil, basis: [String]? = nil) -> WorkItem {
-            var w = WorkItem(id: code, code: code, title: title, type: "", typeName: type, workspace: "示例工作区", status: st, statusCategory: "", mine: mine, created: created,
+                _ score: Int? = nil, _ sum: String? = nil, _ dims: [Int]? = nil, needs: [String]? = nil, basis: [String]? = nil, ws: String = "示例应用组") -> WorkItem {
+            let raw = ["用户故事": "user_story", "缺陷": "bug", "需求": "requirement", "任务": "task"][type] ?? ""
+            var w = WorkItem(id: code, code: code, title: title, type: raw, typeName: type, workspace: ws, status: st, statusCategory: "", mine: mine, created: created,
                              url: "https://linky.example.com/ui/issues/" + code, verdict: v, reason: why)
             w.score = score; w.summary = sum; w.dims = dims; w.needs = needs; w.basis = basis; w.fp = "demo"
             return w
@@ -238,16 +250,16 @@ enum WorkItemsTest {
             it("US-2026-000102", "登录页加记住账号", "用户故事", "开发进行中", true, false, "开发中", "12-12 进入开发，Build 任务正在执行",
                84, "范围小、验收清楚，AI 能直接做完", [22, 21, 17, 12, 12], basis: ["描述写清了记住哪些信息", "登录页已有同类开关可参考", "勾选和不勾选两种情况都能测"]),
             it("RQ-2026-000301", "首页加待办卡片", "需求", "开发中", true, true, "开发中", "关联的故事已提测，另一条还在开发",
-               62, "卡片要显示哪些待办没说清，先补范围", [14, 18, 12, 9, 9], needs: ["写明卡片里列哪几类待办、最多几条", "补一张卡片样式的草图或参考页面"], basis: ["只写了「加待办卡片」", "首页已有卡片布局可复用"]),
+               62, "卡片要显示哪些待办没说清，先补范围", [14, 18, 12, 9, 9], needs: ["写明卡片里列哪几类待办、最多几条", "补一张卡片样式的草图或参考页面"], basis: ["只写了「加待办卡片」", "首页已有卡片布局可复用"], ws: "示例平台组"),
             launched,
             it("US-2026-000104", "批量导入支持 Excel 模板", "用户故事", "计划", true, true, "未开始", "还是计划，没有任何开发迹象",
                91, "模板列和校验规则都写了，可以直接做", [24, 23, 18, 13, 13], basis: ["描述附了模板列说明", "已有 CSV 导入可沿用", "校验失败的提示写明了"]),
             it("BG-2026-000201", "保存时偶发提示网络错误", "缺陷", "待处理", false, true, "未开始", "还是待处理，没有流转、评论和 Build 任务",
-               38, "复现条件不清楚，AI 没法确定改哪", [10, 8, 9, 6, 5], needs: ["写下复现步骤和出现的时间点", "附一份出错时的日志或截图", "说明是所有人都会还是个别账号"], basis: ["只有一句现象描述", "没有日志和复现步骤"]),
+               38, "复现条件不清楚，AI 没法确定改哪", [10, 8, 9, 6, 5], needs: ["写下复现步骤和出现的时间点", "附一份出错时的日志或截图", "说明是所有人都会还是个别账号"], basis: ["只有一句现象描述", "没有日志和复现步骤"], ws: "示例平台组"),
             it("BG-2026-000203", "导入模板下载后打不开", "缺陷", "已转故事", true, false, "判断不了", "已转成故事，看不出转过去的那条做到哪了",
                45, "已转成故事，要看转过去的那条再定", [12, 12, 8, 7, 6], needs: ["在评论里写一下转成了哪条故事"], basis: ["状态是已转故事", "没有关联的故事编号"]),
             it("US-2026-000101", "导出报表支持按月份筛选", "用户故事", "提测完成", true, true, "已完成", "12-10 流转到提测完成，评论写了已合入"),
-            it("BG-2026-000202", "列表滚动到底不再加载", "缺陷", "修复完成", true, false, "已完成", "评论写了已修复并推送到测试分支"),
+            it("BG-2026-000202", "列表滚动到底不再加载", "缺陷", "修复完成", true, false, "已完成", "评论写了已修复并推送到测试分支", ws: "示例平台组"),
         ], total: 11, excluded: ["发布完成": 2, "已失效": 1], notes: ["没查代码：进度和信心分只按 Linky 里的记录判断"], backend: "Kiro",
            judgedNow: 3, reused: 5, sessions: 1, seconds: 48)
     }

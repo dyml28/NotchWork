@@ -18,10 +18,10 @@ enum OpenSettings {
 @MainActor
 final class NotchModel: ObservableObject {
     @Published var focus: String? = nil
-    /// 旧的对话 / 待测小分段（已去掉：待测挪到工作项页签），只为旧的截图核对留着
+    /// 对话页签里的小分段：0 = 对话，1 = 待测
     @Published var convSub = 0
     @Published var folded: Set<String> = []
-    /// 编号：0 = 对话，1 = 备忘，2 = AI 待办，3 = 进行中，4 = 一键动作，6 = 助手，7 = 工作项（5 号已停用；页签显示顺序见 PopupView：助手、AI 待办、备忘、对话、工作项、动作）
+    /// 编号：0 = 对话，1 = 备忘，2 = AI 待办，3 = 进行中，4 = 一键动作，6 = 助手，7 = 工作项（5 号已停用；页签显示顺序见 PopupView：助手、AI 待办、工作项、备忘、对话、动作）
     @Published var tab = 2   // 默认打开 AI 待办；之后记住上次所选
     /// 「进行中」页签是否显示。现在隐藏：代码和读数据都留着（小龙尾尖绿珠照常数），改回 true 就恢复入口
     static let runningTabVisible = false
@@ -145,7 +145,7 @@ final class PetController {
             if t == 2 { DispatchQueue.main.async { AITodoStore.shared.refresh() } }
             if t == 3 { DispatchQueue.main.async { RunningStore.shared.refresh() } }
             if t == 4 { DispatchQueue.main.async { ActionStore.shared.reload() } }
-            if t == 0 || t == 7 { DispatchQueue.main.async { PendingStore.shared.reload() } }
+            if t == 0 { DispatchQueue.main.async { PendingStore.shared.reload() } }
         }.store(in: &bag)
         // 每分钟（和数据变化时）刷新待测列表，小龙头上的「超过 3 天」提示跟着变
         Store.shared.$tick.sink { _ in DispatchQueue.main.async { PendingStore.shared.reload() } }.store(in: &bag)

@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - 「对话」页签：只提醒哪些对话该回去看，点一下跳回原工具
+// MARK: - 「对话」页签：只提醒哪些对话该回去看，点一下跳回原工具；「待测」小分段放待测清单
 //
 // 判定只用登记里已有的信息：谁在等（who）、阶段（stage）、下一步（next）、是否完成（status）。
 // 规则模板要求 AI 写「下一步」时用固定开头（决定 / 确认、看方案说开始实现、测…），这里按开头和关键词认。
@@ -38,7 +38,7 @@ enum ConvRemind {
     /// 这条对话在不在等主人、为什么。nil = 不提醒（已完成、AI 还在跑、要主人测的）
     static func reason(_ c: Conv) -> WaitReason? {
         guard c.isOpen, c.waitingMe else { return nil }
-        // 要测的挪到「工作项」页签的待测里，测完的就当完成
+        // 要测的在本页签的「待测」小分段里，测完的就当完成
         if c.stageValue == .test || c.stageValue == .tested { return nil }
         let n = (c.next ?? "").trimmingCharacters(in: .whitespaces)
         if n.hasPrefix("测") { return nil }
@@ -80,17 +80,24 @@ extension Store {
     }
 }
 
-/// 「对话」页签：按工作分组、可折叠的列表；底部「放着的 N 个」默认折叠
+/// 「对话」页签：顶上「对话 / 待测」小分段。对话：按工作分组、可折叠的列表，底部「放着的 N 个」默认折叠；待测：待测清单
 struct ConvTab: View {
     @ObservedObject var model: NotchModel
     @ObservedObject var store: Store
+    @ObservedObject private var pending = PendingStore.shared
     @State private var showShelved = false
 
     var body: some View {
         let groups = store.remindGroups()
         let shelved = store.shelvedList()
         VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                chip("对话 \(store.remindCount)", on: model.convSub == 0) { model.convSub = 0 }
+                chip("待测 \(pending.items.count)", on: model.convSub == 1, badge: pending.overdue) { model.convSub = 1 }
+                Spacer(minLength: 0)
+            }
             DigestEntry { model.detail = "digest" }
+            if model.convSub == 1 { PendingList() } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     if groups.isEmpty { Text("没有等你的对话").font(.system(size: FS.body)).foregroundStyle(.secondary) }
@@ -98,7 +105,20 @@ struct ConvTab: View {
                     if !shelved.isEmpty { shelf(shelved) }
                 }
             }
+            }
         }
+    }
+
+    func chip(_ t: String, on: Bool, badge: Int = 0, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            HStack(spacing: 5) {
+                Text(t)
+                if badge > 0 { CountBadge(n: badge) }
+            }.fixedSize()
+            .font(.system(size: FS.button)).padding(.horizontal, 12).padding(.vertical, 4)
+            .foregroundStyle(on ? Color.black : Color(white: 0.67))
+            .background(on ? Color.white : Color(white: 0.12), in: Capsule())
+        }.buttonStyle(.plain)
     }
 
     func group(_ w: String, _ list: [(conv: Conv, why: WaitReason)], ai: Int) -> some View {

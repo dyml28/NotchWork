@@ -99,8 +99,8 @@ struct WorkItemJudgement: Equatable {
 /// 工作项 bot 判断进度 + 打信心分：拼提示词、解析它交回的 JSON
 enum WorkItemJudge {
     static let verdicts = ["已完成", "开发中", "未开始", "判断不了"]
-    /// 页签上的排列顺序：要关注的在前
-    static let order = ["开发中", "未开始", "判断不了", "已完成"]
+    /// 每个工作区里的排列顺序：开发中在前，然后已完成（开发做完、等测试），然后未开始，判断不了的最后
+    static let order = ["开发中", "已完成", "未开始", "判断不了"]
     /// 五项和各自满分
     static let dims: [(name: String, max: Int)] = [("目标与结果", 25), ("技术完成路径", 25), ("关键依赖", 20), ("范围与风险", 15), ("可验证性", 15)]
     static let batchSize = 25
@@ -226,7 +226,21 @@ enum WorkItemJudge {
         return it
     }
 
-    /// 页签上的顺序：先按进度（要关注的在前），同一档里分高的在前
+    /// 按工作区分组：组按条数多的在前（一样多按名字），组内保持 sort 排好的顺序
+    static func groups(_ items: [WorkItem]) -> [(workspace: String, list: [WorkItem])] {
+        var names: [String] = []
+        var by: [String: [WorkItem]] = [:]
+        for i in items {
+            let w = i.workspace.trimmingCharacters(in: .whitespaces).isEmpty ? "没写工作区" : i.workspace
+            if by[w] == nil { names.append(w) }
+            by[w, default: []].append(i)
+        }
+        return names.map { ($0, by[$0] ?? []) }.sorted { a, b in
+            a.list.count != b.list.count ? a.list.count > b.list.count : a.workspace.localizedStandardCompare(b.workspace) == .orderedAscending
+        }
+    }
+
+    /// 页签上的顺序：先按进度（见 order），同一档里分高的在前
     static func sort(_ items: [WorkItem]) -> [WorkItem] {
         items.enumerated().sorted { a, b in
             let ia = order.firstIndex(of: a.element.verdict) ?? 9, ib = order.firstIndex(of: b.element.verdict) ?? 9
