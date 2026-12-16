@@ -46,6 +46,8 @@ struct AsstMsg: Codable, Identifiable, Hashable {
     var reason: String? = nil
     /// 这一轮用的底层
     var backend: String? = nil
+    /// 主人的话从哪来的：yzj = 云之家里发给自己的（空 = 在桌宠里说的）
+    var source: String? = nil
 }
 
 /// 一个 bot 的定义（来自 assistant/helpers/<内部编号>.md）。名单不写死：文件夹里放一个文件就多一个 bot。
@@ -461,6 +463,24 @@ final class AssistantStore: ObservableObject {
         }
     }
 
+    /// 外部入口（云之家里发给自己的话）：等手上这一轮做完，当作主人的一句话跑一轮，返回总管最后说的话。
+    /// 在页签里照常显示，主人的话上标着从哪来的
+    func runExternal(_ text: String, source: String) async -> (ok: Bool, text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return (false, "是空的") }
+        while busy { try? await Task.sleep(nanoseconds: 500_000_000) }
+        let uid = append(AsstMsg(role: .user, text: t, backend: backend.rawValue, source: source))
+        busy = true; stopped = false
+        await turn(t, note: source == "yzj" ? "（这句是主人在云之家里发给自己的，你最后的汇报会原样发回云之家，写短一点）\n" : "")
+        busy = false; phase = ""
+        saveNow()
+        guard let i = idx(uid) else { return (false, "没找到这一轮的记录") }
+        let after = messages[(i + 1)...]
+        if let b = after.last(where: { $0.role == .boss && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { return (true, b.text) }
+        if let e = after.last(where: { $0.role == .error }) { return (false, e.text) }
+        return (false, "总管没有回答")
+    }
+
     func stop() {
         guard busy else { return }
         stopped = true
@@ -488,7 +508,7 @@ final class AssistantStore: ObservableObject {
         return c
     }
 
-    private func turn(_ text: String) async {
+    private func turn(_ text: String, note: String = "") async {
         let b = backend
         do {
             guard let sys = AssistFiles.coordinator() else { throw ACPError(message: "缺少总管说明文件 assistant/helpers/coordinator.md，重新跑一次 install.sh") }
@@ -515,7 +535,7 @@ final class AssistantStore: ObservableObject {
                 let rc = recap()
                 if !rc.isEmpty { prompt += "（之前在这个页签里的对话，供参考）\n" + rc + "\n\n" }
             }
-            prompt += "主人说：" + text
+            prompt += note + "主人说：" + text
             phase = "总管在判断归谁…"
             bossCapture = ""; bossVisible = nil
             active.insert(bs.session)

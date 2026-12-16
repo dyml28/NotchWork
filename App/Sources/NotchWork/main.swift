@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let m = ProcessInfo.processInfo.environment["NOTCH_RUNTIME_TEST"] { RuntimeTest.run(m) { code in fflush(stdout); exit(code) }; return }
         if let m = ProcessInfo.processInfo.environment["NOTCH_CREW_TEST"] { CrewTest.run(m) { code in fflush(stdout); exit(code) }; return }
         if let m = ProcessInfo.processInfo.environment["NOTCH_WORKITEMS_TEST"] { WorkItemsTest.run(m) { code in fflush(stdout); exit(code) }; return }
+        if let m = ProcessInfo.processInfo.environment["NOTCH_YZJ_TEST"] { YzjSelfTest.run(m) { code in fflush(stdout); exit(code) }; return }
         if let m = ProcessInfo.processInfo.environment["NOTCH_ASSIST_TEST"] { AssistantTest.run(m) { code in fflush(stdout); exit(code) }; return }
         if let m = ProcessInfo.processInfo.environment["NOTCH_DIGEST_TEST"] { DigestTest.run(m) { NSApp.terminate(nil) }; return }
         if let d = ProcessInfo.processInfo.environment["NOTCH_DRAGON_SNAP"] { DragonSnap.run(d) { NSApp.terminate(nil) }; return }
@@ -61,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         // 找命令用的登录 shell PATH：后台问一次，问到了再刷新一遍工具状态
         // 问到了再检测装了的 AI 能不能用（后台、有缓存，弹窗只读结果）
-        ToolFinder.warmUp { Task { @MainActor in ToolsStore.shared.tick += 1; ToolsStore.shared.checkHealth() } }
+        ToolFinder.warmUp { Task { @MainActor in ToolsStore.shared.tick += 1; ToolsStore.shared.checkHealth(); YzjSelfChat.shared.refresh() } }
         // 后台入口：命令行 notchctl 和「助手」页签的 bot 都通过它读写桌宠里的数据
         if let e = HubServer.shared.start() { NSLog("后台入口没起来：%@", e) }
         NotificationCenter.default.addObserver(forName: .openSettings, object: nil, queue: .main) { [weak self] _ in
@@ -69,6 +70,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         ActionStore.shared.onOpenChat = { [weak self] rid in self?.nav.actionRun = rid; self?.nav.page = .actions; self?.openClient(work: nil) }
         TopicStore.shared.start()
+        // 云之家里发给自己的消息交给总管（设置里开了才查）
+        YzjSelfChat.shared.start()
         notch = PetController(onOpenClient: { [weak self] work in self?.openClient(work: work) },
                               onOpenNotes: { [weak self] in self?.nav.page = .notes; self?.openClient(work: nil) })
     }

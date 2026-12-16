@@ -188,7 +188,7 @@ enum RuntimeTest {
 
         print("[runtime] 安装命令")
         let tools = Dictionary(uniqueKeysWithValues: ExtTool.all.map { ($0.id, $0) })
-        check("外部工具只列六种：灵基、Kiro、Orca、Claude Code、Codex、ZCode", ExtTool.all.map(\.id) == ["lingee-cli", "kiro-cli", "orca", "claude", "codex", "zcode"], ExtTool.all.map(\.id).joined(separator: ","))
+        check("外部工具：灵基、Kiro、Orca、Claude Code、Codex、ZCode，加云之家命令行", ExtTool.all.map(\.id) == ["lingee-cli", "kiro-cli", "orca", "claude", "codex", "zcode", "yzj-cli"], ExtTool.all.map(\.id).joined(separator: ","))
         check("Orca：没有 Orca.app 时算没装", !Installer.status(tools["orca"]!).installed && !OrcaApp.installed)
         if case .failure(let e) = Installer.plan(tools["orca"]!, update: false, current: ToolStatus()) {
             check("Orca 不给一键安装，给官网", e.msg.contains(OrcaApp.site))

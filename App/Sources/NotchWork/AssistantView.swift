@@ -155,10 +155,15 @@ struct AsstRow: View {
         switch m.role {
         case .user:
             HStack { Spacer(minLength: 60)
-                Text(m.text).font(.system(size: FS.body)).foregroundStyle(.white).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 8).padding(.horizontal, 12)
-                    .background(asstPurple.opacity(0.85), in: RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .trailing, spacing: 3) {
+                    if m.source == "yzj" {
+                        Label("来自云之家", systemImage: "iphone").font(.system(size: FS.small)).foregroundStyle(Color(white: 0.6))
+                    }
+                    Text(m.text).font(.system(size: FS.body)).foregroundStyle(.white).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 8).padding(.horizontal, 12)
+                        .background(asstPurple.opacity(0.85), in: RoundedRectangle(cornerRadius: 12))
+                }
             }
         case .boss:
             VStack(alignment: .leading, spacing: 4) {

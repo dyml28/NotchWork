@@ -23,6 +23,7 @@ enum ToolSwitch {
     /// 本机装没装（不看开关）
     static func detected(_ id: String) -> Bool {
         if id == "orca" { return OrcaApp.detected }
+        if id == "yzj-cli" { return ToolFinder.find("yzj-cli") != nil }
         return AIRuntime.all(toolId: id)?.resolveRaw() != nil
     }
 

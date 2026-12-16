@@ -196,7 +196,7 @@ struct ToolRow: View {
                     if let st, st.installed {
                         Text((st.version.map { "版本 \($0) · " } ?? "") + (st.path ?? "")).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(2)
                         if !st.note.isEmpty && on { Text(st.note).font(.caption).foregroundStyle(Pal.orange) }
-                        if !on { Text("关着：桌宠不用它，默认 AI、助手页签里都选不到").font(.caption).foregroundStyle(.secondary) }
+                        if !on { Text(tool.runtime == nil && tool.id != "orca" ? "关着：桌宠不用它" : "关着：桌宠不用它，默认 AI、助手页签里都选不到").font(.caption).foregroundStyle(.secondary) }
                         if unusable, let h = health {
                             Text("不可用：" + h.reason).font(.caption).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                         }
@@ -230,6 +230,7 @@ struct ToolRow: View {
                 }
             }
             if let job { JobView(tool: tool, job: job) }
+            if tool.id == "yzj-cli", st != nil { YzjSelfRow(toolOn: on) }
             ForEach(rules) { r in RuleRow(rule: r, title: ToolRules.title(r, among: rules, tool: tool), install: { installRule(r) }) }
             if !ruleMsg.isEmpty { Text(ruleMsg).font(.caption).foregroundStyle(.secondary).padding(.leading, 14).lineLimit(3) }
         }
@@ -314,5 +315,32 @@ struct JobView: View {
             }
         }
         .padding(8).background(Color.gray.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// 云之家命令行下面的子行：在手机云之家里给自己发消息，交给总管处理。默认关，改了马上生效
+struct YzjSelfRow: View {
+    var toolOn: Bool
+    @ObservedObject var yzj = YzjSelfChat.shared
+    var body: some View {
+        let on = yzj.switchOn
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Image(systemName: "iphone").font(.caption).foregroundStyle(.secondary)
+                Text("手机上给自己发消息，交给总管").font(.caption)
+                Spacer()
+                Toggle("给自己发消息交给总管", isOn: Binding(get: { on && toolOn }, set: { yzj.switchOn = $0 }))
+                    .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                    .disabled(!toolOn)
+                    .help(toolOn ? "" : "先打开上面的云之家命令行")
+            }
+            Text("在云之家里给自己发一句文字，总管照常处理（也会分给别的 bot），先回「收到」，做完把结果发回来；对话在「助手」页签里也看得到。桌宠自己发回的不算指令，图片和文件不管。")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if on && toolOn && !yzj.status.isEmpty {
+                Text(yzj.status).font(.caption).foregroundStyle(yzj.problem ? Pal.orange : .secondary)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
+        }
+        .padding(.leading, 14)
     }
 }

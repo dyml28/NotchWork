@@ -1,0 +1,369 @@
+import Foundation
+
+// MARK: - 云之家「自己发给自己」：总管的一个入口
+// 主人在云之家（手机）里给自己发文字消息 → 桌宠每 10 秒查一次这一个对话 → 新的文字消息交给「助手」页签的总管，
+// 和主人在助手页签里直接说话一样（总管照常分派给别的 bot）→ 先回一句「收到，处理中」，做完把结果发回这个对话。
+// - 只盯这一个对话：从最近会话里认出「两段一样的私聊」（groupId 形如 X-X），认出来后记下，不再每次刷新会话列表。
+// - 每次只发一个轻量请求：拿上次读到的最后一条往后读（--type new）。第一次打开时以当时的最后一条为起点，不处理历史消息。
+// - 读到的消息先排队，同一时间只交给总管一条，按顺序做。处理完（或跳过）才推进记下的游标，桌宠重启后从游标接着读，
+//   重启期间发的、上次没做完的都会再做；已经做完的记在 done 里，不会做第二遍。
+// - 防死循环：桌宠自己发出去的每条消息记下 msgId（和发送放在同一把锁里，读不到「刚发出、还没记上」的那条），读到就跳过；
+//   另外自己发的都带「【桌宠】」开头、最近发过的原文也记着，作为后备。
+// - 只收文字（text / md）；文件、图片、系统提示跳过。
+// - 限流（10000429 / rate_limit / 请求过于频繁）：下一次延后 1 分钟；读失败不推进游标，不漏消息。
+// - 登录过期、本机没有 yzj-cli：停下不再每 10 秒试，设置里那一项上显示一句原因；之后每 5 分钟悄悄再试一次，或主人重开开关时马上试。
+
+enum YzjFail: Error, Equatable {
+    case auth, rateLimit, missing, other(String)
+}
+
+@MainActor
+final class YzjSelfChat: ObservableObject {
+    static let shared = YzjSelfChat()
+    static let enabledKey = "yzjSelfChat"
+    /// 桌宠自己发的消息都带这个开头
+    static let mark = "【桌宠】"
+    /// 结果最多发多少字，再长就截断、提示去桌宠里看全文
+    static let maxLen = 1500
+    static let interval: TimeInterval = 10
+    static let rateDelay: TimeInterval = 60
+    static let pauseDelay: TimeInterval = 300
+
+    /// 测试用：不读写本机设置
+    static var memoryEnabled: Bool? = nil
+
+    struct State: Codable, Equatable {
+        var groupId: String?
+        /// 处理完（或跳过）的最后一条
+        var cursor: String?
+        /// 桌宠自己发出去的消息编号（最近 300 条）
+        var sent: [String] = []
+        /// 桌宠最近发出去的原文（后备判断）
+        var sentText: [String] = []
+        /// 游标后面已经做完的（前面还有没做完的时，游标推不过去）
+        var done: [String] = []
+    }
+
+    struct Entry: Equatable { var id: String; var text: String?; var finished: Bool }
+
+    /// 设置里那一项上显示的一句话；problem 为真时显示成提醒色
+    @Published private(set) var status = ""
+    @Published private(set) var problem = false
+    @Published private(set) var working = false
+    @Published private(set) var queued = 0
+
+    private(set) var state = State()
+    private var pending: [Entry] = []
+    /// 这次运行里已经读到哪一条（只在内存里，读失败不推进）
+    private var fetchCursor: String?
+    private var loop: Task<Void, Never>?
+    private var notBefore = Date.distantPast
+    private var gateBusy = false
+
+    /// 跑 yzj-cli（测试时换成假的）：返回 nil 表示本机没有 yzj-cli
+    var exec: ([String]) async -> ActionProc.Out? = { args in
+        guard let exe = ToolFinder.find("yzj-cli") else { return nil }
+        return await ActionProc.run(exe, args, cwd: NSHomeDirectory(), env: ActionProc.env(forExe: exe), timeout: 40)
+    }
+    /// 交给总管（测试时换成假的）：返回做没做成和要发回去的话
+    var handler: (String) async -> (ok: Bool, text: String) = { text in
+        await AssistantStore.shared.runExternal(text, source: "yzj")
+    }
+
+    static var file: String { (Paths.home as NSString).appendingPathComponent("yzj-self.json") }
+
+    init() { load() }
+
+    // MARK: 开关
+
+    /// 主人的开关（默认关）
+    var switchOn: Bool {
+        get { Self.memoryEnabled ?? UserDefaults.standard.bool(forKey: Self.enabledKey) }
+        set {
+            if Self.memoryEnabled != nil { Self.memoryEnabled = newValue } else { UserDefaults.standard.set(newValue, forKey: Self.enabledKey) }
+            objectWillChange.send()
+            refresh()
+        }
+    }
+    /// 真正开着：开关开、yzj-cli 这个外部工具也开着
+    var active: Bool { switchOn && ToolSwitch.isOn("yzj-cli") }
+
+    /// 开关或外部工具变了：马上开始或停下
+    func refresh() {
+        if active {
+            if loop == nil {
+                notBefore = .distantPast
+                problem = false; status = "开着：正在连云之家…"
+                loop = Task { [weak self] in
+                    while !Task.isCancelled {
+                        await self?.tick()
+                        try? await Task.sleep(nanoseconds: UInt64(Self.interval * 1_000_000_000))
+                    }
+                }
+            }
+        } else {
+            loop?.cancel(); loop = nil
+            problem = false
+            status = switchOn ? "yzj-cli 在上面关掉了，打开它才能用" : ""
+        }
+    }
+
+    func start() { refresh() }
+
+    // MARK: 存取
+    private func load() {
+        guard let d = FileManager.default.contents(atPath: Self.file), let s = try? JSONDecoder().decode(State.self, from: d) else { return }
+        state = s
+    }
+    private func save() {
+        guard !halted else { return }
+        state.sent = Array(state.sent.suffix(300))
+        state.sentText = Array(state.sentText.suffix(30))
+        state.done = Array(state.done.suffix(300))
+        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted]
+        if let b = try? enc.encode(state) { try? b.write(to: URL(fileURLWithPath: Self.file), options: .atomic) }
+    }
+    /// 测试用：不等限流、登录过期的延后
+    func clearWait() { notBefore = .distantPast }
+    /// 测试用：当作桌宠退出了，这个实例之后什么都不做、不写文件
+    private var halted = false
+    func resetMemoryOnly() { halted = true; loop?.cancel(); loop = nil }
+
+    // MARK: 调 yzj-cli
+
+    /// 解析 yzj-cli 的输出：登录过期、限流、成功、别的失败
+    static func classify(code: Int32, out: Data, err: Data, timedOut: Bool = false) -> Result<[String: Any], YzjFail> {
+        if timedOut { return .failure(.other("云之家 40 秒没响应")) }
+        let outJ = try? JSONSerialization.jsonObject(with: out) as? [String: Any]
+        let errJ = try? JSONSerialization.jsonObject(with: err) as? [String: Any]
+        let e = (errJ?["error"] ?? outJ?["error"]) as? [String: Any]
+        let type = e?["type"] as? String, sub = e?["subtype"] as? String
+        let ecode = (e?["code"] as? NSNumber)?.intValue ?? Int((e?["code"] as? String) ?? "") ?? 0
+        let raw = String(decoding: out, as: UTF8.self) + String(decoding: err, as: UTF8.self)
+        if sub == "rate_limit" || ecode == 10000429 || raw.contains("请求过于频繁") || raw.contains("10000429") { return .failure(.rateLimit) }
+        if code == 3 || type == "authentication" || ecode == 10000400 || ecode == 93001 { return .failure(.auth) }
+        if code == 0, let j = outJ, (j["success"] as? Bool) != false { return .success(j) }
+        let msg = (e?["message"] as? String) ?? raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return .failure(.other(msg.isEmpty ? "退出码 \(code)" : String(msg.prefix(80))))
+    }
+
+    /// 读和发共用一把锁：发出去的消息编号记上之前，不会被读到
+    private func gated<T>(_ f: () async -> T) async -> T {
+        while gateBusy { try? await Task.sleep(nanoseconds: 100_000_000) }
+        gateBusy = true
+        defer { gateBusy = false }
+        return await f()
+    }
+
+    private func call(_ args: [String]) async -> Result<[String: Any], YzjFail> {
+        guard let o = await exec(args) else { return .failure(.missing) }
+        let r = Self.classify(code: o.code, out: o.out, err: o.err, timedOut: o.timedOut)
+        if case .failure(.rateLimit) = r { notBefore = Date().addingTimeInterval(Self.rateDelay) }
+        return r
+    }
+
+    // MARK: 读
+
+    /// 「自己发给自己」的对话：私聊，groupId 两段一样
+    static func isSelfChat(_ g: [String: Any]) -> Bool {
+        guard (g["groupType"] as? NSNumber)?.intValue == 1, let id = g["groupId"] as? String else { return false }
+        let p = id.split(separator: "-", omittingEmptySubsequences: false)
+        return p.count == 2 && !p[0].isEmpty && p[0] == p[1]
+    }
+
+    static func list(_ j: [String: Any]) -> [[String: Any]] { ((j["data"] as? [String: Any])?["list"] as? [[String: Any]]) ?? [] }
+
+    /// 按发送时间排（时间文字是 2026-12-16 13:57:12.072 这种，按字面排就是先后）
+    static func sorted(_ l: [[String: Any]]) -> [[String: Any]] {
+        l.enumerated().sorted { a, b in
+            let ta = (a.element["sendTime"] as? String) ?? "", tb = (b.element["sendTime"] as? String) ?? ""
+            return ta != tb ? ta < tb : a.offset < b.offset
+        }.map(\.element)
+    }
+
+    static func isText(_ m: [String: Any]) -> Bool {
+        ["text", "md", "markdown"].contains(((m["msgType"] as? String) ?? "").lowercased())
+    }
+
+    /// 一次查询。外面每 10 秒调一次
+    func tick() async {
+        guard active, !halted, !gateBusy, Date() >= notBefore else { return }
+        await gated { await poll() }
+    }
+
+    private func fail(_ f: YzjFail) {
+        switch f {
+        case .rateLimit:
+            problem = false
+            status = "云之家说请求太频繁，1 分钟后再查"
+        case .auth:
+            problem = true
+            status = "云之家登录已过期，请在终端运行 yzj-cli auth login，登录好后会自动接着查"
+            notBefore = Date().addingTimeInterval(Self.pauseDelay)
+        case .missing:
+            problem = true
+            status = "本机没找到 yzj-cli：先在上面装好它"
+            notBefore = Date().addingTimeInterval(Self.pauseDelay)
+        case .other(let m):
+            problem = true
+            status = "这次没查到云之家：\(m)，稍后再试"
+            notBefore = Date().addingTimeInterval(30)
+        }
+    }
+
+    private func listening() {
+        status = working ? "在处理你发来的一条" + (queued > 0 ? "，后面还有 \(queued) 条排队" : "") : "开着：每 10 秒看一次你在云之家发给自己的消息"
+    }
+
+    private func poll() async {
+        // 1. 找到「自己发给自己」的对话（只在还不知道时找，最多翻 3 页最近会话）
+        if state.groupId == nil {
+            var found: String?
+            pages: for page in 1...3 {
+                switch await call(["im", "group", "recent", "--limit", "20", "--page", "\(page)"]) {
+                case .failure(let f): fail(f); return
+                case .success(let j):
+                    if let g = Self.list(j).first(where: Self.isSelfChat) { found = g["groupId"] as? String }
+                    let more = ((j["data"] as? [String: Any])?["more"] as? Bool) == true
+                    if found != nil || !more { break pages }
+                }
+            }
+            guard let gid = found else {
+                problem = true
+                status = "云之家最近的会话里没找到你和自己的对话：先在手机上给自己发一条消息"
+                notBefore = Date().addingTimeInterval(Self.rateDelay)
+                return
+            }
+            state.groupId = gid; save()
+        }
+        guard let gid = state.groupId else { return }
+        // 2. 第一次：以当前最后一条为起点，不处理以前的
+        if state.cursor == nil {
+            switch await call(["im", "message", "list", "--group-id", gid, "--type", "newest", "--limit", "10"]) {
+            case .failure(let f): fail(f); return
+            case .success(let j):
+                guard let last = Self.sorted(Self.list(j)).last?["msgId"] as? String else { problem = false; listening(); return }
+                state.cursor = last; save()
+                fetchCursor = last
+                problem = false
+                listening()
+                return
+            }
+        }
+        // 3. 从上次读到的往后读
+        let from = fetchCursor ?? state.cursor!
+        switch await call(["im", "message", "list", "--group-id", gid, "--type", "new", "--msg-id", from, "--limit", "10"]) {
+        case .failure(let f): fail(f); return
+        case .success(let j):
+            let ms = Self.sorted(Self.list(j))
+            for m in ms {
+                guard let id = m["msgId"] as? String, !id.isEmpty, id != from else { continue }
+                fetchCursor = id
+                if pending.contains(where: { $0.id == id }) { continue }
+                if state.done.contains(id) { pending.append(Entry(id: id, text: nil, finished: true)); continue }
+                let t = pick(m)
+                pending.append(Entry(id: id, text: t, finished: t == nil))
+            }
+            advance()
+            problem = false
+            listening()
+            drain()
+        }
+    }
+
+    /// 这条要不要交给总管：要就返回文字，跳过返回 nil
+    func pick(_ m: [String: Any]) -> String? {
+        let id = (m["msgId"] as? String) ?? ""
+        if state.sent.contains(id) { return nil }
+        guard Self.isText(m) else { return nil }
+        let t = ((m["content"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty || t.hasPrefix(Self.mark) || state.sentText.contains(t) { return nil }
+        return t
+    }
+
+    /// 把排在最前面、已经做完的推出去，游标跟着往前
+    private func advance() {
+        var moved = false
+        while let f = pending.first, f.finished {
+            pending.removeFirst()
+            state.cursor = f.id
+            state.done.removeAll { $0 == f.id }
+            moved = true
+        }
+        for e in pending where e.finished && !state.done.contains(e.id) { state.done.append(e.id); moved = true }
+        queued = pending.filter { !$0.finished }.count - (working ? 1 : 0)
+        if queued < 0 { queued = 0 }
+        if moved { save() }
+    }
+
+    // MARK: 交给总管、发回去
+
+    private func drain() {
+        guard !working, let e = pending.first(where: { !$0.finished }), let text = e.text else { return }
+        working = true
+        advance()
+        listening()
+        Task {
+            _ = await self.send(Self.mark + "收到，处理中：" + Self.clip(text, 30))
+            let r = await self.handler(text)
+            if self.halted { return }
+            let body = r.ok ? r.text : "没做成：" + r.text
+            _ = await self.send(Self.mark + Self.fit(body), md: Self.looksMarkdown(body))
+            if let i = self.pending.firstIndex(where: { $0.id == e.id }) { self.pending[i].finished = true }
+            self.working = false
+            self.advance()
+            if self.active && !self.problem { self.listening() }
+            self.drain()
+        }
+    }
+
+    static func clip(_ s: String, _ n: Int) -> String {
+        let one = s.replacingOccurrences(of: "\n", with: " ")
+        return one.count > n ? String(one.prefix(n)) + "…" : one
+    }
+
+    /// 太长就截断，提示去桌宠里看全文
+    static func fit(_ s: String) -> String {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.count > maxLen else { return t.isEmpty ? "（总管没有回答）" : t }
+        return String(t.prefix(maxLen)) + "\n\n……（太长了，后面的到桌宠「助手」页签里看全文）"
+    }
+
+    /// 带换行、列表、加粗、标题这类格式的，用 Markdown 发
+    static func looksMarkdown(_ s: String) -> Bool {
+        s.contains("\n") || s.contains("**") || s.contains("`") || s.contains("# ") || s.contains("](")
+    }
+
+    /// 发一条到自聊对话，记下编号。限流时等 1 分钟重试，最多 3 次
+    @discardableResult
+    func send(_ text: String, md: Bool = false) async -> Bool {
+        guard let gid = state.groupId else { return false }
+        for _ in 0..<3 {
+            let wait = notBefore.timeIntervalSinceNow
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+            let r: Result<[String: Any], YzjFail> = await gated {
+                let r = await call(["im", "message", "send", "--group-id", gid, "--msg-type", md ? "md" : "text", "--content", text])
+                state.sentText.append(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                if case .success(let j) = r, let id = Self.findMsgId(j) { state.sent.append(id) }
+                save()
+                return r
+            }
+            switch r {
+            case .success: return true
+            case .failure(.rateLimit): continue
+            case .failure(let f): fail(f); return false
+            }
+        }
+        return false
+    }
+
+    static func findMsgId(_ any: Any) -> String? {
+        if let d = any as? [String: Any] {
+            if let s = d["msgId"] as? String, !s.isEmpty { return s }
+            for v in d.values { if let s = findMsgId(v) { return s } }
+        } else if let a = any as? [Any] {
+            for v in a { if let s = findMsgId(v) { return s } }
+        }
+        return nil
+    }
+}

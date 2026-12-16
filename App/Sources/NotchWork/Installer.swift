@@ -38,6 +38,8 @@ struct ExtTool: Identifiable, Hashable, Sendable {
                 how: .npm("@openai/codex"), site: "https://developers.openai.com/codex/cli", runtime: .codex),
         ExtTool(id: "zcode", name: "ZCode", cli: "zcode", what: "智谱的桌面 AI 应用，桌宠用它自带的命令行（只用于后台问答）",
                 how: .app("https://zcode.z.ai/"), site: "https://zcode.z.ai/en/docs/install", runtime: .zcode),
+        ExtTool(id: "yzj-cli", name: "云之家命令行", cli: "yzj-cli", what: "在手机云之家里给自己发消息，交给总管处理（下面单独开）；装好后先在终端运行 yzj-cli auth login 登录",
+                how: .npm("@yunzhijia/cli"), site: "https://www.npmjs.com/package/@yunzhijia/cli"),
     ]
 
     /// 给主人复制到终端跑的命令
@@ -176,6 +178,7 @@ final class ToolsStore: ObservableObject {
                 if a.backend.runtime == rt, !a.busy, let f = AssistBackend.available.first { a.backend = f }
             }
         }
+        if t.id == "yzj-cli" { YzjSelfChat.shared.refresh() }
         tick += 1
     }
 

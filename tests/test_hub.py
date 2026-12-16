@@ -9,8 +9,10 @@
       python3 tests/test_hub.py --keep     跑完不删临时目录
       python3 tests/test_hub.py --e2e kiro|lingee   再用真实底层跑「助手」页签的两句话（只读一句、写一句）
       python3 tests/test_hub.py --chain kiro|lingee 用真实底层跑一次 bot 叫 bot（对话 bot 叫备忘 bot）
+      python3 tests/test_hub.py --yzj kiro|lingee   假的云之家 + 真实总管：自己发给自己的一句话交给总管、结果发回、不把发回的当指令
 跑命令行测试时也会跑「助手」的无 AI 检查（NOTCH_ASSIST_TEST=unit：bot 名单读取、调用链、授权），
-和「工作项」页签的无 AI 检查（NOTCH_WORKITEMS_TEST=unit，演示数据，不连 Linky）。
+和「工作项」页签的无 AI 检查（NOTCH_WORKITEMS_TEST=unit，演示数据，不连 Linky），
+以及云之家自聊入口的无 AI 检查（NOTCH_YZJ_TEST=unit，假的 yzj-cli，不连云之家）。
 """
 import hashlib, json, os, shutil, subprocess, sys, tempfile, time
 
@@ -304,6 +306,20 @@ def workitems_unit():
     shutil.rmtree(home, ignore_errors=True)
 
 
+def yzj(mode):
+    """云之家自聊入口：假的 yzj-cli（不连云之家）。unit 用假总管；kiro / lingee 用真总管跑一句"""
+    home, cl = make_home()
+    e = env_for(home, cl)
+    e["NOTCH_YZJ_TEST"] = mode
+    print("\n[云之家自聊 · %s] 测试目录 %s" % (mode, home))
+    r = subprocess.run([EXE], env=e, capture_output=True, text=True, timeout=1800 if mode != "unit" else 180)
+    print(r.stdout[-8000:])
+    check("云之家自聊 %s 全部通过" % mode, r.returncode == 0 and "全部通过" in r.stdout, r.stdout[-400:] + r.stderr[-400:])
+    if mode == "unit":
+        shutil.rmtree(home, ignore_errors=True)
+    return home
+
+
 def chain(backend):
     """真实底层：总管交给对话 bot，对话 bot 用 bot ask 叫备忘 bot 记一条备忘（在测试数据副本上）"""
     home, cl = make_home()
@@ -336,6 +352,8 @@ def main():
         e2e(b)
     elif "--chain" in sys.argv:
         chain(sys.argv[sys.argv.index("--chain") + 1])
+    elif "--yzj" in sys.argv:
+        yzj(sys.argv[sys.argv.index("--yzj") + 1])
     else:
         reset_debug_defaults()
         home, cl = make_home()
@@ -345,6 +363,7 @@ def main():
             test_cli(home, cl)
             unit()
             workitems_unit()
+            yzj("unit")
         finally:
             p.terminate()
             try: p.wait(5)

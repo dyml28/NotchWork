@@ -1,0 +1,279 @@
+import Foundation
+
+/// 测试用：NOTCH_YZJ_TEST=unit|kiro|lingee，必须配合 NOTCH_HOME 指到临时目录。不连真实云之家：
+/// 在测试目录里放一个假的 yzj-cli（Python 脚本，消息存在 fake-yzj.json 里，记下每次调用），桌宠只找得到它。
+///   unit：总管换成假的，检查认出自聊对话（会话列表翻页）、第一次以最后一条为起点、只收文字、跳过自己发的（按编号和开头）、
+///         排队按顺序、先回「收到」再发结果、长结果截断并用 Markdown、失败发原因、限流延后 1 分钟且不漏消息、
+///         登录过期停下给提示、重启后接着游标读（没做完的再做、做完的不重做）、开关关掉不查。
+///   kiro / lingee：总管用真的（这个底层），跑通「读到新消息 → 交给总管 → 结果发回 → 下一轮跳过自己发的」。
+@MainActor
+enum YzjSelfTest {
+    static var fails = 0
+    static func check(_ name: String, _ ok: Bool, _ detail: String = "") {
+        if !ok { fails += 1 }
+        print((ok ? "  ✓ " : "  ✗ ") + name + (ok || detail.isEmpty ? "" : "  —— " + detail))
+    }
+
+    static var home = ""
+    static func failOf(_ r: Result<[String: Any], YzjFail>) -> YzjFail? { if case .failure(let f) = r { return f }; return nil }
+    static var fakeFile: String { (home as NSString).appendingPathComponent("fake-yzj.json") }
+
+    static let script = """
+    #!/usr/bin/env python3
+    import json, sys
+    P = "__FILE__"
+    st = json.load(open(P))
+    a = sys.argv[1:]
+    st["calls"].append(" ".join(a[:3]))
+    def save(): json.dump(st, open(P, "w"), ensure_ascii=False)
+    def opt(k, d=None):
+        return a[a.index(k) + 1] if k in a else d
+    if st.get("auth"):
+        save(); sys.stderr.write(json.dumps({"success": False, "error": {"type": "authentication", "message": "登录已过期"}})); sys.exit(3)
+    if st.get("rate", 0) > 0:
+        st["rate"] -= 1; save()
+        sys.stderr.write(json.dumps({"success": False, "error": {"type": "api", "subtype": "rate_limit", "code": 10000429, "message": "请求过于频繁"}}, ensure_ascii=False)); sys.exit(1)
+    def t(n): return "2026-12-16 15:%02d:%02d.000" % (n // 60, n % 60)
+    out = None
+    if a[:3] == ["im", "group", "recent"]:
+        p = int(opt("--page", "1"))
+        if p == 1:
+            out = {"list": [{"groupId": "u1-u2", "groupType": 1, "groupName": "同事"}, {"groupId": "g9", "groupType": 2, "groupName": "群"}], "more": True}
+        else:
+            out = {"list": [{"groupId": "me-me", "groupType": 1, "groupName": "我自己"}], "more": False}
+    elif a[:3] == ["im", "message", "list"]:
+        ms = st["msgs"]; n = int(opt("--limit", "10"))
+        if opt("--type") == "newest":
+            l = ms[-n:]
+            l = l[-1:] + l[:-1]   # 故意打乱顺序：云之家返回的也不一定按时间
+            out = {"list": l, "more": len(ms) > n}
+        else:
+            ids = [m["msgId"] for m in ms]; i = ids.index(opt("--msg-id")) + 1
+            out = {"list": ms[i:i + n], "more": len(ms) > i + n}
+    elif a[:3] == ["im", "message", "send"]:
+        st["seq"] += 1
+        m = {"msgId": "s%d" % st["seq"], "msgType": opt("--msg-type"), "content": opt("--content"), "fromOpenId": "me", "sendTime": t(st["seq"])}
+        st["msgs"].append(m); st["sent"].append(m)
+        out = {"msgId": m["msgId"]}
+    else:
+        save(); sys.stderr.write("unknown"); sys.exit(2)
+    save()
+    print(json.dumps({"success": True, "data": out}, ensure_ascii=False))
+    """
+
+    static func read() -> [String: Any] {
+        (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: fakeFile)))) as? [String: Any] ?? [:]
+    }
+    static func write(_ j: [String: Any]) {
+        if let d = try? JSONSerialization.data(withJSONObject: j) { try? d.write(to: URL(fileURLWithPath: fakeFile)) }
+    }
+    /// 主人在云之家里发一条
+    static func say(_ text: String, type: String = "text") {
+        var j = read()
+        var seq = (j["seq"] as? Int) ?? 0
+        seq += 1
+        var ms = (j["msgs"] as? [[String: Any]]) ?? []
+        ms.append(["msgId": "m\(seq)", "msgType": type, "content": text, "fromOpenId": "me", "sendTime": String(format: "2026-12-16 15:%02d:%02d.000", seq / 60, seq % 60)])
+        j["seq"] = seq; j["msgs"] = ms
+        write(j)
+    }
+    static var calls: [String] { (read()["calls"] as? [String]) ?? [] }
+    static var sent: [[String: Any]] { (read()["sent"] as? [[String: Any]]) ?? [] }
+    static func set(_ k: String, _ v: Any) { var j = read(); j[k] = v; write(j) }
+
+    static func setup(only: Bool = true) {
+        let bin = (home as NSString).appendingPathComponent("fakebin")
+        try? FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
+        let exe = (bin as NSString).appendingPathComponent("yzj-cli")
+        try? script.replacingOccurrences(of: "__FILE__", with: fakeFile).write(toFile: exe, atomically: true, encoding: .utf8)
+        chmod(exe, 0o755)
+        write(["calls": [], "sent": [], "seq": 2, "auth": false, "rate": 0,
+               "msgs": [["msgId": "m1", "msgType": "text", "content": "很早以前的一句", "fromOpenId": "me", "sendTime": "2026-12-16 15:00:01.000"],
+                        ["msgId": "m2", "msgType": "other", "content": "安全提示", "fromOpenId": "me", "sendTime": "2026-12-16 15:00:02.000"]]])
+        // unit 只找得到假的；真总管要找得到本机的 AI，假的 yzj-cli 排在最前面
+        ToolFinder.setTestDirs([bin], only: only)
+        ToolSwitch.memory = [:]
+        YzjSelfChat.memoryEnabled = true
+    }
+
+    /// 等它闲下来（没在处理、没在排队）
+    static func idle(_ y: YzjSelfChat, _ t: TimeInterval = 20) async {
+        _ = await Hub.wait(t) { !y.working && y.queued == 0 }
+    }
+
+    static func run(_ mode: String, done: @escaping (Int32) -> Void) {
+        let env = ProcessInfo.processInfo.environment
+        guard let h = env["NOTCH_HOME"], h.hasPrefix("/tmp") || h.hasPrefix("/private") || h.contains("/T/") else {
+            print("[yzj] 要把 NOTCH_HOME 指到临时目录再跑"); done(2); return
+        }
+        home = h
+        ActionStore.shared.quiet = true
+        TopicStore.shared.paused = true
+        setup(only: mode == "unit")
+        Task {
+            if mode == "unit" { await unit() } else { await real(mode) }
+            print(fails == 0 ? "[yzj] 全部通过" : "[yzj] 有 \(fails) 项没过")
+            done(fails == 0 ? 0 : 1)
+        }
+    }
+
+    static func unit() async {
+        print("[yzj] 解析")
+        let rate = YzjSelfChat.classify(code: 1, out: Data(), err: Data(#"{"error":{"type":"api","subtype":"rate_limit","code":10000429,"message":"请求过于频繁"}}"#.utf8))
+        check("限流信封认成限流", failOf(rate) == .rateLimit)
+        check("只有文字「请求过于频繁」也认成限流", failOf(YzjSelfChat.classify(code: 1, out: Data(), err: Data("请求过于频繁".utf8))) == .rateLimit)
+        check("登录过期认出来", failOf(YzjSelfChat.classify(code: 3, out: Data(), err: Data())) == .auth)
+        if case .success = YzjSelfChat.classify(code: 0, out: Data(#"{"success":true,"data":{}}"#.utf8), err: Data()) { check("成功的认成成功", true) } else { check("成功的认成成功", false) }
+        check("两段一样的私聊是自聊", YzjSelfChat.isSelfChat(["groupId": "ab-ab", "groupType": 1]))
+        check("两个人的私聊不是", !YzjSelfChat.isSelfChat(["groupId": "ab-cd", "groupType": 1]))
+        check("群不是", !YzjSelfChat.isSelfChat(["groupId": "ab-ab", "groupType": 2]))
+        let long = YzjSelfChat.fit(String(repeating: "长", count: 3000))
+        check("太长的截断并提示去桌宠里看", long.count < 1600 && long.contains("桌宠「助手」页签里看全文"))
+        check("多行的用 Markdown 发", YzjSelfChat.looksMarkdown("一\n二") && !YzjSelfChat.looksMarkdown("一句话"))
+
+        var got: [String] = []
+        var block = false
+        func make() -> YzjSelfChat {
+            let y = YzjSelfChat()
+            y.handler = { text in
+                got.append(text)
+                if block { while block { try? await Task.sleep(nanoseconds: 100_000_000) } }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                if text.contains("失败") { return (false, "测试用的失败原因") }
+                if text.contains("长") { return (true, "第一行\n" + String(repeating: "很长的结果", count: 600)) }
+                return (true, "做好了：" + text)
+            }
+            return y
+        }
+
+        print("[yzj] 第一次打开")
+        let y = make()
+        await y.tick()
+        check("会话列表翻到第 2 页找到自聊", y.state.groupId == "me-me", y.state.groupId ?? "nil")
+        check("以当时最后一条为起点，不处理以前的", y.state.cursor == "m2" && got.isEmpty, y.state.cursor ?? "nil")
+        let n0 = calls.count
+        await y.tick()
+        check("没新消息时只发一个请求，不再刷会话列表", calls.count == n0 + 1 && calls.last == "im message list", calls.suffix(2).joined(separator: " | "))
+
+        print("[yzj] 读到新消息")
+        say("帮我记一条备忘：买牛奶")
+        say("[文件]", type: "file")
+        say("系统提示", type: "other")
+        say("【桌宠】手动带开头的一句")
+        await y.tick()
+        await idle(y)
+        check("文字消息交给总管，文件、系统提示、带桌宠开头的跳过", got == ["帮我记一条备忘：买牛奶"], got.joined(separator: " | "))
+        let s1 = sent.map { ($0["content"] as? String) ?? "" }
+        check("先回「收到，处理中」，再发结果", s1.count == 2 && s1[0].hasPrefix("【桌宠】收到，处理中") && s1[1] == "【桌宠】做好了：帮我记一条备忘：买牛奶", s1.joined(separator: " | "))
+        check("发出去的编号都记下了", y.state.sent == sent.compactMap { $0["msgId"] as? String })
+        await y.tick()
+        await idle(y)
+        check("下一轮读到自己发的两条，跳过，不当指令", got.count == 1 && sent.count == 2, got.joined(separator: " | "))
+        check("游标推到最新一条", y.state.cursor == (read()["msgs"] as? [[String: Any]])?.last?["msgId"] as? String, y.state.cursor ?? "")
+
+        print("[yzj] 排队")
+        say("第一件")
+        say("第二件")
+        say("这次会失败")
+        await y.tick()
+        check("同一时间只做一条，其余排队", y.working && y.queued == 2, "working=\(y.working) queued=\(y.queued)")
+        await idle(y)
+        check("按顺序一条条做完", got.suffix(3) == ["第一件", "第二件", "这次会失败"], got.joined(separator: " | "))
+        let last = (sent.last?["content"] as? String) ?? ""
+        check("失败时发回原因", last.contains("没做成：测试用的失败原因"), last)
+
+        print("[yzj] 长结果")
+        say("给个长的")
+        await y.tick(); await idle(y)
+        let lr = sent.last ?? [:]
+        check("长结果截断、提示去桌宠看全文、用 Markdown 发", (lr["msgType"] as? String) == "md" && ((lr["content"] as? String) ?? "").contains("看全文") && ((lr["content"] as? String) ?? "").count < 1700)
+
+        print("[yzj] 限流")
+        say("限流时发的")
+        set("rate", 1)
+        let before = got.count
+        await y.tick()
+        check("遇到限流：提示 1 分钟后再查", y.status.contains("1 分钟"), y.status)
+        let nc = calls.count
+        await y.tick()
+        check("限流后 1 分钟内不再发请求", calls.count == nc)
+        y.clearWait()
+        await y.tick(); await idle(y)
+        check("1 分钟后接着读，限流时发的没漏", got.count == before + 1 && got.last == "限流时发的", got.joined(separator: " | "))
+
+        print("[yzj] 登录过期")
+        set("auth", true)
+        say("登录过期时发的")
+        await y.tick()
+        check("登录过期：停下，提示去终端登录", y.problem && y.status.contains("yzj-cli auth login"), y.status)
+        let na = calls.count
+        await y.tick(); await y.tick()
+        check("不再每 10 秒试", calls.count == na)
+        set("auth", false)
+        y.clearWait()
+        await y.tick(); await idle(y)
+        check("登录好后接着读，期间发的也做了", got.last == "登录过期时发的" && !y.problem, got.last ?? "")
+
+        print("[yzj] 重启")
+        block = true
+        say("重启前没做完的")
+        await y.tick()
+        _ = await Hub.wait(5) { got.last == "重启前没做完的" }
+        check("正在做的那条还没推进游标", y.state.cursor != (read()["msgs"] as? [[String: Any]])?.last?["msgId"] as? String)
+        // 模拟桌宠退出：这个实例不再动，新开一个从文件里读游标
+        block = false
+        let ySaved = y.state
+        y.resetMemoryOnly()
+        let doneBefore = got.count
+        say("重启期间发的")
+        let y2 = make()
+        check("重启后读回同一个游标和自己发过的编号", y2.state.cursor == ySaved.cursor && y2.state.sent == ySaved.sent)
+        await y2.tick(); await idle(y2)
+        check("重启后：没做完的那条再做，重启期间发的也做", Array(got.suffix(2)) == ["重启前没做完的", "重启期间发的"] && got.count == doneBefore + 2, got.suffix(3).joined(separator: " | "))
+        await y2.tick(); await idle(y2)
+        check("做完的不再做第二遍", got.count == doneBefore + 2)
+
+        print("[yzj] 开关")
+        YzjSelfChat.memoryEnabled = false
+        say("关掉后发的")
+        let nk = calls.count
+        await y2.tick()
+        check("开关关着不查", calls.count == nk && !y2.active)
+        YzjSelfChat.memoryEnabled = true
+        ToolSwitch.memory = ["yzj-cli": false]
+        await y2.tick()
+        check("云之家命令行关着也不查", calls.count == nk && !y2.active)
+        ToolSwitch.memory = [:]
+    }
+
+    /// 真的总管：kiro / lingee
+    static func real(_ mode: String) async {
+        guard let b = AssistBackend(rawValue: mode) else { print("[yzj] 不认识的底层 \(mode)"); fails += 1; return }
+        if let e = HubServer.shared.start() { print("[yzj] 后台入口起不来：\(e)"); fails += 1; return }
+        let a = AssistantStore.shared
+        a.backend = b
+        a.clear()
+        a.autoAnswer = false
+        let y = YzjSelfChat()
+        print("[yzj] ===== \(b.label)：第一次打开")
+        await y.tick()
+        check("认出自聊、定好起点", y.state.groupId == "me-me" && y.state.cursor == "m2")
+        let ask = env("NOTCH_YZJ_PROMPT") ?? "我有几条待测？"
+        say(ask)
+        let t0 = Date()
+        await y.tick()
+        _ = await Hub.wait(900) { !y.working && y.queued == 0 }
+        print("[yzj] 用时 \(Int(Date().timeIntervalSince(t0))) 秒")
+        for m in a.messages { AssistantTest.dump(m) }
+        for m in sent { print("  发回云之家（\(m["msgType"] ?? "")）：\(((m["content"] as? String) ?? "").replacingOccurrences(of: "\n", with: " ⏎ ").prefix(400))") }
+        check("助手页签里有这句话，标着来自云之家", a.messages.contains { $0.role == .user && $0.source == "yzj" && $0.text == ask })
+        check("总管有汇报", a.messages.contains { $0.role == .boss && !$0.text.isEmpty })
+        let s = sent.map { ($0["content"] as? String) ?? "" }
+        check("先回了「收到」，再发回结果", s.count == 2 && s[0].contains("收到") && s[1].hasPrefix("【桌宠】") && !s[1].contains("没做成"), s.joined(separator: " | "))
+        let users = a.messages.filter { $0.role == .user }.count
+        await y.tick(); await idle(y)
+        check("下一轮读到自己发回的，不当指令", a.messages.filter { $0.role == .user }.count == users && sent.count == 2)
+    }
+
+    static func env(_ k: String) -> String? { ProcessInfo.processInfo.environment[k].flatMap { $0.isEmpty ? nil : $0 } }
+}
