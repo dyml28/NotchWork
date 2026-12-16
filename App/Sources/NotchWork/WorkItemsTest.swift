@@ -54,7 +54,24 @@ enum WorkItemsTest {
         let gs = WorkItemJudge.groups(WorkItemJudge.sort([wi("a", "乙", "未开始", 90), wi("b", "甲", "判断不了", nil), wi("c", "甲", "已完成", nil), wi("d", "甲", "开发中", 40),
                                                          wi("e", "甲", "开发中", 80), wi("f", "乙", "开发中", 10), wi("g", "", "未开始", 50)]))
         ok("条数多的工作区在前、没写工作区的单独一组", gs.map(\.workspace) == ["甲", "乙", "没写工作区"], "\(gs.map(\.workspace))")
-        ok("组内：开发中、已完成、未开始、判断不了，同一档分高的在前", gs.first?.list.map(\.code) == ["e", "d", "c", "b"] && gs[1].list.map(\.code) == ["f", "a"], "\(gs.map { $0.list.map(\.code) })")
+        ok("组内：开发中、未开始、判断不了、已完成，同一档分高的在前", gs.first?.list.map(\.code) == ["e", "d", "b", "c"] && gs[1].list.map(\.code) == ["f", "a"], "\(gs.map { $0.list.map(\.code) })")
+        let gs2 = WorkItemJudge.groups([wi("p", "丙", "已完成", nil), wi("q", "丙", "已完成", nil), wi("s", "丙", "已完成", nil), wi("u", "丁", "未开始", 10)])
+        ok("工作区之间按没做完的条数排，已完成多的不往前挤", gs2.map(\.workspace) == ["丁", "丙"], "\(gs2.map(\.workspace))")
+
+        print("\n[自动归档]")
+        let now = Date()
+        func ago(_ d: Double) -> String { WorkItemJudge.dayFmt.string(from: now.addingTimeInterval(-d * 86400)) }
+        func done(_ up: String?, _ landed: Bool?, _ v: String = "已完成") -> WorkItem { var w = wi("x", "甲", v, nil); w.updatedAt = up; w.landed = landed; return w }
+        ok("已完成、代码上了、8 天没处理 → 归档", done(ago(8), true).archived(now: now))
+        ok("以前判断的没说代码上没上（按已完成的定义算上了）→ 归档", done(ago(8), nil).archived(now: now))
+        ok("bot 说看不出代码上没上 → 不归档", !done(ago(8), false).archived(now: now))
+        ok("6 天前还有处理 → 不归档（再有处理就回到列表）", !done(ago(6), true).archived(now: now))
+        ok("变回没做完 → 不归档", !done(ago(30), nil, "开发中").archived(now: now))
+        ok("没有更新时间 → 不归档", !done(nil, true).archived(now: now))
+        let pj = WorkItemJudge.parse("{\"items\":[{\"code\":\"A\",\"verdict\":\"已完成\",\"reason\":\"r\",\"landed\":false},{\"code\":\"B\",\"verdict\":\"已完成\",\"reason\":\"r\",\"landed\":true},{\"code\":\"C\",\"verdict\":\"开发中\",\"reason\":\"r\",\"landed\":true}]}")
+        ok("解析 landed：只有已完成的才有", pj["A"]?.landed == false && pj["B"]?.landed == true && pj["C"]?.landed == nil)
+        var mt = wi("US-9", "甲", "开发中", nil); mt.title = "导出报表"
+        ok("搜索：标题和编号都能搜，不分大小写", mt.matches("报表") && mt.matches("us-9") && !mt.matches("登录"))
         ok("类型标签：缺陷和用户故事颜色不同", typeColors("缺陷").fg != typeColors("用户故事").fg && typeColors("任务").fg == typeColors("").fg)
 
         print("\n[工作项 bot 在名单里]")
@@ -78,6 +95,7 @@ enum WorkItemsTest {
                     let st = (f["status"] as? String) ?? ""
                     let v = st.contains("提测") || st.contains("修复完成") ? "已完成" : st.contains("开发") ? "开发中" : "未开始"
                     var j = WorkItemJudgement(verdict: v, reason: "按状态\(st)判断")
+                    if v == "已完成" { j.landed = true }
                     if v != "已完成" { j.score = k % 2 == 0 ? 86 : 55; j.summary = "结论\(k)"; j.needs = k % 2 == 0 ? [] : ["补一下验收标准"]; j.dims = [22, 20, 16, 14, 14]; j.basis = ["依据"] }
                     o[(f["code"] as? String) ?? ""] = j
                 }
@@ -234,6 +252,26 @@ enum WorkItemsTest {
         }
     }
 
+    /// 演示：改成 20 天前更新过，自动归档
+    static func old(_ w: WorkItem) -> WorkItem { var x = w; x.updatedAt = WorkItemJudge.dayFmt.string(from: Date().addingTimeInterval(-20 * 86400)); return x }
+
+    /// 客户端页在屏幕外渲染成图（深色、浅色各看过一种就行，这里用深色）
+    static func clientShot<V: View>(_ dir: String, _ name: String, _ v: V, then: @escaping () -> Void) {
+        let win = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: 760, height: 620), styleMask: [.borderless], backing: .buffered, defer: false)
+        win.appearance = NSAppearance(named: .darkAqua)
+        let host = NSHostingView(rootView: v.padding(.top, 16).frame(width: 760, height: 620, alignment: .topLeading).background(Color(nsColor: .windowBackgroundColor)))
+        win.contentView = host; win.alphaValue = 0; win.orderFront(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            host.layoutSubtreeIfNeeded()
+            if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                host.cacheDisplay(in: host.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: (dir as NSString).appendingPathComponent(name)))
+                print("[workitems] 截图 \(name)")
+            }
+            win.orderOut(nil); then()
+        }
+    }
+
     static func demo() -> WorkItemsResult {
         func it(_ code: String, _ title: String, _ type: String, _ st: String, _ mine: Bool, _ created: Bool, _ v: String, _ why: String,
                 _ score: Int? = nil, _ sum: String? = nil, _ dims: [Int]? = nil, needs: [String]? = nil, basis: [String]? = nil, ws: String = "示例应用组") -> WorkItem {
@@ -241,6 +279,8 @@ enum WorkItemsTest {
             var w = WorkItem(id: code, code: code, title: title, type: raw, typeName: type, workspace: ws, status: st, statusCategory: "", mine: mine, created: created,
                              url: "https://linky.example.com/ui/issues/" + code, verdict: v, reason: why)
             w.score = score; w.summary = sum; w.dims = dims; w.needs = needs; w.basis = basis; w.fp = "demo"
+            w.updatedAt = WorkItemJudge.dayFmt.string(from: Date().addingTimeInterval(-86400))
+            if v == "已完成" { w.landed = true }
             return w
         }
         var launched = it("US-2026-000105", "设置页加深色模式开关", "用户故事", "计划", true, true, "未开始", "还是计划，没有流转和 Build 任务",
@@ -260,6 +300,8 @@ enum WorkItemsTest {
                45, "已转成故事，要看转过去的那条再定", [12, 12, 8, 7, 6], needs: ["在评论里写一下转成了哪条故事"], basis: ["状态是已转故事", "没有关联的故事编号"]),
             it("US-2026-000101", "导出报表支持按月份筛选", "用户故事", "提测完成", true, true, "已完成", "12-10 流转到提测完成，评论写了已合入"),
             it("BG-2026-000202", "列表滚动到底不再加载", "缺陷", "修复完成", true, false, "已完成", "评论写了已修复并推送到测试分支", ws: "示例平台组"),
+            old(it("US-2026-000099", "导出报表加合计行", "用户故事", "提测完成", true, true, "已完成", "11-28 提测完成，评论写了已合入")),
+            old(it("BG-2026-000190", "导出文件名乱码", "缺陷", "修复完成", true, false, "已完成", "评论写了已修复并推送", ws: "示例平台组")),
         ], total: 11, excluded: ["发布完成": 2, "已失效": 1], notes: ["没查代码：进度和信心分只按 Linky 里的记录判断"], backend: "Kiro",
            judgedNow: 3, reused: 5, sessions: 1, seconds: 48)
     }
@@ -281,7 +323,25 @@ enum WorkItemsTest {
                             shot(dir, "workitems-launched.png") {
                                 s.demoOpen = nil; s.demoFilter = nil
                                 s.setDemo(demo(), error: "同步失败：Linky 没登录或登录过期：在终端跑一次 linky login 再同步")
-                                shot(dir, "workitems-error.png") { done() }
+                                shot(dir, "workitems-error.png") {
+                                    s.setDemo(demo())
+                                    UserDefaults.standard.set("示例应用组", forKey: "workItemFolded")
+                                    shot(dir, "workitems-folded.png") {
+                                        UserDefaults.standard.removeObject(forKey: "workItemFolded")
+                                        s.demoWorkspace = "示例平台组"
+                                        shot(dir, "workitems-workspace.png") {
+                                            s.demoWorkspace = nil; s.demoQuery = "导出"
+                                            shot(dir, "workitems-search.png") {
+                                                s.demoQuery = nil
+                                                clientShot(dir, "client-workitems.png", WorkItemsClientView()) {
+                                                    clientShot(dir, "client-archived.png", WorkItemsClientView(archived: true)) {
+                                                        clientShot(dir, "client-search.png", WorkItemsClientView(query: "导出")) { done() }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

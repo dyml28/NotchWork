@@ -34,12 +34,12 @@ extension View {
 
 /// 每个具体页面（命令行 NOTCH_PAGE 也按这个名字打开）
 enum Page: String, CaseIterable, Identifiable {
-    case today = "今天", items = "需求事项", work = "工作", all = "全部对话", done = "已结束", notes = "备忘", actions = "动作追问", memory = "记忆", bots = "助手", settings = "设置"
+    case today = "今天", items = "需求事项", workItems = "工作项", work = "工作", all = "全部对话", done = "已结束", notes = "备忘", actions = "动作追问", memory = "记忆", bots = "助手", settings = "设置"
     var id: String { rawValue }
     var section: ClientSection {
         switch self {
         case .today, .work, .all, .done: .convs
-        case .items: .items
+        case .items, .workItems: .items
         case .notes: .notes
         case .memory: .memory
         case .bots, .actions: .bots
@@ -69,7 +69,7 @@ enum ClientSection: String, CaseIterable, Identifiable {
     var pages: [Page] {
         switch self {
         case .convs: [.today, .work, .all, .done]
-        case .items: [.items]
+        case .items: [.items, .workItems]
         case .notes: [.notes]
         case .memory: [.memory]
         case .bots: [.bots, .actions]
@@ -235,6 +235,7 @@ struct ClientPageBody: View {
         case .notes: NotesView()
         case .actions: ActionChatPage(nav: nav)
         case .items: ItemsView()
+        case .workItems: WorkItemsClientView()
         case .memory: MemoryView()
         case .bots: BotsView()
         case .settings: SettingsView()

@@ -46,27 +46,65 @@ func typeColors(_ t: String) -> (fg: Color, bg: Color) {
     }
 }
 
-// MARK: - 「工作项」页签：上面「同步」和筛选标签，下面按工作区分组，组内按进度排（开发中、已完成、未开始、判断不了），点一行就地展开详情
+// MARK: - 「工作项」页签：上面「同步」、搜索、筛选标签和工作区标签，下面按工作区分组（组头点一下折叠），组内按进度排（开发中、未开始、判断不了、已完成），点一行就地展开详情
+// 已归档的（已完成、代码上了、超过 7 天没处理）不列、不算页签数字；搜索时一起搜出来，标「已归档」
+
+/// 小筛选标签（弹窗里共用）
+struct WIChip: View {
+    var text: String
+    var on: Bool
+    var act: () -> Void
+    var body: some View {
+        Button(action: act) {
+            Text(text).font(.system(size: FS.small, weight: on ? .semibold : .regular)).lineLimit(1)
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .foregroundStyle(on ? Color.black : Color(white: 0.75))
+                .background(on ? Color.white : Color(white: 0.14), in: Capsule())
+        }.buttonStyle(.plain).fixedSize()
+    }
+}
 
 struct WorkItemsTab: View {
     @ObservedObject var store: WorkItemStore
     /// 一键执行阈值：设置里改了，这里马上跟着变
     @AppStorage(WorkItemJudge.thresholdKey) private var threshold = 80
+    /// 折叠了哪些工作区（一行一个名字），记住
+    @AppStorage("workItemFolded") private var foldedRaw = ""
     @State private var filter: WorkItemFilter
+    @State private var ws: String?
+    @State private var query = ""
     @State private var open: String?
 
     init(store: WorkItemStore) {
         self.store = store
         _filter = State(initialValue: store.demoFilter ?? .all)
         _open = State(initialValue: store.demoOpen)
+        _ws = State(initialValue: store.demoWorkspace)
+        _query = State(initialValue: store.demoQuery ?? "")
+    }
+
+    var folded: Set<String> { Set(foldedRaw.split(separator: "\n").map(String.init)) }
+    func toggleFold(_ w: String) {
+        var f = folded
+        if f.contains(w) { f.remove(w) } else { f.insert(w) }
+        foldedRaw = f.sorted().joined(separator: "\n")
     }
 
     var body: some View {
         let t = WorkItemJudge.testThreshold ?? min(100, max(0, threshold))
-        let shown = WorkItemJudge.sort(store.items.filter { filter.match($0, t) })
+        let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
+        // 平时只看没归档的；搜索时把归档的也带上
+        let base = searching ? store.items.filter { $0.matches(query) } : store.visible
+        let byFilter = base.filter { filter.match($0, t) }
+        let shown = WorkItemJudge.sort(byFilter.filter { ws == nil || WorkItemJudge.wsName($0) == ws })
+        let allGroups = WorkItemJudge.groups(byFilter)
         VStack(alignment: .leading, spacing: 8) {
             header
-            if !store.items.isEmpty { chips(t) }
+            if !store.items.isEmpty {
+                searchField
+                chips(base, t)
+                if allGroups.count > 1 || ws != nil { wsChips(allGroups, total: byFilter.count) }
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     if store.result == nil {
@@ -77,16 +115,23 @@ struct WorkItemsTab: View {
                     } else if store.items.isEmpty {
                         Text("没有要跟的工作项（已结束的不列）").font(.system(size: FS.body)).foregroundStyle(.secondary)
                     } else if shown.isEmpty {
-                        Text("「\(filter.rawValue)」下没有工作项").font(.system(size: FS.body)).foregroundStyle(.secondary)
+                        Text(searching ? "没搜到「\(query)」（标题和编号里找，含已归档的）" : "这里没有工作项").font(.system(size: FS.body)).foregroundStyle(.secondary)
                     }
                     ForEach(WorkItemJudge.groups(shown), id: \.workspace) { g in
-                        HStack(spacing: 8) {
-                            Text(g.workspace).font(.system(size: FS.title, weight: .semibold)).lineLimit(1)
-                            Text("\(g.list.count)").font(.system(size: FS.small, weight: .semibold)).foregroundStyle(Color(white: 0.6))
-                        }.padding(.top, 4)
-                        ForEach(g.list) { it in
-                            WorkItemRow(item: it, threshold: t, expanded: open == it.code, store: store) {
-                                withAnimation(.easeOut(duration: 0.15)) { open = open == it.code ? nil : it.code }
+                        // 选了某个工作区或在搜索时都展开，不受折叠影响
+                        let isFolded = ws == nil && !searching && folded.contains(g.workspace)
+                        Button { if ws == nil && !searching { withAnimation(.easeOut(duration: 0.15)) { toggleFold(g.workspace) } } } label: {
+                            HStack(spacing: 8) {
+                                Text((isFolded ? "▸ " : "▾ ") + g.workspace).font(.system(size: FS.title, weight: .semibold)).lineLimit(1)
+                                Text("\(g.list.count)").font(.system(size: FS.small, weight: .semibold)).foregroundStyle(Color(white: 0.6))
+                                Spacer()
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain).padding(.top, 4)
+                        if !isFolded {
+                            ForEach(g.list) { it in
+                                WorkItemRow(item: it, threshold: t, expanded: open == it.code, store: store, archived: it.archived()) {
+                                    withAnimation(.easeOut(duration: 0.15)) { open = open == it.code ? nil : it.code }
+                                }
                             }
                         }
                     }
@@ -98,19 +143,37 @@ struct WorkItemsTab: View {
         }
     }
 
-    func chips(_ t: Int) -> some View {
+    var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").font(.system(size: FS.iconSmall)).foregroundStyle(Color(white: 0.5))
+            TextField("搜标题或编号（已归档的也能搜到）", text: $query).textFieldStyle(.plain).font(.system(size: FS.body))
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color(white: 0.45)) }.buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    func chips(_ base: [WorkItem], _ t: Int) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(WorkItemFilter.allCases, id: \.self) { f in
-                    let n = store.items.filter { f.match($0, t) }.count
-                    let on = filter == f
-                    Button { filter = f } label: {
-                        Text("\(f.rawValue) \(n)").font(.system(size: FS.small, weight: on ? .semibold : .regular))
-                            .padding(.horizontal, 10).padding(.vertical, 4)
-                            .foregroundStyle(on ? Color.black : Color(white: 0.75))
-                            .background(on ? Color.white : Color(white: 0.14), in: Capsule())
-                    }.buttonStyle(.plain).fixedSize()
+                    WIChip(text: "\(f.rawValue) \(base.filter { f.match($0, t) }.count)", on: filter == f) { filter = f }
                 }
+            }
+        }
+    }
+
+    /// 工作区标签：全部 + 每个工作区（条数跟着上面的筛选和搜索走）；再点一次选中的回到全部
+    func wsChips(_ groups: [(workspace: String, list: [WorkItem])], total: Int) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                WIChip(text: "全部工作区 \(total)", on: ws == nil) { ws = nil }
+                ForEach(groups, id: \.workspace) { g in
+                    WIChip(text: "\(g.workspace) \(g.list.count)", on: ws == g.workspace) { ws = ws == g.workspace ? nil : g.workspace }
+                }
+                if let w = ws, !groups.contains(where: { $0.workspace == w }) { WIChip(text: "\(w) 0", on: true) { ws = nil } }
             }
         }
     }
@@ -147,7 +210,9 @@ struct WorkItemsTab: View {
     func summary(_ r: WorkItemsResult) -> String {
         let f = DateFormatter(); f.dateFormat = Calendar.current.isDateInToday(r.syncedAt) ? "今天 HH:mm" : "MM-dd HH:mm"
         let ex = r.excluded.values.reduce(0, +)
-        var s = "上次同步 \(f.string(from: r.syncedAt)) · \(r.items.count) 条" + (ex > 0 ? "（已结束的 \(ex) 条没列）" : "")
+        let ar = store.archived.count
+        let left = [ex > 0 ? "已结束的 \(ex) 条" : nil, ar > 0 ? "已归档 \(ar) 条" : nil].compactMap { $0 }
+        var s = "上次同步 \(f.string(from: r.syncedAt)) · \(r.items.count - ar) 条" + (left.isEmpty ? "" : "（" + left.joined(separator: "、") + "没列）")
         if let n = r.judgedNow { s += n > 0 ? " · 这次 AI 判断了 \(n) 条" : " · 都没变化，沿用上次的判断" }
         return s
     }
@@ -158,6 +223,7 @@ struct WorkItemRow: View {
     var threshold: Int
     var expanded: Bool
     @ObservedObject var store: WorkItemStore
+    var archived = false
     var toggle: () -> Void
     @State private var hover = false
 
@@ -181,6 +247,7 @@ struct WorkItemRow: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(item.title).font(.system(size: FS.body, weight: .medium)).lineLimit(expanded ? 3 : 1)
                 Spacer(minLength: 6)
+                if archived { Badge(text: "已归档", fg: Color(white: 0.6), bg: Color(white: 0.2), fs: FS.small) }
                 if !item.typeName.isEmpty {
                     let tc = typeColors(item.typeName)
                     Badge(text: item.typeName, fg: tc.fg, bg: tc.bg, fs: FS.small)

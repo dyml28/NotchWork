@@ -42,9 +42,24 @@ struct WorkItem: Codable, Identifiable, Equatable {
     var workspaceId: String? = nil
     /// 一键执行的情况
     var launch: WorkItemLaunch? = nil
+    /// Linky 里最近一次更新的时间（「yyyy-MM-dd HH:mm」，同步时查到的）
+    var updatedAt: String? = nil
+    /// 已完成的：工作项 bot 看代码有没有提交 / 合入（true 上了，false 看不出上没上；以前判断的没有这项 = nil）
+    var landed: Bool? = nil
 
     /// 这条已经过 AI 判断（不是「没给结论」占位）
     var judged: Bool { fp != nil }
+    /// 自动归档：已完成、代码上了（bot 没明说没上），并且 Linky 里超过 7 天没有任何处理。
+    /// 每次按当前数据算，不单独存：之后再有处理（更新时间变新）或结论变回没做完，就自动回到列表
+    func archived(now: Date = Date()) -> Bool {
+        guard verdict == "已完成", landed != false, let u = updatedAt, let d = WorkItemJudge.dayFmt.date(from: u) else { return false }
+        return now.timeIntervalSince(d) > WorkItemJudge.archiveDays * 86400
+    }
+    /// 搜索：标题或编号里有这些字（不分大小写）
+    func matches(_ q: String) -> Bool {
+        let t = q.trimmingCharacters(in: .whitespaces)
+        return t.isEmpty || title.localizedCaseInsensitiveContains(t) || code.localizedCaseInsensitiveContains(t)
+    }
     func ready(_ threshold: Int) -> Bool { verdict != "已完成" && (score ?? -1) >= threshold }
     func lacking(_ threshold: Int) -> Bool { verdict != "已完成" && score != nil && (score ?? 0) < threshold }
 }
@@ -94,13 +109,18 @@ struct WorkItemJudgement: Equatable {
     var needs: [String] = []
     var dims: [Int]? = nil
     var basis: [String] = []
+    /// 已完成的：代码有没有提交 / 合入
+    var landed: Bool? = nil
 }
 
 /// 工作项 bot 判断进度 + 打信心分：拼提示词、解析它交回的 JSON
 enum WorkItemJudge {
     static let verdicts = ["已完成", "开发中", "未开始", "判断不了"]
-    /// 每个工作区里的排列顺序：开发中在前，然后已完成（开发做完、等测试），然后未开始，判断不了的最后
-    static let order = ["开发中", "已完成", "未开始", "判断不了"]
+    /// 每个工作区里的排列顺序：要做的在前，已完成的放最后
+    static let order = ["开发中", "未开始", "判断不了", "已完成"]
+    /// 已完成、代码上了、超过这么多天没处理的自动归档
+    static let archiveDays: Double = 7
+    static let dayFmt: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm"; return f }()
     /// 五项和各自满分
     static let dims: [(name: String, max: Int)] = [("目标与结果", 25), ("技术完成路径", 25), ("关键依赖", 20), ("范围与风险", 15), ("可验证性", 15)]
     static let batchSize = 25
@@ -130,9 +150,9 @@ enum WorkItemJudge {
         规则：
         - 不要运行任何命令，不要读写文件，不要叫别的 bot，不要用子代理，不要运行 worktrack，不要登记对话跟进。只根据给你的事实判断。
         - verdict 只能是：已完成、开发中、未开始、判断不了；reason 是进度依据，一句大白话。
-        - 不是「已完成」的：dims 是五项得分的整数数组，顺序固定为 目标与结果(25)、技术完成路径(25)、关键依赖(20)、范围与风险(15)、可验证性(15)；score 是总分（五项之和，有重大歧义或解决不了的关键依赖时最高 79）；summary 一句话结论；needs 要补的信息最多 3 条（够了就空数组）；basis 依据最多 3 条，每条十几个字。「已完成」的这几项都不给。
+        - 不是「已完成」的：dims 是五项得分的整数数组，顺序固定为 目标与结果(25)、技术完成路径(25)、关键依赖(20)、范围与风险(15)、可验证性(15)；score 是总分（五项之和，有重大歧义或解决不了的关键依赖时最高 79）；summary 一句话结论；needs 要补的信息最多 3 条（够了就空数组）；basis 依据最多 3 条，每条十几个字。「已完成」的这几项都不给，只多给一个 landed：记录里能看出代码已经提交或合入（写了合入、推送、提交号，Build 任务成功结束，或状态到了提测完成、修复完成这类开发做完的状态）给 true，看不出代码上没上给 false。
         - 写给主人看的文字都用大白话，短，不要字段名和英文键。
-        - 只输出一个 JSON 对象，不要任何别的文字，也不要代码围栏：{"items":[{"code":"编号","verdict":"结论","reason":"依据","score":82,"dims":[22,20,16,12,12],"summary":"一句话","needs":["…"],"basis":["…"]}]}，给到的每一条都要有。
+        - 只输出一个 JSON 对象，不要任何别的文字，也不要代码围栏：{"items":[{"code":"编号","verdict":"结论","reason":"依据","score":82,"dims":[22,20,16,12,12],"summary":"一句话","needs":["…"],"basis":["…"]},{"code":"编号","verdict":"已完成","reason":"依据","landed":true}]}，给到的每一条都要有。
 
         以下是你的说明：
 
@@ -194,6 +214,8 @@ enum WorkItemJudge {
                 r.summary = ((x["summary"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 r.needs = strings(x["needs"], 3)
                 r.basis = strings(x["basis"], 3)
+            } else {
+                r.landed = (x["landed"] as? Bool) ?? true   // 没说就按已完成的定义（实现已落地）算上了；以后同步也不会因为缺这一项反复重判
             }
             out[c] = r
         }
@@ -208,7 +230,9 @@ enum WorkItemJudge {
                           mine: (f["mine"] as? Bool) ?? false, created: (f["created"] as? Bool) ?? false, url: s("url"),
                           verdict: v?.verdict ?? "判断不了", reason: v.map { $0.reason.isEmpty ? "（没写依据）" : $0.reason } ?? missing)
         it.workspaceId = s("workspaceId").isEmpty ? nil : s("workspaceId")
+        it.updatedAt = s("updatedAt").isEmpty ? nil : s("updatedAt")
         if let v {
+            it.landed = v.verdict == "已完成" ? v.landed : nil
             it.score = v.score; it.dims = v.dims
             it.summary = v.summary.isEmpty ? nil : v.summary
             it.needs = v.needs.isEmpty ? nil : v.needs
@@ -222,21 +246,26 @@ enum WorkItemJudge {
     static func reuse(_ old: WorkItem, _ f: [String: Any]) -> WorkItem {
         var it = merge(f, nil, missing: "")
         it.verdict = old.verdict; it.reason = old.reason; it.score = old.score; it.summary = old.summary
-        it.needs = old.needs; it.dims = old.dims; it.basis = old.basis; it.fp = old.fp
+        it.needs = old.needs; it.dims = old.dims; it.basis = old.basis; it.fp = old.fp; it.landed = old.landed
         return it
     }
 
-    /// 按工作区分组：组按条数多的在前（一样多按名字），组内保持 sort 排好的顺序
+    static func wsName(_ i: WorkItem) -> String { i.workspace.trimmingCharacters(in: .whitespaces).isEmpty ? "没写工作区" : i.workspace }
+
+    /// 按工作区分组：没做完的条数多的组在前（已完成的不算，一样多再看总条数、名字），组内保持 sort 排好的顺序
     static func groups(_ items: [WorkItem]) -> [(workspace: String, list: [WorkItem])] {
         var names: [String] = []
         var by: [String: [WorkItem]] = [:]
         for i in items {
-            let w = i.workspace.trimmingCharacters(in: .whitespaces).isEmpty ? "没写工作区" : i.workspace
+            let w = wsName(i)
             if by[w] == nil { names.append(w) }
             by[w, default: []].append(i)
         }
         return names.map { ($0, by[$0] ?? []) }.sorted { a, b in
-            a.list.count != b.list.count ? a.list.count > b.list.count : a.workspace.localizedStandardCompare(b.workspace) == .orderedAscending
+            let ua = a.list.filter { $0.verdict != "已完成" }.count, ub = b.list.filter { $0.verdict != "已完成" }.count
+            if ua != ub { return ua > ub }
+            if a.list.count != b.list.count { return a.list.count > b.list.count }
+            return a.workspace.localizedStandardCompare(b.workspace) == .orderedAscending
         }
     }
 
@@ -272,7 +301,11 @@ final class WorkItemStore: ObservableObject {
 
     init() { load() }
 
+    /// 全部（含归档的）
     var items: [WorkItem] { result?.items ?? [] }
+    /// 弹窗里显示、页签数字算的：没归档的
+    var visible: [WorkItem] { items.filter { !$0.archived() } }
+    var archived: [WorkItem] { items.filter { $0.archived() } }
     func count(_ verdict: String) -> Int { items.filter { $0.verdict == verdict }.count }
     var threshold: Int { WorkItemJudge.threshold }
     func item(_ code: String) -> WorkItem? { items.first { $0.code.caseInsensitiveCompare(code) == .orderedSame } }
@@ -282,6 +315,15 @@ final class WorkItemStore: ObservableObject {
         guard let d = FileManager.default.contents(atPath: WorkItemFiles.result) else { return }
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
         result = try? dec.decode(WorkItemsResult.self, from: d)
+        // 旧版结果里没存更新时间：从同步时查到的事实里补上，不用等下次同步就能判断归档
+        if let r = result, r.items.contains(where: { $0.updatedAt == nil }),
+           let fd = FileManager.default.contents(atPath: WorkItemFiles.facts),
+           let j = try? JSONSerialization.jsonObject(with: fd) as? [String: Any], let fs = j["items"] as? [[String: Any]] {
+            let up = Dictionary(fs.compactMap { f -> (String, String)? in
+                guard let c = f["code"] as? String, let u = f["updatedAt"] as? String, !u.isEmpty else { return nil }; return (c, u)
+            }, uniquingKeysWith: { a, _ in a })
+            for i in result!.items.indices where result!.items[i].updatedAt == nil { result!.items[i].updatedAt = up[result!.items[i].code] }
+        }
     }
     private func save() {
         guard let r = result else { return }
@@ -347,7 +389,8 @@ final class WorkItemStore: ObservableObject {
         var toJudge: [[String: Any]] = []
         for f in facts {
             let c = (f["code"] as? String) ?? ""
-            if let o = prev[c], let fp = o.fp, fp == WorkItemJudge.fingerprint(f) { reusedItems[c] = WorkItemJudge.reuse(o, f) } else { toJudge.append(f) }
+            // 以前判断成已完成、但还没说代码上没上的，再判断一次（归档要看这一项）
+            if let o = prev[c], let fp = o.fp, fp == WorkItemJudge.fingerprint(f), !(o.verdict == "已完成" && o.landed == nil) { reusedItems[c] = WorkItemJudge.reuse(o, f) } else { toJudge.append(f) }
         }
         var verdicts: [String: WorkItemJudgement] = [:]
         var judgeError: String? = nil
@@ -497,6 +540,8 @@ final class WorkItemStore: ObservableObject {
     /// 截图用：页签打开时展开哪条、选哪个筛选标签
     var demoOpen: String?
     var demoFilter: WorkItemFilter?
+    var demoWorkspace: String?
+    var demoQuery: String?
 
     /// 截图用：直接放一份结果
     func setDemo(_ r: WorkItemsResult?, syncing s: Bool = false, phase p: String = "", error e: String? = nil) {
@@ -516,6 +561,8 @@ final class WorkItemStore: ObservableObject {
         if let sc = i.score { o["score"] = sc; o["ready"] = i.ready(WorkItemJudge.threshold) }
         if let s = i.summary { o["summary"] = s }
         if let n = i.needs { o["needs"] = n }
+        if i.archived() { o["archived"] = true }
+        if let u = i.updatedAt { o["updatedAt"] = u }
         if let l = i.launch { o["launch"] = ["state": l.state, "task": l.task, "progress": l.progress, "error": l.error].filter { !$0.value.isEmpty } }
         return o
     }
@@ -529,7 +576,7 @@ final class WorkItemStore: ObservableObject {
     }
 
     func statusJSON() -> [String: Any] {
-        var o: [String: Any] = ["syncing": syncing, "count": items.count, "threshold": threshold]
+        var o: [String: Any] = ["syncing": syncing, "count": visible.count, "archived": archived.count, "threshold": threshold]
         if syncing { o["phase"] = phase }
         if let e = error { o["error"] = e }
         if let r = result {
@@ -558,6 +605,7 @@ extension Hub {
             if flag(a, "created") { l = l.filter { $0.created } }
             if flag(a, "ready") { l = l.filter { $0.ready(s.threshold) } }
             if flag(a, "needs") { l = l.filter { $0.lacking(s.threshold) } }
+            if !flag(a, "archived") { l = l.filter { !$0.archived() } }   // 归档的默认不列，--archived 一起列
             o["items"] = l.map(WorkItemStore.json)
             return o
         case "show":
