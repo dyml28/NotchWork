@@ -64,6 +64,22 @@ enum ClientWinTest {
                 v.layoutSubtreeIfNeeded(); v.cacheDisplay(in: v.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
             }
+            // 跨屏拖动：鼠标按着时一路从左挪到右，窗口顶边高过主屏菜单栏也不被系统往下压
+            if let mainVF = NSScreen.screens.first?.visibleFrame, let mainF = NSScreen.screens.first?.frame, mainVF.maxY < mainF.maxY {
+                let high = NSRect(x: mainVF.minX + 100, y: mainF.maxY - w.frame.height, width: w.frame.width, height: w.frame.height)
+                ClientNSWindow.userDragging = { false }
+                let sys = w.constrainFrameRect(high, to: NSScreen.screens.first)
+                check(sys.minY < high.minY, "原因核对：鼠标没按着时，系统会把顶边高过菜单栏的窗口往下推 \(Int(high.minY - sys.minY)) 点")
+                ClientNSWindow.userDragging = { true }
+                check(w.constrainFrameRect(high, to: NSScreen.screens.first) == high, "鼠标按着（拖动中）：系统不再往下推")
+                var off = 0
+                let lo = NSScreen.screens.map(\.frame.minX).min() ?? 0, hi = (NSScreen.screens.map(\.frame.maxX).max() ?? 1920) - w.frame.width / 2
+                var x = lo
+                while x < hi { let p = NSPoint(x: x, y: high.minY); w.setFrameOrigin(p); if w.frame.origin != p { off += 1 }; x += 24 }
+                check(off == 0, "拖动中横跨\(NSScreen.screens.count)块屏一路挪过去：每一步都在鼠标要的位置（错开 \(off) 次）")
+                ClientNSWindow.userDragging = { NSEvent.pressedMouseButtons & 1 != 0 }
+                w.setFrame(start, display: false)
+            } else { print("跳过跨屏核对：主屏没有菜单栏占位") }
             check(w.frame == start && w.contentMinSize == ClientWindowController.minSize, "切遍所有页面：窗口位置、大小、最小尺寸都没被界面改动")
             // 模拟拖完、改完大小（系统拖动结束会发「窗口挪了」）
             let moved = NSRect(x: start.minX + 120, y: start.minY + 30, width: 1180, height: 690)
