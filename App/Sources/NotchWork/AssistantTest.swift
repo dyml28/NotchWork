@@ -65,6 +65,7 @@ enum AssistantTest {
         case .user: print("  主人：\(m.text)")
         case .boss: print("  总管：\(m.text.replacingOccurrences(of: "\n", with: " ⏎ "))　〔\(m.backend ?? "") · \(m.model ?? "默认")〕")
         case .error: print("  出错：\(m.text)")
+        case .memory: print("  记忆：\(m.text)（\(m.status ?? "")）")
         case .perm: print("  确认卡（\(m.status ?? "")）：\(m.command ?? "") | \(m.reason?.prefix(80) ?? "")")
         case .helper:
             print("  bot[\(m.helper ?? "")]\(m.caller.map { "（被 \($0) 叫来）" } ?? "") \(m.status ?? "") 用 \(m.backend ?? "") · \(m.model ?? "默认")\(m.own == true ? "（它自己选的）" : "（跟随总管）") 任务：\(m.task ?? "")")

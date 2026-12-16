@@ -29,7 +29,7 @@ struct AsstCall: Codable, Hashable, Identifiable {
 }
 
 struct AsstMsg: Codable, Identifiable, Hashable {
-    enum Role: String, Codable { case user, boss, helper, perm, error }
+    enum Role: String, Codable { case user, boss, helper, perm, error, memory }
     var id = UUID().uuidString
     var role: Role
     var text: String = ""
@@ -126,9 +126,9 @@ enum AssistFiles {
     static var work: String { (dir as NSString).appendingPathComponent("work") }
     static var chat: String { (dir as NSString).appendingPathComponent("chat.json") }
     /// 内置能力：notchctl 里桌宠自己的几组命令
-    static let groups = ["todo", "note", "conv", "run", "action", "issue"]
+    static let groups = ["todo", "note", "conv", "run", "action", "issue", "memory"]
     /// 内置 bot 的先后顺序（别的按文件名排在后面）
-    static let builtinOrder = ["todo", "note", "conv", "run", "action", "issue"]
+    static let builtinOrder = ["todo", "note", "conv", "run", "action", "issue", "memory"]
 
     static func fill(_ s: String) -> String { s.replacingOccurrences(of: "{{CLI}}", with: HubPaths.cliCommand) }
 
@@ -221,7 +221,7 @@ enum AssistFiles {
 
     static func coordinator() -> String? {
         guard let t = try? String(contentsOfFile: BotAdmin.effectivePath(BotAdmin.coordinatorKey), encoding: .utf8) else { return nil }
-        return fill(t.replacingOccurrences(of: "{{HELPERS}}", with: roster()))
+        return fill(t.replacingOccurrences(of: "{{HELPERS}}", with: roster())) + MemoryPrompt.boss(MainActor.assumeIsolated { Store.shared.data })
     }
 
     /// bot 的提示：桌宠统一拼出来 = 通用规则 + 负责的事项 + 勾选能力的用法 + 怎么叫别的 bot（公共说明） + 补充。
@@ -245,6 +245,7 @@ enum AssistFiles {
         - 干完用中文写几句话交回：做了什么、结果（数字、标题、编号），有没有没做成的和原因；叫过别的 bot 的，把它们的结果也写进去。不要贴原始 JSON。
 
         """
+        out += MemoryPrompt.helper(MainActor.assumeIsolated { Store.shared.data }, caps: h.caps)
         if !h.caps.isEmpty {
             out += "# 你的能力\n\n" + h.caps.map { AssistCaps.usage($0) }.joined(separator: "\n\n") + "\n\n"
         }
@@ -894,6 +895,17 @@ final class AssistantStore: ObservableObject {
             if seen.insert(th).inserted { out += msgs.filter { $0.thread == th } }
         }
         return out
+    }
+
+    /// 记忆有改动（bot 用 memory 命令记下、改了、删了）：这一轮在跑时，在聊天里显示一句，旁边能撤销
+    func noteMemory(_ logId: String) {
+        guard busy, let e = Store.shared.memLogEntry(logId) else { return }
+        append(AsstMsg(role: .memory, text: e.text, command: logId))
+    }
+    func undoMemory(_ msgId: String) {
+        guard let i = idx(msgId), let lg = messages[i].command else { return }
+        let r = Store.shared.undoMemory(lg)
+        edit(msgId) { $0.status = "undone"; $0.reason = r }
     }
 
     /// 截图用：直接放一组消息

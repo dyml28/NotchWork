@@ -40,7 +40,7 @@ macOS 桌面悬浮桌宠 AI 助手：桌面上一只可以拖动的小龙，点�
 
 配套命令行：
 
-- `worktrack.py`：对话登记和问题库，各 AI 工具按全局规则调用，桌宠读同一个数据文件。
+- `worktrack.py`：对话登记和记忆（mem-search / mem-add / mem-update，按主题分组、写之前查重），各 AI 工具按全局规则调用，桌宠读同一个数据文件。
 - `notchctl`：在命令行读写桌宠里的数据（桌宠需开着）。
 - `actions_digest.py`：从历史对话里整理素材，给「找可固化的流程」用。
 - `workitems.py`：「工作项」页签的脚本：`collect` 查询（只读 Linky，`--fake` 出演示数据）、`launch` 一键执行、`progress` 查 Build 任务进度。

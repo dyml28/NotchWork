@@ -1,12 +1,12 @@
 import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
-    case today = "今天", items = "需求事项", work = "工作", all = "全部对话", done = "已结束", notes = "备忘", actions = "动作追问", questions = "问题库", bots = "助手", settings = "设置"
+    case today = "今天", items = "需求事项", work = "工作", all = "全部对话", done = "已结束", notes = "备忘", actions = "动作追问", memory = "记忆", bots = "助手", settings = "设置"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .today: "sun.max"; case .items: "checklist"; case .work: "square.stack.3d.up"; case .all: "bubble.left.and.bubble.right"
-        case .done: "checkmark.circle"; case .notes: "note.text"; case .actions: "play.rectangle.on.rectangle"; case .questions: "book"; case .bots: "person.2"; case .settings: "gearshape"
+        case .done: "checkmark.circle"; case .notes: "note.text"; case .actions: "play.rectangle.on.rectangle"; case .memory: "brain"; case .bots: "person.2"; case .settings: "gearshape"
         }
     }
 }
@@ -46,7 +46,7 @@ struct ClientRoot: View {
                 case .notes: NotesView()
                 case .actions: ActionChatPage(nav: nav)
                 case .items: ItemsView()
-                case .questions: QuestionsView()
+                case .memory: MemoryView()
                 case .bots: BotsView()
                 case .settings: SettingsView()
                 }
@@ -66,7 +66,7 @@ struct ClientRoot: View {
         case .notes: store.notes.count
         case .actions: ActionStore.shared.openChats.count
         case .items: store.items(.test).count
-        case .questions: store.data.questions.count
+        case .memory: store.memories.count
         default: nil
         }
     }
@@ -442,62 +442,6 @@ struct NotesView: View {
                 }
             }
         }.padding(18)
-    }
-}
-
-// MARK: 问题库
-struct QuestionsView: View {
-    @EnvironmentObject var store: Store
-    @State private var key = ""
-    @State private var openID: String? = nil
-    @State private var editID: String? = nil
-    @State private var draft = ""
-    @State private var confirmDelete: Question? = nil
-    var body: some View {
-        let l = store.data.questions.filter { key.isEmpty || ($0.q + $0.a).localizedCaseInsensitiveContains(key) }
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("AI 回答问题前会自己来这里找。这里只给你翻看和改。").font(.callout).foregroundStyle(.secondary)
-            TextField("搜问题库", text: $key)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    if l.isEmpty { Text("没找到").foregroundStyle(.secondary) }
-                    ForEach(l) { q in card(q) }
-                }
-            }
-        }
-        .padding(18)
-        .confirmationDialog("删除这条问题？", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
-            Button("删除", role: .destructive) { if let q = confirmDelete { store.deleteQuestion(q.id); openID = nil } }
-        } message: { Text(confirmDelete?.q ?? "") }
-    }
-    func card(_ q: Question) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button { openID = openID == q.id ? nil : q.id; editID = nil } label: {
-                HStack { Text("问：").bold() + Text(q.q); Spacer() }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
-            if openID == q.id {
-                VStack(alignment: .leading, spacing: 6) {
-                    if editID == q.id {
-                        TextEditor(text: $draft).frame(minHeight: 70).border(Color.gray.opacity(0.3))
-                        HStack {
-                            Button("保存") { store.editAnswer(q.id, draft.trimmingCharacters(in: .whitespacesAndNewlines)); editID = nil }
-                                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).buttonStyle(.borderedProminent)
-                            Button("取消") { editID = nil }
-                        }
-                    } else {
-                        Text("结论：").bold() + Text(q.a)
-                    }
-                    Text("出处：" + (q.from ?? "")).font(.caption).foregroundStyle(.secondary)
-                    if editID != q.id {
-                        HStack { Button("改结论") { draft = q.a; editID = q.id }; Button("删除") { confirmDelete = q } }
-                    }
-                }
-                .padding(10).background(Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-            } else {
-                Text(q.a).font(.callout).foregroundStyle(.secondary).lineLimit(2)
-            }
-        }
-        .padding(10).background(RoundedRectangle(cornerRadius: 8).stroke(Color.gray.opacity(0.25)))
     }
 }
 

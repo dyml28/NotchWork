@@ -141,6 +141,8 @@ struct DigestSnapshot: Codable {
     var convs: [String: String] = [:]
     var checklist: String = ""
     var lines: [String] = []
+    /// 记忆：编号 → 内容指纹（旧快照里没有）
+    var mem: [String: String]? = nil
 }
 struct DigestState: Codable {
     var lastSlot: String?
@@ -163,6 +165,15 @@ struct DigestMerge: Codable, Hashable {
     var note: String
     var undone: Bool = false
 }
+/// 每晚整合里合并的记忆：几条合成一条（撤销靠记忆自己的改动记录）
+struct DigestMemMerge: Codable, Hashable {
+    var log: String
+    var group: String
+    var text: String
+    var olds: [String]
+    var reason: String = ""
+    var undone: Bool = false
+}
 struct DigestRemove: Codable, Hashable {
     var line: String, reason: String
     var undone: Bool = false
@@ -182,7 +193,9 @@ struct DigestRecord: Codable {
     var fileHashAfter: String?
     var checklistUndone: Bool = false
     var testWhatBefore: [String: String] = [:]
-    var changed: Bool { !collapsed.isEmpty || !merged.isEmpty || !removed.isEmpty }
+    /// 记忆的合并（旧小结里没有）
+    var memMerged: [DigestMemMerge]? = nil
+    var changed: Bool { !collapsed.isEmpty || !merged.isEmpty || !removed.isEmpty || !(memMerged ?? []).isEmpty }
 }
 
 // MARK: - AI 返回的格式
@@ -192,7 +205,9 @@ struct AIPlan: Codable {
     struct Collapse: Codable { var conv: String?; var by: String?; var reason: String? }
     struct Test: Codable { var replaces: [String]?; var line: String?; var testWhat: String?; var convs: [String]? }
     struct Remove: Codable { var line: String?; var reason: String? }
+    struct Mem: Codable { var replaces: [String]?; var group: String?; var text: String?; var scene: String?; var reason: String? }
     var lines: [Line]?
+    var memory: [Mem]?
     var collapse: [Collapse]?
     var tests: [Test]?
     var remove: [Remove]?
@@ -205,7 +220,7 @@ enum DigestParse {
         guard let a = text.firstIndex(of: "{"), let b = text.lastIndex(of: "}"), a < b else { return .failure(AIError(msg: "回答里没有 JSON")) }
         let s = String(text[a...b])
         guard let obj = (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] else { return .failure(AIError(msg: "JSON 解析失败")) }
-        guard !Set(obj.keys).isDisjoint(with: ["lines", "collapse", "tests", "remove", "summary"]) else { return .failure(AIError(msg: "JSON 里没有约定的字段")) }
+        guard !Set(obj.keys).isDisjoint(with: ["lines", "collapse", "tests", "remove", "summary", "memory"]) else { return .failure(AIError(msg: "JSON 里没有约定的字段")) }
         guard let p = try? JSONDecoder().decode(AIPlan.self, from: Data(s.utf8)) else { return .failure(AIError(msg: "JSON 字段类型不对")) }
         return .success(p)
     }
@@ -225,6 +240,7 @@ struct PromptCtx {
     var prompt: String
     var conv: [String: String] = [:]   // C1 -> 真实对话编号
     var line: [String: String] = [:]   // L1 -> 清单里的原文行
+    var mem: [String: String] = [:]    // M1 -> 记忆编号
 }
 
 @MainActor
@@ -325,7 +341,20 @@ final class DigestEngine: ObservableObject {
         for c in data.conversations { s.convs[c.id] = (c.updatedAt ?? "") + "|" + c.status }
         s.checklist = Checklist.sectionHash(text)
         s.lines = text.map { Checklist.pendingLines($0).map { String(Checklist.sha($0).prefix(12)) } } ?? []
+        s.mem = Self.memSig(data)
         return s
+    }
+    static func memSig(_ d: DataFile) -> [String: String] {
+        Dictionary((d.memories ?? []).map { ($0.id, String(Checklist.sha($0.group + "|" + $0.text + "|" + ($0.scene ?? "")).prefix(12))) }, uniquingKeysWith: { a, _ in a })
+    }
+    /// 这次要交给 AI 整合的记忆：有新增或改动的分组整组带上；常驻分组超了上限也整组带上（要压缩）
+    static func memToReview(_ d: DataFile, old: [String: String]?) -> [Memory] {
+        let all = d.memories ?? []
+        let sig = memSig(d)
+        var groups = Set(all.filter { old?[$0.id] != sig[$0.id] }.map(\.group))
+        let gs = Store.memGroups(d)
+        for g in gs where g.always == true && all.filter({ $0.group == g.name }).count > MemoryPrompt.residentLimit { groups.insert(g.name) }
+        return Array(all.filter { groups.contains($0.group) }.prefix(120))
     }
 
     @discardableResult
@@ -352,16 +381,18 @@ final class DigestEngine: ObservableObject {
         let oldSet = Set(old?.lines ?? [])
         let allLines = text.map { Checklist.pendingLines($0) } ?? []
         let newLines = allLines.filter { !oldSet.contains(String(Checklist.sha($0).prefix(12))) }
-        if old != nil && old!.convs == snap.convs && old!.checklist == snap.checklist {
+        let memReview = Self.memToReview(data, old: old?.mem)
+        if old != nil && old!.convs == snap.convs && old!.checklist == snap.checklist && memReview.isEmpty {
             return finishSkip("\(day) 无变化，跳过", now)
         }
-        if changedConvs.isEmpty && newLines.isEmpty {
+        if changedConvs.isEmpty && newLines.isEmpty && memReview.count < 2 {
             state.snapshot = snap; return finishSkip("\(day) 只有已处理的项被移走，无需整合，跳过", now)
         }
 
         // 2. 只把增量交给 AI
         let ctx = Self.buildPrompt(changed: changedConvs, all: data.conversations, prior: state.lines,
-                                   newLines: newLines, oldLines: allLines.filter { !newLines.contains($0) }, now: now)
+                                   newLines: newLines, oldLines: allLines.filter { !newLines.contains($0) }, now: now,
+                                   memories: memReview.count >= 2 ? memReview : [], memGroups: Store.memGroups(data))
         log("\(day) 有变化：\(changedConvs.count) 个对话、\(newLines.count) 条新待测行，交给 AI 整合", now: now)
         let runner = ai ?? Self.liveAI
         let reply = await runner(ctx.prompt)
@@ -389,7 +420,9 @@ final class DigestEngine: ObservableObject {
         let aiSummary = Self.stripCounts((plan.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
         applyCollapse(plan, ctx, &rec, now: now)
         applyChecklist(plan, ctx, &rec, now: now)
-        rec.summary = Self.statsLine(rec) + (aiSummary.isEmpty ? "" : "\n" + aiSummary)
+        applyMemory(plan, ctx, &rec, now: now)
+        let memLine = (rec.memMerged ?? []).isEmpty ? "" : "记忆整合了 \((rec.memMerged ?? []).count) 处（相近的合成一条）。"
+        rec.summary = Self.statsLine(rec) + memLine + (aiSummary.isEmpty ? "" : "\n" + aiSummary)
 
         // 4. 记下新的「上次结论」和快照（拿改完之后的现状做快照，免得自己的改动下次被当成变化）
         store.reload(force: true)
@@ -407,7 +440,7 @@ final class DigestEngine: ObservableObject {
         rec.file = uniqueFile(day)
         saveRecord(rec)
         state.lastRecord = rec.file
-        state.lastNote = "\(day) 整理过：收起 \(rec.collapsed.count) 个对话，合并 \(rec.merged.count) 条待测，移除 \(rec.removed.count) 条"
+        state.lastNote = "\(day) 整理过：收起 \(rec.collapsed.count) 个对话，合并 \(rec.merged.count) 条待测，移除 \(rec.removed.count) 条" + ((rec.memMerged ?? []).isEmpty ? "" : "，记忆整合 \((rec.memMerged ?? []).count) 处")
         saveState()
         log("整合完成：收起 \(rec.collapsed.count) 个对话；待测合并 \(rec.merged.count) 条、移除 \(rec.removed.count) 条、没对上原文 \(rec.unmatched.count) 条；小结 \(rec.file)", now: now)
         PendingStore.shared.reload()
@@ -431,7 +464,8 @@ final class DigestEngine: ObservableObject {
         let t = (s ?? "").replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
         return t.count > n ? String(t.prefix(n)) + "…" : t
     }
-    static func buildPrompt(changed: [Conv], all: [Conv], prior: [DigestLine], newLines: [String], oldLines: [String], now: Date) -> PromptCtx {
+    static func buildPrompt(changed: [Conv], all: [Conv], prior: [DigestLine], newLines: [String], oldLines: [String], now: Date,
+                            memories: [Memory] = [], memGroups: [MemGroup] = []) -> PromptCtx {
         var ctx = PromptCtx(prompt: "")
         var alias: [String: String] = [:]
         func a(_ c: Conv) -> String {
@@ -474,19 +508,29 @@ final class DigestEngine: ObservableObject {
             p += "\n\n【之前已有的待测试清单行】（只在新行和它是同一个需求、需要合并时才引用）\n"
             p += oldLines.suffix(40).map { lineLine($0, full: false) }.joined(separator: "\n")
         }
+        if !memories.isEmpty {
+            p += "\n\n【记忆】（主人让桌宠长期记着的偏好、规则、经验；每行开头的 M 数字是代号）\n"
+            for (i, m) in memories.enumerated() {
+                let k = "M\(i + 1)"; ctx.mem[k] = m.id
+                let always = memGroups.first { $0.name == m.group }?.always == true
+                p += "\(k) | 分组:\(m.group)\(always ? "（每次都带上）" : "") | 内容:\(short(m.text, 400)) | 适用场景:\(short(m.scene, 120).isEmpty ? "一直" : short(m.scene, 120))\n"
+            }
+        }
         p += """
 
 
         【怎么整合】
         1. 需求线：同一个需求的多个对话归成一条（看「需求」字段、标题、工作）；给出最新状态和结论。同一需求线里有重复的对话时，把还在「进行中」、可以收起的那个放进 collapse 的 conv，by 填另一个（已结束或已测完的，或最近更新更晚的那个）；不用管谁先创建。拿不准的不要收。
         2. 待测项：同一个需求改了几轮的，合成一条（内容按最新的写，后面的改动影响前面测试点的，合并并说明）；replaces 里列出它替代的所有行代号（包括它自己对应的那一行）。被后面改动覆盖、已经不需要测的旧测试点，放进 remove。不相关的行不要动，不要出现在 tests 或 remove 里。合并后的 line 保持原格式「- [ ] 日期 编号 说明（仓库 / 分支）」，日期写最新的那次。
-        3. summary：写给主人看的一小段话（不超过 200 字，说人话，不要堆代号）：还剩哪些没处理、今天合并或收起了哪些需求。不要写收起、合并、移除了几个几条这类数字（应用会按实际执行结果自己写在最前面）。
+        3. 记忆（有【记忆】这一段才做）：同一个分组里说的是同一件事、或同一主题的零散几条，合成一条整合过的结论；内容按最新的写，不同场景的做法都保留，写成「平常 A；某种情况 B」，不能用一次例外覆盖常规做法。replaces 列出被它替代的全部 M 代号（至少两条，或一条写得太长要压缩）。标了「每次都带上」的分组超过 \(MemoryPrompt.residentLimit) 条时，合并相近的把它压到 \(MemoryPrompt.residentLimit) 条以内，但不要丢掉任何一条规则。不相关的、已经精简的不要动，不要出现在 memory 里。拿不准是不是同一件事的不合并。
+        4. summary：写给主人看的一小段话（不超过 200 字，说人话，不要堆代号）：还剩哪些没处理、今天合并或收起了哪些需求、记忆整合了哪些主题。不要写收起、合并、移除了几个几条这类数字（应用会按实际执行结果自己写在最前面）。
 
         【输出】只输出一个 JSON 对象，不要任何其他文字，格式如下（没有的项给空数组）：
         {"lines":[{"key":"需求简称","title":"需求一句话","status":"最新状态和结论","convs":["C1","C2"]}],
          "collapse":[{"conv":"C1","by":"C2","reason":"一句话原因"}],
          "tests":[{"replaces":["L1","L2"],"line":"- [ ] 2026-12-10 编号 说明（仓库 / 分支）","testWhat":"要测什么，一句话（仓库 / 分支）","convs":["C2"]}],
          "remove":[{"line":"L3","reason":"一句话原因"}],
+         "memory":[{"replaces":["M1","M2"],"group":"分组名","text":"合并后的完整内容","scene":"适用场景，没有就空","reason":"一句话原因"}],
          "summary":"给主人看的小结"}
         lines 要包含上次的结论里仍然有效的需求线（更新后的）加这次新增的。
         """
@@ -666,6 +710,37 @@ final class DigestEngine: ObservableObject {
             }
         }
         rec.testWhatBefore = before
+    }
+
+    // MARK: 执行：合并记忆
+    private func applyMemory(_ plan: AIPlan, _ ctx: PromptCtx, _ rec: inout DigestRecord, now: Date) {
+        let store = Store.shared
+        var used = Set<String>()
+        var out: [DigestMemMerge] = []
+        for m in plan.memory ?? [] {
+            let ids = (m.replaces ?? []).compactMap { ctx.mem[$0] }.filter { !used.contains($0) }
+            let text = (m.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let olds = store.memories.filter { ids.contains($0.id) }
+            guard !olds.isEmpty, !text.isEmpty else { log("忽略一条记忆合并建议（对不上代号或没有内容）：\(m.replaces ?? [])", now: now); continue }
+            if olds.count == 1 && olds[0].text == text && (olds[0].scene ?? "") == (m.scene ?? "") { continue }
+            let group = (m.group ?? "").isEmpty ? olds[0].group : m.group!
+            let note = olds.count == 1 ? "每晚整合：精简了一条记忆" : "每晚整合：\(olds.count) 条合成一条"
+            guard let lg = store.mergeMemories(olds.map(\.id), group: group, text: text, scene: m.scene, from: "每晚整合", note: note) else { continue }
+            used.formUnion(ids)
+            out.append(DigestMemMerge(log: lg, group: store.memories.first { $0.id == store.memLogEntry(lg)?.after.first }?.group ?? group,
+                                      text: text, olds: olds.map(\.text), reason: m.reason ?? ""))
+        }
+        if !out.isEmpty { rec.memMerged = out }
+    }
+
+    func undoMemMerge(_ log: String) {
+        guard var r = latest, var l = r.memMerged, let i = l.firstIndex(where: { $0.log == log && !$0.undone }) else { return }
+        Store.shared.undoMemory(log)
+        l[i].undone = true
+        r.memMerged = l
+        state.snapshot = snapshot(Store.shared.data, Checklist.read())
+        saveRecord(r); saveState()
+        self.log("撤销记忆合并：\(l[i].text.prefix(40))")
     }
 
     // MARK: 撤销

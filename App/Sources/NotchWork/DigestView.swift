@@ -177,6 +177,19 @@ struct DigestDetailView: View {
                 }
                 if !undoMsg.isEmpty { small(undoMsg) }
             }
+            if let mm = r.memMerged, !mm.isEmpty {
+                section("记忆整合")
+                ForEach(mm, id: \.log) { m in
+                    VStack(alignment: .leading, spacing: 4) {
+                        para(m.text)
+                        small(m.group + " · " + (m.olds.count > 1 ? "合成一条，替代了 \(m.olds.count) 条" : "精简了一条") + (m.reason.isEmpty ? "" : "：" + m.reason))
+                        ForEach(m.olds, id: \.self) { o in small("原：" + Store.brief(o, 120)) }
+                        if m.undone { small("已撤销，恢复成原来的几条") } else { btn("撤销这次合并") { engine.undoMemMerge(m.log) } }
+                    }
+                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
             if !r.unmatched.isEmpty {
                 section("没对上原文、没动的")
                 ForEach(r.unmatched, id: \.self) { u in small(u) }

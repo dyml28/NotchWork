@@ -26,6 +26,9 @@
   issue  list [--verdict 结论] [--mine] [--created] [--ready] [--needs]   工作项：上次同步的结果（Linky 里我处理的 + 我提的，进度判断和信心分；--ready 能一键执行的，--needs 要补信息的）
          show --code 编号                       一条的详细记录（同步时查到的状态、流转、评论、Build 任务，五项得分和依据）
          sync [--wait 秒]                       重新同步（只读 Linky，和点「同步」一样）
+  memory groups | list [--group 分组] | search --q 关键词   记忆：按主题分组的偏好、规则、经验
+         add --group 分组 --text 内容 [--scene 适用场景] [--new-group --desc 说明] [--force]
+         update --id 编号 [--text 新内容] [--scene 场景] [--group 分组] | delete --id 编号 | undo --id 改动编号
   bot    list                                   「助手」页签现在有哪些 bot（名单来自说明文件，动态的）
          ask --from 令牌 --to bot --task 任务 [--wait 秒]   bot 之间互相叫：把活交给另一个 bot，等它做完返回结果
          wait --from 令牌 --id 调用编号                 上一条没做完（done=false）时接着等

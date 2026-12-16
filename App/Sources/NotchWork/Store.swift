@@ -48,6 +48,7 @@ struct Conv: Codable, Identifiable, Hashable {
     var isBig: Bool { size == "big" }
 }
 
+/// 旧的问题库条目：已并进记忆，只为读旧数据文件留着
 struct Question: Codable, Identifiable, Hashable {
     var id: String
     var q: String
@@ -166,6 +167,10 @@ struct DataFile: Codable {
     var questions: [Question] = []
     /// 老数据文件里没有这一项，所以是可选的
     var notes: [Note]? = nil
+    /// 记忆（取代问题库；questions 只留着读旧文件，迁移后是空的）
+    var memories: [Memory]? = nil
+    var memGroups: [MemGroup]? = nil
+    var memLog: [MemLog]? = nil
 }
 
 enum Paths {
@@ -411,10 +416,6 @@ final class Store: ObservableObject {
             }
         }
     }
-    func editAnswer(_ id: String, _ a: String) {
-        mutate { d in if let i = d.questions.firstIndex(where: { $0.id == id }) { d.questions[i].a = a } }
-    }
-    func deleteQuestion(_ id: String) { mutate { d in d.questions.removeAll { $0.id == id } } }
 
     // MARK: 需求事项
     /// 有阶段的对话就是一条事项，不管对话结没结束

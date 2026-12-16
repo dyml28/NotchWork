@@ -187,6 +187,7 @@ struct AsstRow: View {
             .background(Color(red: 0.10, green: 0.10, blue: 0.11), in: RoundedRectangle(cornerRadius: 12))
         case .helper: AsstHelperCard(m: m)
         case .perm: AsstPermCard(m: m)
+        case .memory: AsstMemoryRow(m: m)
         case .error:
             Text(m.text).font(.system(size: FS.small)).foregroundStyle(asstRed).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 .padding(.horizontal, 12)
