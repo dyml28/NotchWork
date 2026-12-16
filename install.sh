@@ -2,6 +2,7 @@
 # 编译桌宠 App，装到 ~/Applications，并把命令行和规则模板放到 ~/Documents/个人工作台/bin
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+# .app 文件名、Bundle ID、可执行文件名保持旧的（改了会让文稿 / 通知授权和登录项失效），程序坞和访达里显示的是 Info.plist 里的新名字
 APP="$HOME/Applications/个人工作台.app"
 BIN="$HOME/Documents/个人工作台/bin"
 
@@ -21,8 +22,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>个人工作台</string>
-  <key>CFBundleDisplayName</key><string>个人工作台</string>
+  <key>CFBundleName</key><string>无彡序狂想曲の残响圣匣</string>
+  <key>CFBundleDisplayName</key><string>无彡序狂想曲の残响圣匣</string>
   <key>CFBundleIdentifier</key><string>com.dyml.notchwork</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleExecutable</key><string>NotchWork</string>

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""notchctl：在命令行里读写桌宠（个人工作台）里的数据。桌宠要开着。
+"""notchctl：在命令行里读写桌宠（无彡序狂想曲の残响圣匣）里的数据。桌宠要开着。
 
 用法：notchctl [--home 数据目录] <功能> <命令> [--参数 值 ...]
 所有输出都是 JSON：成功 {"ok":true,"result":...}，失败 {"ok":false,"error":{"message":...}}（退出码 1）。

@@ -231,7 +231,7 @@ final class ACPConn: @unchecked Sendable {
         _ = try await request("initialize", [
             "protocolVersion": 1,
             "clientCapabilities": ["fs": ["readTextFile": false, "writeTextFile": false], "terminal": false],
-            "clientInfo": ["name": "notchwork", "title": "个人工作台", "version": "0.3"],
+            "clientInfo": ["name": "notchwork", "title": appName, "version": "0.3"],
         ], timeout: 60)
     }
 

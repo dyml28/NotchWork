@@ -279,7 +279,7 @@ final class TopicStore: ObservableObject {
             ? "「这几个等你在桌宠里实测」「这几个等你拍板方案」「这个项目的几个 MR 等你找人合并」「AI 还在做，先不用管」"
             : "「桌宠这几项在桌面上点一遍」「这几个 MR 合了部署后到 SIT 验证」「这个项目这几项在页面上走一遍流程」"
         var p = """
-        你是个人工作台的「主题卡片」助手。只读，不要调用任何工具，也不要改任何文件；只根据下面给的内容回答。
+        你是桌宠「\(appName)」的「主题卡片」助手。只读，不要调用任何工具，也不要改任何文件；只根据下面给的内容回答。
         任务：把主人的\(what)归成少量主题卡片，方便他一次看完、一次处理。
         归类依据：要主人做的同一类事、同一个关注点，不要求是同一个需求，例如\(examples)。不要只因为项目不同就拆开，也不要把所有条目塞进一张。
         卡片一般 3~6 张，条目很多时最多 8 张。
@@ -349,7 +349,7 @@ final class TopicStore: ObservableObject {
     func splitPrompt(_ card: TopicCard, text: String, convs: [Conv]) -> (prompt: String, items: [TopicItem]) {
         let its = card.items.compactMap { k in items(card.kind).first { $0.key == k } }
         var p = """
-        你是个人工作台的「拆分回复」助手。只读，不要调用任何工具，也不要改任何文件；只根据下面给的内容回答。
+        你是桌宠「\(appName)」的「拆分回复」助手。只读，不要调用任何工具，也不要改任何文件；只根据下面给的内容回答。
         主人在一张主题卡片上写了一段话，可能同时回了卡片里好几条。把它拆开。
         卡片：\(card.title)。\(card.summary)
 

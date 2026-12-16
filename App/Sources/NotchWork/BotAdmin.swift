@@ -33,13 +33,18 @@ struct BotDoc: Equatable {
     }
 }
 
+/// 桌宠应用给主人看的名字（程序坞、窗口标题、通知、bot 的自我介绍）。Bundle ID、可执行文件名、.app 文件名、数据目录仍是旧的，改名不影响授权和数据
+let appName = "无彡序狂想曲の残响圣匣"
+
 /// 总管给主人看的名字。内部键、文件名、存档里仍用 coordinator / 总管的旧写法，改名不影响旧数据
 let bossName = "彼岸终焉の断罪代行者·改"
 
 enum BotAdmin {
     static let coordinatorKey = "coordinator"
     /// 主人以前改过、存着旧名字的总管说明，读出来时换成新名字
-    static func renameBoss(_ t: String) -> String { t.replacingOccurrences(of: "总管", with: bossName) }
+    static func renameBoss(_ t: String) -> String {
+        t.replacingOccurrences(of: "桌宠「个人工作台」", with: "桌宠「\(appName)」").replacingOccurrences(of: "总管", with: bossName)
+    }
     static var overrides: String { (AssistFiles.helpers as NSString).appendingPathComponent("overrides") }
     static func basePath(_ key: String) -> String { (AssistFiles.helpers as NSString).appendingPathComponent(key + ".md") }
     static func overridePath(_ key: String) -> String { (overrides as NSString).appendingPathComponent(key + ".md") }

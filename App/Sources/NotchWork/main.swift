@@ -20,7 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }, ready: { [weak self] r in
             self?.docsWait?.close(); self?.docsWait = nil
             if case .denied = r {
-                ActionStore.osaNotify("个人工作台读不到数据", "没允许访问「文稿」。到 系统设置 → 隐私与安全性 → 文件与文件夹 里打开「个人工作台」的「文稿」，再重开桌宠")
+                ActionStore.osaNotify(appName + "读不到数据", "没允许访问「文稿」。到 系统设置 → 隐私与安全性 → 文件与文件夹 里打开「\(appName)」的「文稿」，再重开桌宠")
             }
             self?.launch()
         })
@@ -88,7 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 660),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-            w.title = "个人工作台"
+            w.title = appName
             w.contentViewController = NSHostingController(rootView: ClientRoot(nav: nav))
             w.isReleasedWhenClosed = false
             w.delegate = self

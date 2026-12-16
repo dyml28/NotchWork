@@ -236,7 +236,7 @@ enum AssistFiles {
             : "你只能用自己能力里的命令：" + h.caps.map { "\(cli) \($0) …" }.joined(separator: "、") + "（用法见下面「你的能力」）。"
         let callers = chain.dropLast().map { name($0) }
         var out = """
-        【桌宠助手 · \(h.name)】你是桌宠「个人工作台」「助手」页签里的一个 bot：\(h.name)。\(callers.isEmpty ? "\(bossName)把主人一句话里归你的那部分交给了你。" : "这个任务是 \(callers.joined(separator: " → ")) 交给你的。")
+        【桌宠助手 · \(h.name)】你是桌宠「\(appName)」「助手」页签里的一个 bot：\(h.name)。\(callers.isEmpty ? "\(bossName)把主人一句话里归你的那部分交给了你。" : "这个任务是 \(callers.joined(separator: " → ")) 交给你的。")
         你负责的事：
         \(h.brief.isEmpty ? "（没写）" : fill(h.brief))
 

@@ -506,7 +506,7 @@ final class DigestEngine: ObservableObject {
             "\(a(c)) | 工作:\(short(c.work, 20)) | 需求:\(short(c.item, 60)) | 标题:\(short(c.title, 60)) | 阶段:\(c.stageValue?.label ?? "无") | \(c.isOpen ? "进行中" : "已结束") | 创建:\(ts(c.createdAt)) | 最近更新:\(ts(c.updatedAt)) | 下一步:\(short(c.next, 50)) | 要测:\(short(c.testWhat, 70))"
         }
         var p = """
-        你是个人工作台的「每晚整合」助手。只读，不要调用任何工具，也不要改任何文件；只根据下面给的内容回答。
+        你是桌宠「\(appName)」的「每晚整合」助手。只读，不要调用任何工具，也不要改任何文件；只根据下面给的内容回答。
         现在是 \(clockFmt.string(from: now))。任务：把同一个需求的多个对话归成一条需求线，把同一个需求改了几轮的待测试项合成一条，并找出被后面对话取代的旧对话和旧测试点。
 
         【上次的结论：已整合好的需求线】（没有就是第一次整理）
