@@ -152,6 +152,9 @@ struct DigestState: Codable {
     var keepOpen: [String] = []
     var lastRecord: String?
     var lastNote: String?
+    /// 上次整合记忆的时间（秒）和那时各条记忆的指纹：满 7 天才再整合一次，只看这之后有变化的分组
+    var memAt: Double? = nil
+    var memSig: [String: String]? = nil
 }
 struct DigestCollapse: Codable, Hashable {
     var conv: String, by: String, title: String, byTitle: String, reason: String
@@ -305,8 +308,24 @@ final class DigestEngine: ObservableObject {
         return t > now ? t : (cal.date(byAdding: .day, value: 1, to: t) ?? t.addingTimeInterval(86400))
     }
 
+    /// 记忆整合隔多久做一次（按「距上次满 7 天」算，哪天没开机也不会漏）
+    static let memEvery: TimeInterval = 7 * 86400
+    /// 第一次（升级后）：从现在起算 7 天，不当晚就把全部记忆交给 AI
+    private func ensureMemClock(_ now: Date) {
+        guard state.memAt == nil else { return }
+        state.memAt = now.timeIntervalSince1970
+        state.memSig = Self.memSig(Store.shared.data)
+        saveState()
+    }
+    func memDue(_ now: Date) -> Bool { now.timeIntervalSince1970 - (state.memAt ?? now.timeIntervalSince1970) >= Self.memEvery }
+    /// 下一次记忆整合大约在哪天
+    var memNext: Date? { state.memAt.map { Date(timeIntervalSince1970: $0 + Self.memEvery) } }
+    /// 测试用
+    func setMemClock(_ d: Date?, clearSig: Bool = false) { state.memAt = d?.timeIntervalSince1970; if clearSig { state.memSig = nil }; saveState() }
+
     func startScheduler() {
         loadState()
+        ensureMemClock(Date())
         // 第一次装好：不补跑，从当晚 23:00 开始
         if state.lastSlot == nil { state.lastSlot = Self.slot(Date()); saveState() }
         check()
@@ -381,7 +400,15 @@ final class DigestEngine: ObservableObject {
         let oldSet = Set(old?.lines ?? [])
         let allLines = text.map { Checklist.pendingLines($0) } ?? []
         let newLines = allLines.filter { !oldSet.contains(String(Checklist.sha($0).prefix(12))) }
-        let memReview = Self.memToReview(data, old: old?.mem)
+        // 记忆：距上次整合满 7 天才看（手动「现在整理一次」也一样）；到期但没有变化的，算这一周整合过了
+        ensureMemClock(now)
+        let memWasDue = memDue(now)
+        var memReview = memWasDue ? Self.memToReview(data, old: state.memSig) : []
+        if memWasDue && memReview.count < 2 {
+            memReview = []
+            state.memAt = now.timeIntervalSince1970; state.memSig = Self.memSig(data); saveState()
+            log("\(day) 记忆到了每周整合的时间，但没有要合并的，跳过", now: now)
+        }
         if old != nil && old!.convs == snap.convs && old!.checklist == snap.checklist && memReview.isEmpty {
             return finishSkip("\(day) 无变化，跳过", now)
         }
@@ -437,6 +464,7 @@ final class DigestEngine: ObservableObject {
         rec.lines = Array(keepLines.prefix(30))
         state.lines = rec.lines
         state.snapshot = snapshot(store.data, Checklist.read())
+        if !memReview.isEmpty { state.memAt = now.timeIntervalSince1970; state.memSig = Self.memSig(store.data) }
         rec.file = uniqueFile(day)
         saveRecord(rec)
         state.lastRecord = rec.file

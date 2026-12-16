@@ -99,6 +99,21 @@ enum MemoryTest {
         eng.verbose = true
         let frag = st.memories.filter { $0.group == "Mac 使用问题" }
         check(frag.count == 2, "测试数据里 Mac 使用问题有 2 条零散的")
+        // 7a. 升级后第一次：从现在起算 7 天，今晚不整合记忆
+        eng.setMemClock(nil, clearSig: true)
+        var first = ""
+        _ = await eng.run(manual: true, ai: { p in first = p; return .success("{\"summary\":\"x\"}") })
+        check(!first.contains("【记忆】"), "升级后第一次不把记忆交给 AI")
+        if let n = eng.memNext { check(abs(n.timeIntervalSinceNow - 7 * 86400) < 600, "下一次记忆整合在 7 天后") } else { check(false, "应记下记忆整合的起点") }
+        // 7b. 不满 7 天（6 天前整合过），记忆有变化也不整合
+        eng.setMemClock(Date().addingTimeInterval(-6 * 86400), clearSig: true)
+        _ = try? st.addMemory(group: "代码合并与分支", text: "示例仓库的 MR 标题要带需求编号")
+        var six = "", called = false
+        let r6 = await eng.run(manual: true, ai: { p in called = true; six = p; return .success("{\"summary\":\"x\"}") })
+        check(!six.contains("【记忆】") && st.memories.filter { $0.group == "Mac 使用问题" }.count == 2, "不满 7 天不整合记忆（手动整理也一样）：\(r6) 调了 AI：\(called)")
+        if case .done(let rx) = r6 { check((rx.memMerged ?? []).isEmpty && !rx.summary.contains("记忆整合"), "没整合记忆的那次，小结里不写记忆整合") }
+        // 7c. 满 7 天：整合
+        eng.setMemClock(Date().addingTimeInterval(-8 * 86400), clearSig: true)
         var seen = ""
         let r = await eng.run(manual: true, ai: { prompt in
             seen = prompt
@@ -110,6 +125,7 @@ enum MemoryTest {
         guard case .done(let rec) = r, let mm = rec.memMerged?.first else { check(false, "整合应合并记忆，实际：\(r)"); return }
         check(st.memories.filter { $0.group == "Mac 使用问题" }.count == 1 && mm.olds.count == 2, "两条合成了一条")
         check(rec.summary.contains("记忆整合了 1 处"), "小结里写了记忆整合：\(rec.summary)")
+        if let n = eng.memNext { check(abs(n.timeIntervalSinceNow - 7 * 86400) < 600, "整合后下一次又是 7 天后") }
         let r2 = await eng.run(manual: true, ai: { _ in .success("{\"summary\":\"不该被调用\"}") })
         if case .skipped = r2 { check(true, "没有新变化时跳过，不调 AI") } else { check(false, "应跳过：\(r2)") }
         eng.undoMemMerge(mm.log)

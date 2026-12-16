@@ -530,6 +530,7 @@ struct DigestSettingsRow: View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text("每晚 23:00 把同一需求的对话和待测项合成一条；没有变化就跳过，不调 AI")
+                Text("记忆每 7 天整合一次（相近的合并）" + (engine.memNext.map { "，下次约 " + dayFmt.string(from: $0) } ?? "")).font(.caption).foregroundStyle(.secondary)
                 Text(msg.isEmpty ? (engine.note.isEmpty ? "还没整理过" : engine.note) : msg).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()

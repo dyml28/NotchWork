@@ -145,7 +145,7 @@ struct GroupHeader: View {
                 .focused($descFocus).onSubmit { store.setMemGroupDesc(name, desc) }
                 .onChange(of: descFocus) { if !descFocus { store.setMemGroupDesc(name, desc) } }
             if info?.always == true && count > MemoryPrompt.residentLimit {
-                Text("这组超过 \(MemoryPrompt.residentLimit) 条了：每晚整合时会把相近的合并，保持精简").font(.caption).foregroundStyle(Pal.orange)
+                Text("这组超过 \(MemoryPrompt.residentLimit) 条了：每周整合记忆时会把相近的合并，保持精简").font(.caption).foregroundStyle(Pal.orange)
             }
         }
         .onAppear { text = name; desc = info?.desc ?? "" }
