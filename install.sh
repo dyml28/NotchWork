@@ -53,4 +53,8 @@ for f in "$ROOT"/assistant/helpers/*.md; do
   fi
   cp "$f" "$t"
 done
+# 能力的用法说明（每个 notchctl 命令组一份，桌宠自带）：bot 勾了哪个能力，桌宠就把这份拼进它的提示
+CAPS="$HOME/Documents/个人工作台/assistant/caps"
+mkdir -p "$CAPS"
+cp "$ROOT"/assistant/caps/*.md "$CAPS/"
 echo "装好了：$APP"

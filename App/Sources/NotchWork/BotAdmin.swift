@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - 客户端「助手」页：维护总管和所有 bot 的说明文件
+// MARK: - 客户端「助手」页：维护总管的分派规则和所有 bot 的定义（名字、负责的事项、能力）
 // 文件放在 assistant/helpers/：
 //   - <键>.md：一个 bot。桌宠自带的（文件头 builtin: true）每次 install.sh 都会更新；其余是主人自己建的（自定义）。
 //   - coordinator.md：总管。
@@ -8,7 +8,7 @@ import Foundation
 //     「恢复默认」就是删掉这份覆盖文件，回到内置那份。
 // 自定义 bot 直接改它自己的文件；能改名（显示的名字）、能改文件名（键）、能删。内置 bot 和总管不能删。
 
-/// 一份 bot 说明拆开后的样子（正文保留原文，不替换 {{CLI}}）
+/// 一份 bot 定义拆开后的样子。body 是选填的「补充」（旧说明迁移时留下的命令用法以外的内容；保留原文，不替换 {{CLI}}）
 struct BotDoc: Equatable {
     var key: String
     var name: String
@@ -40,7 +40,8 @@ struct BotDoc: Equatable {
         func one(_ s: String) -> String { s.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces) }
         var h = "---\nname: \(one(name))\nbrief: \(one(brief))\ncaps: \(caps.joined(separator: ", "))\n"
         if builtin { h += "builtin: true\n" }
-        return h + "---\n" + body.trimmingCharacters(in: .newlines) + "\n"
+        let b = body.trimmingCharacters(in: .newlines)
+        return h + "---\n" + (b.isEmpty ? "" : b + "\n")
     }
 }
 
@@ -60,8 +61,14 @@ enum BotAdmin {
         FileManager.default.fileExists(atPath: overridePath(key)) && FileManager.default.fileExists(atPath: basePath(key))
     }
 
-    /// 能力（notchctl 的命令组）在页面上的说法
+    /// 能力（notchctl 的命令组）在页面上的说法：取能力说明文件头里的名字和一句话，没有就用下面这份
+    static func capLabel(_ g: String) -> String {
+        let m = AssistCaps.meta(g)
+        if m.name != g { return m.brief.isEmpty ? m.name : m.name + "（" + m.brief + "）" }
+        return capLabels[g] ?? g
+    }
     static let capLabels: [String: String] = [
+        "issue": "工作项（看、同步、判断进度）",
         "todo": "AI 待办（看、回答 AI 等我回答的问题）",
         "note": "备忘（列出、搜索、新建、修改、删除）",
         "conv": "对话跟进和待测（列出、回复、标结束、标测完）",
@@ -213,31 +220,12 @@ enum BotAdmin {
         return k
     }
 
-    static func template(name: String) -> String {
-        """
-        # \(name)
-
-        ## 这个 bot 管什么
-
-        （写清楚它负责哪类事、主人通常会怎么说。总管按上面的「一句话职责」决定交不交给它。）
-
-        ## 怎么做
-
-        - 能用的命令见上面的通用规则；没勾能力的话，它要数据或改东西就叫负责的 bot。
-        - 命令里写 {{CLI}}，桌宠会换成自己的命令行路径。
-
-        ## 什么时候叫别的 bot
-
-        - 需要别的 bot 的数据或操作时，用 bot ask 交给它，拿到结果接着干。
-        """
-    }
-
     /// 新建一个自定义 bot，返回它的键
     static func create(name: String) throws -> String {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if let why = checkName(n) { throw Failure.reason(why) }
         let key = slug(n)
-        let d = BotDoc(key: key, name: n, brief: "", caps: [], builtin: false, body: template(name: n))
+        let d = BotDoc(key: key, name: n, brief: "", caps: [], builtin: false, body: "")
         try FileManager.default.createDirectory(atPath: AssistFiles.helpers, withIntermediateDirectories: true)
         try d.text.write(toFile: basePath(key), atomically: true, encoding: .utf8)
         return key

@@ -2,8 +2,10 @@ import Foundation
 import SwiftUI
 
 // MARK: - 「助手」页签：一条连续对话。两层：第一层是总管，第二层是 bot。
-// bot 和功能页签是「负责」关系，不是一一绑定：名单来自 assistant/helpers/ 里的说明文件（内置的几个 + 主人以后自己加的），
-// 每个文件写名字、一句话职责、能用的能力（notchctl 的命令组）。放一个文件就多一个 bot，不用改代码。
+// bot 和功能页签是「负责」关系，不是一一绑定：名单来自 assistant/helpers/ 里的定义文件（内置的几个 + 主人自己加的），
+// 每个定义只有三样：名字、负责的事项、拥有的能力（notchctl 的命令组）。放一个文件就多一个 bot，不用改代码。
+// 能力的用法说明单独放在 assistant/caps/<命令组>.md（桌宠自带，安装时更新）：bot 勾了哪个能力，就把那份用法拼进它的提示。
+// 怎么叫别的 bot 也由桌宠统一拼进每个 bot 的提示（别的 bot 名单、怎么叫、只在需要时叫），不写在各个 bot 的定义里。
 // 流程：
 //   1. 总管会话（每个底层一个，一直接着用）收到主人的话 → 只回一个 JSON：要哪些 bot 干什么 / 直接回答 / 要问主人
 //   2. 每个 bot 开一个新会话，只拿到自己的说明和能用的命令，并行跑
@@ -46,23 +48,62 @@ struct AsstMsg: Codable, Identifiable, Hashable {
     var backend: String? = nil
 }
 
-/// 一个 bot 的说明（来自 assistant/helpers/<键>.md）。名单不写死：文件夹里放一个文件就多一个 bot。
-/// 文件头部：
+/// 一个 bot 的定义（来自 assistant/helpers/<键>.md）。名单不写死：文件夹里放一个文件就多一个 bot。
+/// 定义就是文件头这几行：
 ///   ---
 ///   name: 备忘 bot
-///   brief: 一句话职责（给总管和别的 bot 看）
-///   caps: note            能用的能力（notchctl 的命令组，逗号隔开；可以不写，那就只能叫别的 bot）
+///   brief: 负责的事项，一两句（给总管和别的 bot 看）
+///   caps: note            拥有的能力（notchctl 的命令组，逗号隔开；可以不写，那就只能叫别的 bot）
 ///   builtin: true         桌宠自带的（安装时会更新；主人在客户端改过的另存在 overrides/，安装不碰）
 ///   ---
-/// 没有文件头的旧格式也认：第一行 # 是名字，第一行 > 是职责，能力就是和文件同名的那组命令。
+/// 文件头下面一般是空的；旧版「完整说明」迁移时，命令用法以外的内容留在这里，叫「补充」（选填）。
+/// 没有文件头的旧格式也认：第一行 # 是名字，第一行 > 是负责的事项，能力就是和文件同名的那组命令。
 struct HelperSpec: Equatable {
     let key: String
     let name: String
     let brief: String
-    /// 能用的命令组（内置能力）
+    /// 拥有的能力（命令组）
     let caps: [String]
     let builtin: Bool
+    /// 补充（已去掉旧说明里的命令用法，替换过 {{CLI}}）
     let body: String
+}
+
+/// 能力：notchctl 的一组命令。用法说明在 assistant/caps/<组>.md，桌宠自带
+enum AssistCaps {
+    static var dir: String { (AssistFiles.dir as NSString).appendingPathComponent("caps") }
+    static func path(_ g: String) -> String { (dir as NSString).appendingPathComponent(g + ".md") }
+    static func raw(_ g: String) -> String? { try? String(contentsOfFile: path(g), encoding: .utf8) }
+
+    /// 文件头里的名字和一句话（客户端勾选能力时显示）
+    static func meta(_ g: String) -> (name: String, brief: String) {
+        var m: [String: String] = [:]
+        if let t = raw(g) {
+            let l = t.components(separatedBy: "\n")
+            if l.first?.trimmingCharacters(in: .whitespaces) == "---", let e = l.dropFirst().firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "---" }) {
+                for x in l[1..<e] { if let c = x.firstIndex(of: ":") { m[x[..<c].trimmingCharacters(in: .whitespaces)] = x[x.index(after: c)...].trimmingCharacters(in: .whitespaces) } }
+            }
+        }
+        return (m["name"] ?? g, m["brief"] ?? "")
+    }
+
+    /// 用法说明正文（去掉文件头，{{CLI}} 换成命令行）
+    static func usage(_ g: String) -> String {
+        guard let t = raw(g) else {
+            return "# 能力：\(g)\n\n（缺少这个能力的用法说明 assistant/caps/\(g).md，重新跑一次 install.sh；命令写法：\(HubPaths.cliCommand) \(g) <命令> [--参数 值]，先跑 \(HubPaths.cliCommand) help 看有哪些命令）"
+        }
+        return AssistFiles.fill(BotMigrate.splitFront(t).body)
+    }
+
+    /// 所有能力用法里的段落（迁移旧说明时，和这些一样的段落算命令用法）
+    private static var cache: (at: Date, v: Set<String>) = (.distantPast, [])
+    static func allSections() -> Set<String> {
+        if Date().timeIntervalSince(cache.at) < 3 { return cache.v }
+        var out: Set<String> = []
+        for g in AssistFiles.groups { if let t = raw(g) { out.formUnion(BotMigrate.sections(BotMigrate.splitFront(t).body).secs.map(BotMigrate.norm)) } }
+        cache = (Date(), out)
+        return out
+    }
 }
 
 enum AssistFiles {
@@ -98,6 +139,7 @@ enum AssistFiles {
             body = lines[(end + 1)...].joined(separator: "\n").trimmingCharacters(in: .newlines)
         }
         let bl = body.components(separatedBy: "\n")
+        let extra = BotMigrate.extra(body)
         let name = meta["name"].flatMap { $0.isEmpty ? nil : $0 }
             ?? bl.first(where: { $0.hasPrefix("# ") }).map { String($0.dropFirst(2)).trimmingCharacters(in: .whitespaces) } ?? key
         let brief = meta["brief"].flatMap { $0.isEmpty ? nil : $0 }
@@ -110,7 +152,7 @@ enum AssistFiles {
             caps = groups.contains(key) ? [key] : []
         }
         let builtin = ["true", "yes", "1", "是"].contains((meta["builtin"] ?? "").lowercased())
-        return HelperSpec(key: key, name: name, brief: brief, caps: caps, builtin: builtin, body: fill(body))
+        return HelperSpec(key: key, name: name, brief: brief, caps: caps, builtin: builtin, body: fill(extra))
     }
 
     static func load(_ key: String) -> HelperSpec? {
@@ -122,6 +164,7 @@ enum AssistFiles {
 
     /// 文件夹里现有的全部 bot（每次现读，界面上用的名字走 name() 的短缓存）
     static var all: [HelperSpec] {
+        BotMigrate.once()
         let files = (try? FileManager.default.contentsOfDirectory(atPath: helpers)) ?? []
         let keys = files.filter { $0.hasSuffix(".md") && !$0.hasPrefix(".") && !$0.hasPrefix("_") }.map { String($0.dropLast(3)) }.filter(validKey)
         let list = keys.compactMap(load)
@@ -145,7 +188,7 @@ enum AssistFiles {
     /// 名单（给总管和 bot 看）。except 是不列出来的（叫它自己没意义）
     static func roster(_ list: [HelperSpec] = all, except: String? = nil) -> String {
         list.filter { $0.key != except }.map { h in
-            "- \(h.key)（\(h.name)\(h.builtin ? "，内置" : "")）：\(h.brief)" + (h.caps.isEmpty ? "" : "　能力：" + h.caps.joined(separator: "、"))
+            "- \(h.key)（\(h.name)\(h.builtin ? "，内置" : "")）：\(h.brief)" + (h.caps.isEmpty ? "" : "　能力：" + h.caps.map { AssistCaps.meta($0).name }.joined(separator: "、"))
         }.joined(separator: "\n")
     }
 
@@ -154,16 +197,18 @@ enum AssistFiles {
         return fill(t.replacingOccurrences(of: "{{HELPERS}}", with: roster()))
     }
 
-    /// bot 的系统说明：通用规则 + 怎么叫别的 bot + 它自己的说明文件。token 是这个会话在调用链上的令牌
+    /// bot 的提示：桌宠统一拼出来 = 通用规则 + 负责的事项 + 勾选能力的用法 + 怎么叫别的 bot（公共说明） + 补充。
+    /// token 是这个会话在调用链上的令牌
     static func helperSystem(_ h: HelperSpec, token: String, chain: [String], list: [HelperSpec] = all) -> String {
         let cli = HubPaths.cliCommand
         let mine = h.caps.isEmpty
-            ? "你自己没有直接改数据的命令，要数据或要改东西就叫负责它的 bot。"
-            : "你能用的命令：" + h.caps.map { "\(cli) \($0) <命令> [--参数 值]" }.joined(separator: "、") + "。"
-        let others = roster(list, except: h.key)
+            ? "你没有直接读写数据的能力，要数据或要改东西就叫负责它的 bot。"
+            : "你只能用自己能力里的命令：" + h.caps.map { "\(cli) \($0) …" }.joined(separator: "、") + "（用法见下面「你的能力」）。"
         let callers = chain.dropLast().map { name($0) }
-        return """
+        var out = """
         【桌宠助手 · \(h.name)】你是桌宠「个人工作台」「助手」页签里的一个 bot：\(h.name)。\(callers.isEmpty ? "总管把主人一句话里归你的那部分交给了你。" : "这个任务是 \(callers.joined(separator: " → ")) 交给你的。")
+        你负责的事：\(h.brief.isEmpty ? "（没写）" : h.brief)
+
         规则：
         - \(mine)用 shell 直接运行，一次一条，不要加 cd、管道、分号、重定向，也不要用 jq 之类处理输出（输出本来就是 JSON，自己读）。
         - 不要读写别的文件、不要跑别的命令、不要运行 worktrack、不要登记对话跟进、不要用子代理。
@@ -171,19 +216,32 @@ enum AssistFiles {
         - 只有判断不了时（比如好几条都可能是主人说的那条、缺少必须的信息）才停下，在最后写「需要主人确认：……」并列出选项，不要猜。
         - 干完用中文写几句话交回：做了什么、结果（数字、标题、编号），有没有没做成的和原因；叫过别的 bot 的，把它们的结果也写进去。不要贴原始 JSON。
 
-        叫别的 bot：
-        - 什么时候叫：任务里有一部分归别的 bot 负责（不在你的命令里），就把那部分交给它，不要自己绕路去做，也不要因此放弃整个任务。
-        - 怎么叫：\(cli) bot ask --from \(token) --to <bot 的键> --task '<交给它的具体任务>'
-          - task 写清关键信息（内容、编号、关键词、数量），它看不到主人的原话和你的上下文。
-          - 它做完后，结果就是这条命令的输出（result.text）。如果输出里 done 是 false，说明还在做，用 \(cli) bot wait --from \(token) --id <输出里的 id> 接着等，直到 done 是 true。
-          - 几件事互不相干时，可以先后叫几个 bot；每叫一个都要等它的结果再汇总。
-        - 限制：调用链最多 3 层；已经在这条链上的 bot（你自己、叫你的）不能再叫，会被直接拒绝；被叫的 bot 最多做 \(Int(AssistChain.timeout / 60)) 分钟。被拒绝或超时就按返回的原因如实交回，不要换个说法重试。
-        - 现在能叫的 bot（名单是动态的，以这里为准；也可以用 \(cli) bot list 查）：
+        """
+        if !h.caps.isEmpty {
+            out += "# 你的能力\n\n" + h.caps.map { AssistCaps.usage($0) }.joined(separator: "\n\n") + "\n\n"
+        }
+        out += collab(token: token, list: list, except: h.key)
+        if !h.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            out += "\n\n# 补充\n\n" + h.body
+        }
+        return out
+    }
+
+    /// 公共说明：别的 bot 是谁、怎么叫、什么时候叫（所有 bot 一样，由桌宠统一给）
+    static func collab(token: String, list: [HelperSpec], except: String) -> String {
+        let cli = HubPaths.cliCommand
+        let others = list.filter { $0.key != except }.map { "- \($0.key)（\($0.name)）：\($0.brief)" }.joined(separator: "\n")
+        return """
+        # 别的 bot
+
+        桌宠里还有这些 bot，各管一块（名单是动态的，以这里为准；也可以用 \(cli) bot list 查）：
         \(others.isEmpty ? "（暂时没有别的 bot）" : others)
 
-        以下是你自己的说明：
-
-        \(h.body)
+        - 什么时候叫：只有自己的能力做不了、确实归别的 bot 负责的那部分才叫它；自己的能力就能做完的，不要叫别人。不要因为做不了其中一部分就放弃整个任务。
+        - 怎么叫：\(cli) bot ask --from \(token) --to <bot 的键> --task '<交给它的具体任务>'
+          - task 写清关键信息（内容、编号、关键词、数量），它看不到主人的原话和你的上下文。
+          - 它做完后，结果就是这条命令的输出（result.text）。输出里 done 是 false 说明还在做，用 \(cli) bot wait --from \(token) --id <输出里的 id> 接着等，直到 done 是 true。
+        - 限制：调用链最多 \(AssistChain.maxDepth) 层；已经在这条链上的 bot（你自己、叫你的）不能再叫，会被直接拒绝；被叫的 bot 最多做 \(Int(AssistChain.timeout / 60)) 分钟。被拒绝或超时就按返回的原因如实交回，不要换个说法重试。
         """
     }
 }

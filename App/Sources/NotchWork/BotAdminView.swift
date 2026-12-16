@@ -14,6 +14,7 @@ final class BotAdminModel: ObservableObject {
     init() { reload() }
 
     func reload() {
+        BotMigrate.run()
         entries = BotAdmin.entries()
         if !entries.contains(where: { $0.key == selected }) { selected = BotAdmin.coordinatorKey }
     }
@@ -137,6 +138,9 @@ struct BotDetail: View {
     @State private var saveError = ""
     @State private var builtin = false
     @State private var modified = false
+    /// 有补充（旧说明迁移留下的）才显示这一栏，默认收起
+    @State private var hasExtra = false
+    @State private var extraOpen = false
 
     var body: some View {
         ScrollView {
@@ -179,23 +183,32 @@ struct BotDetail: View {
                     .onSubmit(renameKey)
                 if !keyError.isEmpty { err(keyError) }
             }
-            field("一句话职责", hint: "总管按这句决定交不交给它") {
+            field("负责的事项", hint: "一两句。总管按这个决定交不交给它，别的 bot 也按这个找它帮忙") {
                 TextField("它负责什么", text: binding.brief, axis: .vertical).lineLimit(1...3).textFieldStyle(.roundedBorder)
             }
-            field("能用的能力", hint: "勾上的命令组它能直接跑；没勾的要找负责的 bot 帮忙") {
+            field("拥有的能力", hint: "勾上的它能直接用，用法桌宠会自动告诉它；没勾的需要时会找负责的 bot 帮忙") {
                 ForEach(AssistFiles.groups, id: \.self) { g in
                     Toggle(isOn: Binding(get: { doc?.caps.contains(g) ?? false }, set: { on in
                         guard var d = doc else { return }
                         d.caps = AssistFiles.groups.filter { $0 == g ? on : d.caps.contains($0) }
                         doc = d; save()
-                    })) { Text(BotAdmin.capLabels[g] ?? g) }
+                    })) { Text(BotAdmin.capLabel(g)) }
                     .toggleStyle(.checkbox)
                 }
             }
-            field("完整说明", hint: "给这个 bot 看的全文（Markdown）。写 {{CLI}} 会换成桌宠的命令行") {
-                TextEditor(text: binding.body).font(.system(size: 12, design: .monospaced))
-                    .frame(minHeight: 260).padding(4)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.3)))
+            Text("怎么叫别的 bot 不用写：桌宠会把别的 bot 是谁、怎么叫告诉每个 bot，它只在自己的能力做不了时才叫。")
+                .font(.caption).foregroundStyle(.secondary)
+            if hasExtra {
+                DisclosureGroup(isExpanded: $extraOpen) {
+                    TextEditor(text: binding.body).font(.system(size: 12, design: .monospaced))
+                        .frame(minHeight: 160).padding(4)
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.3)))
+                } label: {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("补充").font(.headline)
+                        Text("选填。以前的完整说明里你自己写的内容（命令用法以外的）留在这里，会附在它的提示最后").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
             }
             if !saveError.isEmpty { err(saveError) }
         }
@@ -217,6 +230,8 @@ struct BotDetail: View {
         fileKey = key
         builtin = BotAdmin.isBuiltin(key)
         modified = BotAdmin.isModified(key)
+        hasExtra = !(doc?.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        extraOpen = false
         nameError = ""; keyError = ""; saveError = ""
     }
 
@@ -259,7 +274,7 @@ struct CoordinatorDetail: View {
                 Spacer()
                 if modified { TwoClickButton(title: "恢复默认", confirm: "再点一次，改动不要了") { BotAdmin.restore(BotAdmin.coordinatorKey); load(); model.reload() } }
             }
-            Label("总管按这里的规则把主人的话分给 bot。分派规则改坏了，所有 bot 都会分不到活或分错；拿不准就点「恢复默认」。",
+            Label("这里是总管自己的分派规则：按它把主人的话分给 bot（bot 自己的定义在左边各个 bot 里）。分派规则改坏了，所有 bot 都会分不到活或分错；拿不准就点「恢复默认」。",
                   systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(Pal.orange).font(.callout)
                 .padding(10).frame(maxWidth: .infinity, alignment: .leading)

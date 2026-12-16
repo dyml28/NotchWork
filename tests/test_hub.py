@@ -47,6 +47,7 @@ def make_home():
     shutil.copy2(os.path.join(ROOT, "workitems.py"), os.path.join(t, "bin/workitems.py"))
     os.makedirs(os.path.join(t, "assistant"))
     shutil.copytree(os.path.join(ROOT, "assistant/helpers"), os.path.join(t, "assistant/helpers"))
+    shutil.copytree(os.path.join(ROOT, "assistant/caps"), os.path.join(t, "assistant/caps"))
     cl = os.path.join(t, "checklist.md")
     if os.path.exists(REAL_CHECKLIST):
         shutil.copy2(REAL_CHECKLIST, cl)
@@ -308,14 +309,18 @@ def chain(backend):
     home, cl = make_home()
     e = env_for(home, cl)
     e["NOTCH_ASSIST_TEST"] = backend
-    e["NOTCH_ASSIST_PROMPTS"] = "交给对话 bot：数一下我现在有几条待测，再由它叫备忘 bot 把结果记成一条备忘，开头写「nw158 待测数」"
+    e["NOTCH_ASSIST_PROMPTS"] = "数一下我现在有几条待测，记成一条备忘，开头写「nw158 待测数」||我有几条待测？"
     e["NOTCH_ASSIST_SNAP"] = home
     print("\n[助手 · %s · bot 叫 bot] 测试目录 %s" % (backend, home))
     r = subprocess.run([EXE], env=e, capture_output=True, text=True, timeout=1800)
     print(r.stdout[-8000:])
     out = r.stdout
-    check(backend + "：总管交给对话 bot", "bot[conv] " in out, out[-500:])
-    check(backend + "：对话 bot 用 bot ask 叫了备忘 bot", "notchctl bot ask" in out and "bot[note]（被 conv 叫来）" in out)
+    turns = out.split("[assist] ===== ")
+    first, second = (turns[1] if len(turns) > 1 else ""), (turns[2] if len(turns) > 2 else "")
+    check(backend + "：要别人帮忙时叫了（第一句里有 bot ask）", "notchctl bot ask" in first, first[-600:])
+    check(backend + "：自己就能做完的不叫别人（第二句没有 bot ask）", "bot[" in second and "notchctl bot ask" not in second, second[-600:])
+    check(backend + "：总管交给对话 bot 或备忘 bot", "bot[conv] " in first or "bot[note] " in first, out[-500:])
+    check(backend + "：被叫的 bot 卡片记着是谁叫的", "（被 conv 叫来）" in first or "（被 note 叫来）" in first)
     check(backend + "：bot ask 自动允许、没出确认卡", "确认卡" not in out)
     d = json.load(open(os.path.join(home, "data.json")))
     check(backend + "：备忘确实记上了", any("nw158" in n["text"] for n in d.get("notes", [])))

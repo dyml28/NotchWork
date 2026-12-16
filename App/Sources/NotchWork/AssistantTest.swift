@@ -85,16 +85,54 @@ enum AssistantTest {
         ok("内置 bot 名字改成「… bot」", all.first { $0.key == "note" }?.name == "备忘 bot", all.first { $0.key == "note" }?.name ?? "")
         let w = all.first { $0.key == "weekly" }
         ok("新放的文件就是一个新 bot（名字、职责、能力）", w?.name == "周报 bot" && w?.brief == "汇总待测和备忘写一句话进展" && w?.caps == ["note", "conv"] && w?.builtin == false)
-        ok("文件头不进正文", !(w?.body.contains("caps:") ?? true))
+        ok("文件头不进补充", !(w?.body.contains("caps:") ?? true))
+        ok("内置 bot 的定义只有三样（没有补充）", AssistFiles.builtinOrder.filter { k in (try? String(contentsOfFile: dir + "/\(k).md", encoding: .utf8))?.contains("## ") == false }.allSatisfy { k in all.first { $0.key == k }?.body.isEmpty ?? false })
         let o = all.first { $0.key == "oldie" }
         ok("旧格式也认（# 名字、> 职责、没有能力）", o?.name == "老格式 bot" && o?.brief == "没有文件头的旧说明" && o?.caps == [])
         ok("总管说明不算 bot、坏文件名不算", !keys.contains("coordinator") && !keys.contains("bad name"))
         ok("caps 里不认识的命令组会丢掉", AssistFiles.parse(key: "x", text: "---\ncaps: note, rm, worktrack\n---\n").caps == ["note"])
         ok("总管说明里列出了新 bot", AssistFiles.coordinator()?.contains("weekly（周报 bot）") ?? false)
         let hs = w.map { AssistFiles.helperSystem($0, token: "tok123", chain: ["conv", "weekly"]) } ?? ""
-        ok("bot 说明里有怎么叫别的 bot（带令牌）", hs.contains("bot ask --from tok123 --to"))
-        ok("bot 说明里列了别的 bot、不列自己", hs.contains("- note（备忘 bot，内置）") && !hs.contains("- weekly（"))
+        print("\n[拼出来的提示]")
+        ok("有公共调用说明（带令牌）", hs.contains("# 别的 bot") && hs.contains("bot ask --from tok123 --to") && hs.contains("bot wait --from tok123"))
+        ok("公共说明写了只在需要时叫", hs.contains("只有自己的能力做不了") && hs.contains("能做完的，不要叫别人"))
+        ok("公共说明列了别的 bot（名字和负责的事）、不列自己", hs.contains("- note（备忘 bot）：主人随手记的备忘") && !hs.contains("- weekly（"))
+        ok("有勾选能力的用法（note、conv）", hs.contains("# 能力：备忘（note）") && hs.contains("# 能力：对话跟进和待测（conv）") && hs.contains(HubPaths.cliCommand + " note add"))
+        ok("没有没勾的能力（todo、run、action）", !hs.contains("（todo）") && !hs.contains("（run）") && !hs.contains("（action）") && !hs.contains(" action run"))
+        ok("负责的事项写进提示", hs.contains("你负责的事：汇总待测和备忘写一句话进展"))
+        ok("补充附在最后", hs.hasSuffix("# 补充\n\n要数据就叫别的 bot。"), String(hs.suffix(60)))
         ok("被叫来的 bot 知道是谁叫的", hs.contains("对话 bot 交给你的"))
+        let three = AssistFiles.parse(key: "mini", text: "---\nname: 迷你 bot\nbrief: 只管备忘\ncaps: note\n---\n")
+        let hm = AssistFiles.helperSystem(three, token: "t", chain: ["mini"])
+        ok("定义只有三样也能跑（提示里有能力用法和调用说明、没有补充）", three.body.isEmpty && hm.contains("# 能力：备忘（note）") && hm.contains("# 别的 bot") && !hm.contains("# 补充"))
+        let hn = AssistFiles.helperSystem(AssistFiles.load("caller")!, token: "t", chain: ["caller"])
+        ok("没勾能力的 bot：没有能力段，靠叫别人", !hn.contains("# 你的能力") && hn.contains("你没有直接读写数据的能力"))
+
+        print("\n[旧说明迁移]")
+        let oldNote = Self.legacyNote
+        let mn = BotMigrate.migrated(key: "note", text: oldNote, known: BotLegacy.sections.union(AssistCaps.allSections()))
+        ok("内置原样的旧说明：迁完只剩三样", BotMigrate.splitFront(mn).body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && mn.contains("caps: note"), mn)
+        let mine = oldNote.replacingOccurrences(of: "## 常见请求怎么办", with: "## 主人自己加的\n\n- 周五的备忘都加上【周报】前缀。\n\n## 常见请求怎么办")
+            .replacingOccurrences(of: "- 汇报时写出备忘的内容和编号，方便主人核对。", with: "- 汇报时写出备忘的内容和编号，方便主人核对。主人改过：再附上时间。")
+        let mm = BotMigrate.migrated(key: "note", text: mine, known: BotLegacy.sections.union(AssistCaps.allSections()))
+        let mb = BotMigrate.splitFront(mm).body
+        ok("改过的旧说明：自己加的段留进补充", mb.contains("## 主人自己加的") && mb.contains("周五的备忘都加上【周报】前缀"))
+        ok("改过的旧说明：改过的段整段留着，不丢", mb.contains("主人改过：再附上时间") && mb.contains("## 常见请求怎么办"))
+        ok("改过的旧说明：没改的命令用法去掉", !mb.contains("## 命令") && !mb.contains("## 数据怎么组织") && !mb.contains("什么时候叫别的 bot"))
+        ok("迁移是幂等的", BotMigrate.migrated(key: "note", text: mm, known: BotLegacy.sections.union(AssistCaps.allSections())) == mm)
+        // 覆盖文件：和内置一样的迁完删掉；改过的迁完留着
+        try? fm.createDirectory(atPath: BotAdmin.overrides, withIntermediateDirectories: true)
+        try? oldNote.write(toFile: BotAdmin.overridePath("note"), atomically: true, encoding: .utf8)
+        try? mine.replacingOccurrences(of: "name: 备忘 bot", with: "name: 动作 bot").write(toFile: BotAdmin.overridePath("action"), atomically: true, encoding: .utf8)
+        let oldCustom = "---\nname: 旧周报\nbrief: 写周报\ncaps: note\n---\n# 旧周报\n\n## 这个 bot 管什么\n\n（写清楚它负责哪类事、主人通常会怎么说。总管按上面的「一句话职责」决定交不交给它。）\n\n## 怎么写\n\n先列本周备忘，再按项目分组。\n\n## 什么时候叫别的 bot\n\n- 需要别的 bot 的数据或操作时，用 bot ask 交给它，拿到结果接着干。\n"
+        try? oldCustom.write(toFile: dir + "/oldweekly.md", atomically: true, encoding: .utf8)
+        BotMigrate.run()
+        ok("覆盖文件：没改过内容的迁完和内置一样，删掉", !fm.fileExists(atPath: BotAdmin.overridePath("note")))
+        let ao = (try? String(contentsOfFile: BotAdmin.overridePath("action"), encoding: .utf8)) ?? ""
+        ok("覆盖文件：改过的迁成新格式，补充里留着主人写的", ao.contains("周五的备忘都加上【周报】前缀") && !ao.contains("## 命令"), ao)
+        let oc = (try? String(contentsOfFile: dir + "/oldweekly.md", encoding: .utf8)) ?? ""
+        ok("自定义 bot：模板占位去掉，自己写的留进补充", oc.contains("## 怎么写") && oc.contains("先列本周备忘") && !oc.contains("这个 bot 管什么") && !oc.contains("什么时候叫别的 bot"), oc)
+        try? fm.removeItem(atPath: BotAdmin.overridePath("action")); try? fm.removeItem(atPath: dir + "/oldweekly.md")
         ok("总管的分派认新 bot、也认 helper 旧写法", AssistantStore.parsePlan(#"{"tasks":[{"bot":"weekly","task":"a"},{"helper":"note","task":"b"},{"bot":"nobody","task":"c"}]}"#)
             == .tasks([.init(helper: "weekly", task: "a"), .init(helper: "note", task: "b")]))
 
@@ -135,6 +173,9 @@ enum AssistantTest {
         return fails == 0 ? 0 : 1
     }
 
+    /// 事项158 返工前的内置备忘 bot 说明原文（迁移测试用）
+    static let legacyNote = "---\nname: 备忘 bot\nbrief: 备忘：主人随手记的事——列出 / 搜索、新建文字备忘、修改、删除。\ncaps: note\nbuiltin: true\n---\n# 备忘 bot\n\n> 备忘：主人随手记的事——列出 / 搜索、新建文字备忘、修改、删除。\n\n## 这个功能是什么\n\n桌宠「备忘」页签里的一条条随手记录（想到的事、待办、链接、一段话），新的在最上面。可以带图片，但这里只能新建和修改文字。\n\n## 数据怎么组织\n\n- 一条**备忘**：`id`（12 位编号，修改、删除时用它）、`text` 正文（可以多行）、`createdAt` 记下的时间、`ago` 多久以前、`images` 带了几张图。\n- 列表按新到旧排。\n\n## 命令\n\n- 列出：`{{CLI}} note list [--limit 50]`\n- 搜索：`{{CLI}} note list --q <关键词>`（几个词用空格隔开，要全部包含；不分大小写）\n  - 返回 `total` 全部条数、`matched` 匹配条数、`notes` 列表。\n- 新建：`{{CLI}} note add --text <内容>`，返回新备忘（含 `id`）。\n- 修改：`{{CLI}} note edit --id <编号> --text <新的完整内容>`（整条替换，不是追加；要追加就先读原文再拼上）。\n- 删除：`{{CLI}} note delete --id <编号>`（图片也会一起删掉）。\n- 内容里有空格或特殊符号时，用单引号把内容整个括起来：`--text '周五 下午 3 点开会'`。\n\n## 常见请求怎么办\n\n- 「记一下……」「备忘：……」：直接 `note add`，内容用主人的原话（去掉「记一下」这类指令词）。\n- 「我记过 XX 吗」「找一下关于 XX 的备忘」：`note list --q XX`，汇报匹配几条、每条开头一句。\n- 「把那条 XX 改成 YY」「删掉 XX 那条」：先 `note list --q XX` 找到编号：只有一条就直接改 / 删；有好几条都可能是，写「需要主人确认：……」列出候选（编号 + 开头一句），不要猜。\n- 「删掉刚才那条」：任务里会写清楚是哪条；没写清楚就找最新的一条（列表第一条）并在结果里说明删的是哪条。\n- 汇报时写出备忘的内容和编号，方便主人核对。\n\n## 什么时候叫别的 bot\n\n你只负责这一块；任务里有别的 bot 负责的部分，就用 `bot ask` 交给它（怎么叫见上面的通用规则），拿到结果接着干。比如：\n\n- 要记的内容得先从别处查（比如「把现在的待测记成一条备忘」）：叫对话 bot（conv）拿到待测清单，再 `note add`。\n- 备忘里写的是要去做的事（比如「按这条备忘跑一下 XX 动作」）：叫动作 bot（action）去跑。\n- 叫之前先想清楚是不是真的要别人的数据或操作；自己的命令就能做完的，不要叫。\n"
+
     /// 客户端「助手」页背后的读写：新建、改名、删除、覆盖文件不被安装覆盖、恢复默认、出错原因。返回失败几项
     static func admin() -> Int {
         var fails = 0
@@ -155,7 +196,7 @@ enum AssistantTest {
         let k = (try? BotAdmin.create(name: "日报 助手")) ?? ""
         ok("新建：填名字就建出来，文件名自动用拼音", k == "ri-bao-zhu-shou" && fm.fileExists(atPath: dir + "/\(k).md"), k)
         let nd = try? BotAdmin.doc(k)
-        ok("新建：是自定义、带默认说明模板", nd?.builtin == false && (nd?.body.contains("## 这个 bot 管什么") ?? false) && AssistFiles.keys.contains(k))
+        ok("新建：是自定义、定义只有三样（没有补充）", nd?.builtin == false && (nd?.body.isEmpty ?? false) && AssistFiles.keys.contains(k))
         ok("新建：重名不让建、写原因", err { _ = try BotAdmin.create(name: "备忘 BOT") }.contains("重名"))
         ok("新建：名字空着不让建", err { _ = try BotAdmin.create(name: "  ") }.contains("不能空着"))
         ok("新建：不能叫总管", err { _ = try BotAdmin.create(name: "总管") }.contains("第一层"))
@@ -164,10 +205,10 @@ enum AssistantTest {
 
         // 改字段、改名
         if var d = nd {
-            d.brief = "每天下班前汇总一句话进展"; d.caps = ["conv", "note", "rm"]; d.body = "# 日报\n\n正文改过"
+            d.brief = "每天下班前汇总一句话进展"; d.caps = ["conv", "note", "rm"]; d.body = "正文改过"
             _ = try? BotAdmin.save(d)
             let s = AssistFiles.load(k)
-            ok("改字段：职责、能力、说明存进文件，下一轮读到新的", s?.brief == "每天下班前汇总一句话进展" && s?.caps == ["note", "conv"] && s?.body == "# 日报\n\n正文改过", "\(String(describing: s))")
+            ok("改字段：负责的事项、能力、补充存进文件，下一轮读到新的", s?.brief == "每天下班前汇总一句话进展" && s?.caps == ["note", "conv"] && s?.body == "正文改过", "\(String(describing: s))")
             d.name = "日报 bot"
             let why = try? BotAdmin.save(d)
             ok("改名：名字改了", why == .some(nil) && AssistFiles.load(k)?.name == "日报 bot")
