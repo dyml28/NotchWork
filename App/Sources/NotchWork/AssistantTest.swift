@@ -6,6 +6,8 @@ import SwiftUI
 ///   kiro / lingee：起后台入口，用这个底层依次发 NOTCH_ASSIST_PROMPTS（用 || 分隔）里的话，打印每一轮分派给了谁、调了哪些命令、总管怎么汇报。
 ///                  确认卡一律自动拒绝并打印出来（测试里不该出现）。设了 NOTCH_ASSIST_SNAP=目录 时最后把页签渲染成图。
 ///   snap：不跑 AI，用演示消息把页签各种样子渲染成图（NOTCH_ASSIST_SNAP=目录）。
+///   botsnap：不跑 AI，把客户端「助手」页（选总管 / 内置 bot / 自定义 bot）渲染成图。
+///   unit 里也检查客户端「助手」页背后的读写：新建、改名、删除、覆盖文件不被安装覆盖、恢复默认、出错原因。
 @MainActor
 enum AssistantTest {
     static func run(_ mode: String, done: @escaping (Int32) -> Void) {
@@ -18,6 +20,7 @@ enum AssistantTest {
         PendingStore.shared.reload()
         let snapDir = env["NOTCH_ASSIST_SNAP"]
         if mode == "snap" { demoSnaps(snapDir ?? home, done: done); return }
+        if mode == "botsnap" { botSnaps(snapDir ?? home, done: done); return }
         if mode == "unit" { Task { done(await unit()) }; return }
         guard let b = AssistBackend(rawValue: mode) else { print("[assist] 不认识的底层 \(mode)"); done(2); return }
         if let e = HubServer.shared.start() { print("[assist] 后台入口起不来：\(e)"); done(1); return }
@@ -124,9 +127,126 @@ enum AssistantTest {
         let bl = ((r2["result"] as? [String: Any])?["bots"] as? [[String: Any]]) ?? []
         ok("bot list 列出名单（含新 bot）", bl.contains { ($0["key"] as? String) == "weekly" }, "\(r2)")
 
+        print("\n[客户端维护 bot]")
+        fails += admin()
+
         for f in ["weekly", "oldie", "bad name", "caller"] { try? fm.removeItem(atPath: dir + "/\(f).md") }
         print("\n[assist] unit：\(fails == 0 ? "全部通过" : "失败 \(fails) 项")")
         return fails == 0 ? 0 : 1
+    }
+
+    /// 客户端「助手」页背后的读写：新建、改名、删除、覆盖文件不被安装覆盖、恢复默认、出错原因。返回失败几项
+    static func admin() -> Int {
+        var fails = 0
+        func ok(_ name: String, _ c: Bool, _ detail: String = "") {
+            print((c ? "  ✓ " : "  ✗ ") + name + (c || detail.isEmpty ? "" : "  —— " + detail)); if !c { fails += 1 }
+        }
+        func err(_ f: () throws -> Void) -> String { do { try f(); return "" } catch { return BotAdmin.reason(error) } }
+        let fm = FileManager.default
+        let dir = AssistFiles.helpers
+
+        // 列表
+        let es = BotAdmin.entries()
+        ok("列表：总管在最上面", es.first?.kind == .coordinator && es.first?.name == "总管")
+        ok("列表：内置标内置、自定义标自定义", es.first { $0.key == "note" }?.kind == .builtin && es.first { $0.key == "weekly" }?.kind == .custom)
+        ok("列表：文件名不合法的列出来并写原因", es.first { $0.key == "bad name" }?.error?.contains("不合法") ?? false)
+
+        // 新建
+        let k = (try? BotAdmin.create(name: "日报 助手")) ?? ""
+        ok("新建：填名字就建出来，文件名自动用拼音", k == "ri-bao-zhu-shou" && fm.fileExists(atPath: dir + "/\(k).md"), k)
+        let nd = try? BotAdmin.doc(k)
+        ok("新建：是自定义、带默认说明模板", nd?.builtin == false && (nd?.body.contains("## 这个 bot 管什么") ?? false) && AssistFiles.keys.contains(k))
+        ok("新建：重名不让建、写原因", err { _ = try BotAdmin.create(name: "备忘 BOT") }.contains("重名"))
+        ok("新建：名字空着不让建", err { _ = try BotAdmin.create(name: "  ") }.contains("不能空着"))
+        ok("新建：不能叫总管", err { _ = try BotAdmin.create(name: "总管") }.contains("第一层"))
+        let k2 = (try? BotAdmin.create(name: "Ri Bao 助手 2")) ?? ""
+        ok("新建：文件名重了自动加后缀", !k2.isEmpty && k2 != k, k2)
+
+        // 改字段、改名
+        if var d = nd {
+            d.brief = "每天下班前汇总一句话进展"; d.caps = ["conv", "note", "rm"]; d.body = "# 日报\n\n正文改过"
+            _ = try? BotAdmin.save(d)
+            let s = AssistFiles.load(k)
+            ok("改字段：职责、能力、说明存进文件，下一轮读到新的", s?.brief == "每天下班前汇总一句话进展" && s?.caps == ["note", "conv"] && s?.body == "# 日报\n\n正文改过", "\(String(describing: s))")
+            d.name = "日报 bot"
+            let why = try? BotAdmin.save(d)
+            ok("改名：名字改了", why == .some(nil) && AssistFiles.load(k)?.name == "日报 bot")
+            d.name = "对话 bot"
+            let why2 = (try? BotAdmin.save(d)) ?? nil
+            ok("改名：重名写原因、不存名字，别的照存", (why2?.contains("重名") ?? false) && AssistFiles.load(k)?.name == "日报 bot", why2 ?? "")
+            d.name = ""
+            ok("改名：名字空着写原因", ((try? BotAdmin.save(d)) ?? nil)?.contains("不能空着") ?? false)
+        }
+        ok("改文件名：不合法写原因", err { try BotAdmin.rename(k, to: "日报") }.contains("不合法"))
+        ok("改文件名：和已有的重了写原因", err { try BotAdmin.rename(k, to: "note") }.contains("已经有"))
+        ok("改文件名：内置的不能改", err { try BotAdmin.rename("note", to: "memo") }.contains("不能改文件名"))
+        ok("改文件名：改成功，旧文件没了", err { try BotAdmin.rename(k, to: "daily") }.isEmpty && fm.fileExists(atPath: dir + "/daily.md") && !fm.fileExists(atPath: dir + "/\(k).md")
+           && AssistFiles.load("daily")?.name == "日报 bot")
+
+        // 删除
+        ok("删除：内置 bot 不能删", err { try BotAdmin.delete("note") }.contains("不能删") && fm.fileExists(atPath: dir + "/note.md"))
+        ok("删除：总管不能删", err { try BotAdmin.delete("coordinator") }.contains("不能删"))
+        ok("删除：自定义 bot 删掉，名单里没了", err { try BotAdmin.delete("daily") }.isEmpty && !AssistFiles.keys.contains("daily") && !fm.fileExists(atPath: dir + "/daily.md"))
+        try? BotAdmin.delete(k2)
+
+        // 内置 bot 改过：写覆盖文件，重装不盖掉，恢复默认回到内置
+        let base = (try? String(contentsOfFile: dir + "/note.md", encoding: .utf8)) ?? ""
+        if var d = try? BotAdmin.doc("note") {
+            d.brief = "主人改过的备忘职责"
+            _ = try? BotAdmin.save(d)
+        }
+        ok("内置改过：存成覆盖文件，内置那份不动", fm.fileExists(atPath: BotAdmin.overridePath("note")) && (try? String(contentsOfFile: dir + "/note.md", encoding: .utf8)) == base)
+        ok("内置改过：下一轮用的是改过的", AssistFiles.load("note")?.brief == "主人改过的备忘职责" && BotAdmin.isModified("note"))
+        ok("内置改过：内置标记还在", AssistFiles.load("note")?.builtin == true && BotAdmin.entries().first { $0.key == "note" }?.kind == .builtin)
+        // 模拟重新跑 install.sh：内置那份被新版覆盖
+        try? base.replacingOccurrences(of: "brief: ", with: "brief: 新版内置 ").write(toFile: dir + "/note.md", atomically: true, encoding: .utf8)
+        ok("重装后：改过的还在、没被盖掉", AssistFiles.load("note")?.brief == "主人改过的备忘职责")
+        BotAdmin.restore("note")
+        ok("恢复默认：回到内置那份", AssistFiles.load("note")?.brief.hasPrefix("新版内置") ?? false && !BotAdmin.isModified("note"))
+        if var d = try? BotAdmin.doc("note") { d.caps = ["note"]; _ = try? BotAdmin.save(d) }
+        ok("和内置一模一样时不留覆盖文件", !fm.fileExists(atPath: BotAdmin.overridePath("note")))
+        try? base.write(toFile: dir + "/note.md", atomically: true, encoding: .utf8)
+
+        // 总管
+        let craw = (try? BotAdmin.coordinatorText()) ?? ""
+        try? BotAdmin.saveCoordinator(craw + "\n- 主人加的规则：周报的事交给 weekly。\n")
+        ok("总管改过：存成覆盖文件，下一轮用上", BotAdmin.isModified("coordinator") && (AssistFiles.coordinator()?.contains("主人加的规则") ?? false)
+           && (try? String(contentsOfFile: dir + "/coordinator.md", encoding: .utf8)) == craw)
+        BotAdmin.restore("coordinator")
+        ok("总管恢复默认", !BotAdmin.isModified("coordinator") && !(AssistFiles.coordinator()?.contains("主人加的规则") ?? true))
+
+        // 读不出来
+        fm.createFile(atPath: dir + "/broken.md", contents: Data([0xff, 0xfe, 0x00, 0xc3, 0x28]))
+        ok("说明文件读不出来：列表里写原因", BotAdmin.entries().first { $0.key == "broken" }?.error?.contains("读不出来") ?? false)
+        ok("说明文件读不出来：读详情写原因", err { _ = try BotAdmin.doc("broken") }.contains("读不出来"))
+        try? fm.removeItem(atPath: dir + "/broken.md")
+        try? fm.removeItem(atPath: BotAdmin.overrides)
+        return fails
+    }
+
+    /// 客户端「助手」页截图（不跑 AI）：选总管、选内置 bot、选自定义 bot
+    static func botSnaps(_ dir: String, done: @escaping (Int32) -> Void) {
+        let h = AssistFiles.helpers
+        try? "---\nname: 周报 bot\nbrief: 汇总待测和备忘写一句话进展\ncaps: note, conv\n---\n# 周报 bot\n\n要数据就叫别的 bot。\n".write(toFile: h + "/weekly.md", atomically: true, encoding: .utf8)
+        let shots: [(String, String)] = [("coordinator", "bots-coordinator.png"), ("note", "bots-builtin.png"), ("weekly", "bots-custom.png")]
+        func next(_ i: Int) {
+            guard i < shots.count else { try? FileManager.default.removeItem(atPath: h + "/weekly.md"); done(0); return }
+            let host = NSHostingView(rootView: BotsView(initial: shots[i].0).frame(width: 900, height: 640))
+            let win = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: 900, height: 640), styleMask: [.borderless], backing: .buffered, defer: false)
+            win.appearance = NSAppearance(named: .aqua)
+            win.contentView = host; win.alphaValue = 0; win.orderFront(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                host.layoutSubtreeIfNeeded()
+                if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: (dir as NSString).appendingPathComponent(shots[i].1)))
+                    print("[assist] 截图 \(shots[i].1)")
+                }
+                win.orderOut(nil)
+                next(i + 1)
+            }
+        }
+        next(0)
     }
 
     static func shot(_ model: NotchModel, _ dir: String, _ name: String, w: CGFloat = 690, h: CGFloat = 720, then: @escaping () -> Void) {

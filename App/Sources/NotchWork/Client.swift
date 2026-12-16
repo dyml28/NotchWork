@@ -1,12 +1,12 @@
 import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
-    case today = "今天", items = "需求事项", work = "工作", all = "全部对话", done = "已结束", notes = "备忘", actions = "动作追问", questions = "问题库", settings = "设置"
+    case today = "今天", items = "需求事项", work = "工作", all = "全部对话", done = "已结束", notes = "备忘", actions = "动作追问", questions = "问题库", bots = "助手", settings = "设置"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .today: "sun.max"; case .items: "checklist"; case .work: "square.stack.3d.up"; case .all: "bubble.left.and.bubble.right"
-        case .done: "checkmark.circle"; case .notes: "note.text"; case .actions: "play.rectangle.on.rectangle"; case .questions: "book"; case .settings: "gearshape"
+        case .done: "checkmark.circle"; case .notes: "note.text"; case .actions: "play.rectangle.on.rectangle"; case .questions: "book"; case .bots: "person.2"; case .settings: "gearshape"
         }
     }
 }
@@ -47,6 +47,7 @@ struct ClientRoot: View {
                 case .actions: ActionChatPage(nav: nav)
                 case .items: ItemsView()
                 case .questions: QuestionsView()
+                case .bots: BotsView()
                 case .settings: SettingsView()
                 }
             }

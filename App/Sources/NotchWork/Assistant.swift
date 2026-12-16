@@ -52,7 +52,7 @@ struct AsstMsg: Codable, Identifiable, Hashable {
 ///   name: 备忘 bot
 ///   brief: 一句话职责（给总管和别的 bot 看）
 ///   caps: note            能用的能力（notchctl 的命令组，逗号隔开；可以不写，那就只能叫别的 bot）
-///   builtin: true         桌宠自带的（安装时会覆盖更新）
+///   builtin: true         桌宠自带的（安装时会更新；主人在客户端改过的另存在 overrides/，安装不碰）
 ///   ---
 /// 没有文件头的旧格式也认：第一行 # 是名字，第一行 > 是职责，能力就是和文件同名的那组命令。
 struct HelperSpec: Equatable {
@@ -115,8 +115,8 @@ enum AssistFiles {
 
     static func load(_ key: String) -> HelperSpec? {
         guard validKey(key) else { return nil }
-        let p = (helpers as NSString).appendingPathComponent(key + ".md")
-        guard let t = try? String(contentsOfFile: p, encoding: .utf8) else { return nil }
+        // 主人在客户端改过的内置 bot 存在 overrides/ 里，优先用它（见 BotAdmin）
+        guard let t = try? String(contentsOfFile: BotAdmin.effectivePath(key), encoding: .utf8) else { return nil }
         return parse(key: key, text: t)
     }
 
@@ -150,8 +150,7 @@ enum AssistFiles {
     }
 
     static func coordinator() -> String? {
-        let p = (helpers as NSString).appendingPathComponent("coordinator.md")
-        guard let t = try? String(contentsOfFile: p, encoding: .utf8) else { return nil }
+        guard let t = try? String(contentsOfFile: BotAdmin.effectivePath(BotAdmin.coordinatorKey), encoding: .utf8) else { return nil }
         return fill(t.replacingOccurrences(of: "{{HELPERS}}", with: roster()))
     }
 
@@ -424,6 +423,10 @@ final class AssistantStore: ObservableObject {
             guard let sys = AssistFiles.coordinator() else { throw ACPError(message: "缺少总管说明文件 assistant/helpers/coordinator.md，重新跑一次 install.sh") }
             phase = "正在连 \(b.label)…"
             let c = try await connection()
+            // 主人在客户端改了总管的说明：总管换个新会话，用上新说明
+            let raw = (try? BotAdmin.coordinatorText()) ?? ""
+            if boss != nil, raw != bossRaw { boss = nil }
+            bossRaw = raw
             if boss == nil || boss?.backend != b {
                 let sid = try await c.newSession(cwd: AssistFiles.work, system: sys)
                 boss = (b, sid, c.systemPromptInSession)
@@ -479,6 +482,8 @@ final class AssistantStore: ObservableObject {
     }
 
     private var freshBoss: Set<String> = []
+    /// 总管会话开的时候用的总管说明原文
+    private var bossRaw = ""
 
     /// 最近几轮主人和总管说的话（不含刚发的这一句）
     private func recap() -> String {

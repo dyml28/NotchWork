@@ -40,8 +40,17 @@ PLIST
 cp "$ROOT/worktrack.py" "$ROOT/actions_digest.py" "$ROOT/rules/rule-template.md" "$ROOT/notchctl" "$BIN/"
 chmod +x "$BIN/worktrack.py" "$BIN/notchctl"
 
-# 「助手」页签：总管和各功能小助手的说明文件（每个功能一个）
+# 「助手」页签：总管和各内置 bot 的说明文件（每个 bot 一个）
+# 主人在客户端「助手」页改过的内置 bot / 总管存在 overrides/ 里，这里不碰，重装不会盖掉；
+# 主人自己建的 bot（文件头没有 builtin: true）万一和内置的同名，也跳过不覆盖
 HELPERS="$HOME/Documents/个人工作台/assistant/helpers"
 mkdir -p "$HELPERS"
-cp "$ROOT"/assistant/helpers/*.md "$HELPERS/"
+for f in "$ROOT"/assistant/helpers/*.md; do
+  t="$HELPERS/$(basename "$f")"
+  if [ -f "$t" ] && [ "$(basename "$f")" != "coordinator.md" ] && ! grep -q '^builtin: *true' "$t"; then
+    echo "跳过 $(basename "$f")：你自己建的 bot 用了这个文件名，没覆盖"
+    continue
+  fi
+  cp "$f" "$t"
+done
 echo "装好了：$APP"
