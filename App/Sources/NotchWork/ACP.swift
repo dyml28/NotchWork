@@ -14,26 +14,37 @@ import Foundation
 //   灵基 0.2.5：回 configOptions 里 category 是 model 的那项 {id, currentValue, options[{value,name}]}，用 session/set_config_option {sessionId, configId, value} 切。
 //   两种都认，以后接进来的 ACP 工具只要按标准给了其中一种，就能选模型。
 
-/// 「助手」页签能切换的底层：只放原生支持 ACP 的运行环境（不支持的只用于一次性问答，不硬接适配层）。
-/// 现在只有 Kiro、灵基（都实测过），授权请求按 ACP 标准格式处理。
+/// 「助手」页签能切换的底层：原生支持 ACP 的运行环境（Kiro、灵基 lingee-cli，都实测过，授权请求按 ACP 标准格式处理），
+/// 外加灵基 Build（走本机 linky 的 build 命令组，一轮一次对话，见 Build.swift）。不支持 ACP 的命令行 AI 只用于一次性问答。
 enum AssistBackend: String, CaseIterable, Codable, Sendable {
-    case kiro, lingee
-    var runtime: AIRuntime { AIRuntime(rawValue: rawValue)! }
-    var label: String { runtime.label }
+    case kiro, lingee, build
+    /// 对应的命令行 AI；Build 不是命令行 AI，为 nil
+    var runtime: AIRuntime? { AIRuntime(rawValue: rawValue) }
+    /// 走 ACP 连接的（Build 不走）
+    var isACP: Bool { runtime?.acpArgs != nil }
+    var label: String { self == .build ? "灵基 Build" : runtime?.label ?? rawValue }
     /// 页签上的短名字
     var shortLabel: String {
-        switch self { case .kiro: "Kiro"; case .lingee: "灵基" }
+        switch self { case .kiro: "Kiro"; case .lingee: "灵基"; case .build: "Build" }
     }
-    var installed: Bool { runtime.installed }
+    var installed: Bool { self == .build ? BuildRuntime.on : runtime?.installed ?? false }
+    /// 检测出用不了（没登录等；没检测过的先算能用）
+    var unusable: Bool { self == .build ? BuildRuntime.unusable : runtime.map { HealthCache.unusable($0) } ?? true }
+    /// 装了但在设置里关掉了
+    var switchedOff: Bool { self == .build ? BuildRuntime.switchedOff : runtime?.switchedOff ?? false }
+    /// 设置 → 外部工具里那一行
+    var toolId: String { self == .build ? BuildRuntime.toolId : runtime?.toolId ?? rawValue }
 
     /// 启动命令；找不到就返回 nil。灵基找不到 lingee-cli 时用灵基客户端自带的程序（它的 acp 不带参数）
     var command: (exe: String, args: [String], fallback: Bool)? {
-        guard let r = runtime.resolve(), let a = runtime.acpArgs else { return nil }
+        guard let rt = runtime, let r = rt.resolve(), let a = rt.acpArgs else { return nil }
         return (r.exe, r.fallback ? ["acp"] : a, r.fallback)
     }
 
     /// 本机装了、而且能用的（检测出没登录、模型不可用、账号停用的不算；没检测过的先算能用）。第一个就是默认
-    static var available: [AssistBackend] { allCases.filter { $0.installed && !HealthCache.unusable($0.runtime) } }
+    static var available: [AssistBackend] { allCases.filter { $0.installed && !$0.unusable } }
+    /// 能开 ACP 会话的（工作项判断这类要接着一个会话跑的只用这些）
+    static var acpAvailable: [AssistBackend] { available.filter(\.isACP) }
 
     static var env: [String: String] { ActionProc.env() }
 }
@@ -73,7 +84,7 @@ final class ACPConn: @unchecked Sendable {
     init(_ b: AssistBackend) { backend = b }
 
     func start(cwd: String) throws {
-        guard let c = backend.command else { throw ACPError(message: backend.runtime.switchedOff ? ToolSwitch.offMsg(backend.label) + "，或在上面换一个" : "本机没找到 \(backend.runtime.cli)：到「设置 → 外部工具」安装，或在上面换一个") }
+        guard let c = backend.command else { throw ACPError(message: backend.switchedOff ? ToolSwitch.offMsg(backend.label) + "，或在上面换一个" : "本机没找到 \(backend.runtime?.cli ?? backend.label)：到「设置 → 外部工具」安装，或在上面换一个") }
         systemPromptInSession = backend == .lingee && !c.fallback
         closable = backend == .lingee && !c.fallback
         proc.executableURL = URL(fileURLWithPath: c.exe)

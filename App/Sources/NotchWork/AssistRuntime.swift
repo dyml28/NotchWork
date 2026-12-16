@@ -56,7 +56,7 @@ final class ModelCatalog: ObservableObject {
     /// 多久以后重新问一次工具
     static let stale: TimeInterval = 6 * 3600
 
-    @Published private(set) var lists: [String: Entry] = [:]
+    @Published var lists: [String: Entry] = [:]
     @Published private(set) var loading: Set<String> = []
     @Published private(set) var errors: [String: String] = [:]
 
@@ -85,6 +85,7 @@ final class ModelCatalog: ObservableObject {
     }
     /// 「默认」后面括号里写工具现在的默认是哪个
     func defaultLabel(_ b: AssistBackend) -> String {
+        if b == .build { return "默认（Build 的专家档位）" }
         guard let d = entry(b)?.defaultId, !d.isEmpty else { return "默认" }
         return "默认（\(name(b, d))）"
     }
@@ -103,6 +104,14 @@ final class ModelCatalog: ObservableObject {
 
     /// 开一个临时连接拿模型列表；成功返回 nil（列表在 newSession 里记下了），失败返回原因
     static func probe(_ b: AssistBackend) async -> String? {
+        if b == .build {
+            switch await BuildRuntime.options(force: true) {
+            case .success(let o):
+                if !o.models.isEmpty { shared.putBuild(o.models) }
+                return o.models.isEmpty ? "灵基 Build 没给出模型列表" : nil
+            case .failure(let f): return f.message
+            }
+        }
         let c = ACPConn(b)
         do {
             try FileManager.default.createDirectory(atPath: AssistFiles.work, withIntermediateDirectories: true)
@@ -169,7 +178,13 @@ enum AssistRuntimes {
     /// 选的 AI 为什么现在用不了；nil = 能用
     static func unusableWhy(_ raw: String) -> String? {
         guard let b = AssistBackend(rawValue: raw) else { return "桌宠已经不支持它了" }
-        let rt = b.runtime
+        if b == .build {
+            if ToolSwitch.stored(BuildRuntime.toolId) == false { return "在设置里关掉了" }
+            if BuildRuntime.exe == nil { return "本机没装 linky 命令行" }
+            if BuildRuntime.unusable { return BuildRuntime.health.map { $0.reason.isEmpty ? "检测出用不了" : $0.reason } ?? "检测出用不了" }
+            return nil
+        }
+        guard let rt = b.runtime else { return "桌宠已经不支持它了" }
         if ToolSwitch.stored(rt.toolId) == false { return "在设置里关掉了" }
         if rt.resolveRaw() == nil { return "本机没装" }
         if HealthCache.unusable(rt) { return HealthCache.get(rt).map { $0.reason.isEmpty ? "检测出用不了" : $0.reason } ?? "检测出用不了" }
@@ -190,6 +205,6 @@ enum AssistRuntimes {
     }
 
     static func fallbackNote(_ chosen: String, why: String, boss: AssistBackend, bossModel: String?, modelName: (AssistBackend, String?) -> String) -> String {
-        "选的 \(chosen) 现在用不了（\(why)），这次用了总管的 \(boss.label) · \(modelName(boss, bossModel))"
+        "选的 \(chosen) 现在用不了（\(why)），这次用了\(bossName)的 \(boss.label) · \(modelName(boss, bossModel))"
     }
 }

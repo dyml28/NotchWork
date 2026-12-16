@@ -28,6 +28,7 @@ macOS 桌面悬浮桌宠 AI 助手：桌面上一只可以拖动的小龙，点�
 | Claude Code | `claude` | ✓ | — | 官方脚本 |
 | Codex | `codex` | ✓ | — | npm |
 | ZCode | ZCode.app 自带 | ✓ | — | 只给官网链接 |
+| 灵基 Build | 本机 `linky` 的 build 命令组（不是 ACP：每句话一次 Build 对话） | — | ✓（总管按事情挑 Build 智能体；对话不能选智能体团队） | 没有，装好 linky 后自己 `linky update` |
 
 - **启用开关**（设置 → 外部工具，每个工具一个，改了马上生效、自动记住）：装好、而且没检测出不能用的默认开，没装的默认关、开关灰掉打不开；没动过开关的跟着装没装走。关掉的桌宠完全不用：默认 AI、助手页签的切换里没有它，后台问答不跑它，能不能用的检测跳过，Kiro 关掉时回复 Kiro 对话也不跑。关掉的正是默认 AI 或助手页签正在用的，自动换成剩下开着的第一个；全关了各处提示「AI 都关掉了，到设置 → 外部工具打开一个」。Orca 关掉时 AI 待办、回复 Orca 对话按没装处理，提示「Orca 在设置里关掉了」。实现在 `ToolSwitch.swift`：找命令时先看开关，关掉的当作找不到。
 - **设置 → 默认 AI**：一键动作、新建动作的判断、找可固化流程、每晚整合、主题卡片都用它，只列开着的；默认是开着的第一个（按 Kiro、灵基、Claude Code、Codex、ZCode 的顺序）。以前选过已移除的工具（默认 AI 或助手页签的切换），自动换成剩下能用的第一个。一个都没装时各处提示到设置里安装。回复 Kiro 对话固定用 Kiro。
@@ -70,6 +71,7 @@ python3 tests/test_worktrack.py   # 登记脚本
 python3 tests/test_hub.py         # 后台入口和 notchctl（无界面，含助手、工作项、云之家自聊的无 AI 检查）
 python3 tests/test_hub.py --yzj kiro   # 假的云之家 + 真总管跑一句
 python3 tests/test_hub.py --runtime kiro   # 总管用指定模型、对话 bot 单独用灵基、备忘 bot 选了用不了的退回总管
+python3 tests/test_hub.py --build          # 真实灵基 Build（只读）：备忘 bot 用 Build、总管挑智能体；总管自己用 Build
 python3 tests/test_runtimes.py    # 外部工具和 AI 运行环境（假命令，不联网）
 python3 tests/test_runtimes.py --install --real --acp   # 另装到临时目录、真跑一次问答、ACP 握手
 ```

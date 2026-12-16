@@ -24,6 +24,7 @@ enum ToolSwitch {
     static func detected(_ id: String) -> Bool {
         if id == "orca" { return OrcaApp.detected }
         if id == "yzj-cli" { return ToolFinder.find("yzj-cli") != nil }
+        if id == BuildRuntime.toolId { return BuildRuntime.exe != nil }
         return AIRuntime.all(toolId: id)?.resolveRaw() != nil
     }
 

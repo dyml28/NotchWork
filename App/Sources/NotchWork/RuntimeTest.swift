@@ -113,7 +113,7 @@ enum RuntimeTest {
         check("装了 Kiro 就排第一", AIPrefs.current() == .kiro)
 
         print("[runtime] 助手页签能切哪些")
-        check("助手只能切 Kiro、灵基", AssistBackend.allCases == [.kiro, .lingee])
+        check("助手能切 Kiro、灵基、灵基 Build", AssistBackend.allCases == [.kiro, .lingee, .build])
         check("装了 Kiro、Claude、Codex：只能切 Kiro（Claude、Codex 不支持 ACP）", AssistBackend.available == [.kiro], "\(AssistBackend.available)")
         check("Kiro 用 acp 启动", AssistBackend.kiro.command?.args == ["acp"])
         check("没装 lingee-cli 也没有灵基客户端：灵基不可用", AssistBackend.lingee.command == nil)
@@ -188,7 +188,7 @@ enum RuntimeTest {
 
         print("[runtime] 安装命令")
         let tools = Dictionary(uniqueKeysWithValues: ExtTool.all.map { ($0.id, $0) })
-        check("外部工具：灵基、Kiro、Orca、Claude Code、Codex、ZCode，加云之家命令行", ExtTool.all.map(\.id) == ["lingee-cli", "kiro-cli", "orca", "claude", "codex", "zcode", "yzj-cli"], ExtTool.all.map(\.id).joined(separator: ","))
+        check("外部工具：灵基、Kiro、Orca、Claude Code、Codex、ZCode，加灵基 Build 和云之家命令行", ExtTool.all.map(\.id) == ["lingee-cli", "kiro-cli", "orca", "claude", "codex", "zcode", "linky-build", "yzj-cli"], ExtTool.all.map(\.id).joined(separator: ","))
         check("Orca：没有 Orca.app 时算没装", !Installer.status(tools["orca"]!).installed && !OrcaApp.installed)
         if case .failure(let e) = Installer.plan(tools["orca"]!, update: false, current: ToolStatus()) {
             check("Orca 不给一键安装，给官网", e.msg.contains(OrcaApp.site))
@@ -470,6 +470,7 @@ enum RuntimeTest {
         _ = await Hub.wait(180) { s.healthChecking.isEmpty }
         try? await Task.sleep(nanoseconds: 300_000_000)
         _ = await Hub.wait(180) { s.healthChecking.isEmpty }
+        _ = await Hub.wait(90) { !s.buildChecking }
         s.jobs["codex"] = InstallJob(phase: .running, command: "npm install -g @openai/codex@latest --no-fund --no-audit",
                                      output: "npm http fetch GET 200 https://registry.example/@openai%2fcodex 312ms\nadded 1 package in 3s\n")
         s.jobs["lingee-cli"] = InstallJob(phase: .failed, command: "npm install -g @lingee-ai/lingee-cli@latest",
@@ -479,8 +480,8 @@ enum RuntimeTest {
                      Actions.RuleTarget(name: "灵基 正式版", path: "~/.lingeebuild/config/AGENTS.md", installed: true, parentExists: true),
                      Actions.RuleTarget(name: "灵基 Beta", path: "~/.lingeebuild-beta/config/AGENTS.md", installed: true, parentExists: true),
                      Actions.RuleTarget(name: "灵基 DevOps", path: "~/.lingeebuild-devops/config/AGENTS.md", installed: false, parentExists: true)]
-        let view = Form { DefaultAISection(); ExternalToolsSection(rulesOverride: rules) }.formStyle(.grouped).frame(width: 760, height: 1500)
-        let win = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: 760, height: 1500), styleMask: [.borderless], backing: .buffered, defer: false)
+        let view = Form { DefaultAISection(); ExternalToolsSection(rulesOverride: rules) }.formStyle(.grouped).frame(width: 760, height: 1750)
+        let win = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: 760, height: 1750), styleMask: [.borderless], backing: .buffered, defer: false)
         win.appearance = NSAppearance(named: .aqua)
         let host = NSHostingView(rootView: view)
         win.contentView = host

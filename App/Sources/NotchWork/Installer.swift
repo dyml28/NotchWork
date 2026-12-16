@@ -12,6 +12,7 @@ struct ExtTool: Identifiable, Hashable, Sendable {
         case npm(String)                 // npm 包名
         case script(String)              // 官方一行安装命令（bash -c 跑）
         case app(String)                 // 只能去官网装（链接）
+        case manual(String)              // 没有公开的安装方式：只给一句怎么装
     }
     var id: String
     var name: String
@@ -38,7 +39,9 @@ struct ExtTool: Identifiable, Hashable, Sendable {
                 how: .npm("@openai/codex"), site: "https://developers.openai.com/codex/cli", runtime: .codex),
         ExtTool(id: "zcode", name: "ZCode", cli: "zcode", what: "智谱的桌面 AI 应用，桌宠用它自带的命令行（只用于后台问答）",
                 how: .app("https://zcode.z.ai/"), site: "https://zcode.z.ai/en/docs/install", runtime: .zcode),
-        ExtTool(id: "yzj-cli", name: "云之家命令行", cli: "yzj-cli", what: "在手机云之家里给自己发消息，交给总管处理（下面单独开）；装好后先在终端运行 yzj-cli auth login 登录",
+        ExtTool(id: BuildRuntime.toolId, name: "灵基 Build", cli: "linky", what: "助手里\(bossName)和 bot 可以选它来跑：用本机 Linky 命令行让灵基客户端里的 Build 发起对话（这个开关只管助手，不影响工作项页签）",
+                how: .manual("按 Linky 的说明装好 linky 命令行，在终端运行 linky login 登录，并打开灵基客户端"), site: "", selfUpdate: ["update"]),
+        ExtTool(id: "yzj-cli", name: "云之家命令行", cli: "yzj-cli", what: "在手机云之家里给自己发消息，交给\(bossName)处理（下面单独开）；装好后先在终端运行 yzj-cli auth login 登录",
                 how: .npm("@yunzhijia/cli"), site: "https://www.npmjs.com/package/@yunzhijia/cli"),
     ]
 
@@ -48,6 +51,7 @@ struct ExtTool: Identifiable, Hashable, Sendable {
         case .npm(let p): "npm install -g \(p)@latest"
         case .script(let s): s
         case .app(let u): "open \(u)"
+        case .manual(let s): s
         }
     }
 }
@@ -66,6 +70,7 @@ enum Installer {
     /// 检测一个工具（会跑 --version，别在主线程调）
     static func status(_ t: ExtTool) -> ToolStatus {
         if t.id == "orca" { return OrcaApp.detected ? ToolStatus(path: OrcaApp.exe, version: OrcaApp.version) : ToolStatus() }
+        if t.id == BuildRuntime.toolId { return BuildRuntime.exe.map { ToolStatus(path: $0, version: ToolFinder.version($0, ["version"])) } ?? ToolStatus() }
         if let rt = t.runtime {
             guard let r = rt.resolveRaw() else { return ToolStatus() }
             if rt == .zcode { return ToolStatus(path: r.shown, version: ZCodeRuntime.version) }
@@ -97,6 +102,8 @@ enum Installer {
         switch t.how {
         case .app(let u):
             return .failure(InstallError(msg: "\(t.name) 是桌面应用，要到官网下载安装：\(u)"))
+        case .manual(let s):
+            return .failure(InstallError(msg: s))
         case .script(let s):
             if testPrefix != nil { return .failure(InstallError(msg: "测试模式下不跑官方安装脚本（会装到本机）")) }
             return .success(Plan(exe: "/bin/bash", args: ["-c", s], shown: s, env: ActionProc.env()))
@@ -179,7 +186,25 @@ final class ToolsStore: ObservableObject {
             }
         }
         if t.id == "yzj-cli" { YzjSelfChat.shared.refresh() }
+        if t.id == BuildRuntime.toolId {
+            if on { checkBuild(force: true) }
+            else { let a = AssistantStore.shared; if a.backend == .build, !a.busy, let f = AssistBackend.available.first { a.backend = f } }
+        }
         tick += 1
+    }
+
+    /// 灵基 Build 能不能用（查一次 Build 能选的智能体；没登录、本机 Build 查不到智能体算不能用）
+    @Published var buildChecking = false
+    func checkBuild(force: Bool = false) {
+        guard BuildRuntime.on, !buildChecking, force || BuildRuntime.health == nil else { return }
+        buildChecking = true
+        Task {
+            await BuildRuntime.checkHealth()
+            self.buildChecking = false
+            self.tick += 1
+            let a = AssistantStore.shared
+            if a.backend == .build, BuildRuntime.unusable, !a.busy, let f = AssistBackend.available.first { a.backend = f }
+        }
     }
 
     /// 「试一下」的结果也记下来
@@ -209,6 +234,7 @@ final class ToolsStore: ObservableObject {
                 self.tick += 1
                 // 点了「重新检测」：能不能用也全部重测
                 self.checkHealth(force: refreshShell)
+                self.checkBuild(force: refreshShell)
             }
         }
     }

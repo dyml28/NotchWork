@@ -63,13 +63,14 @@ enum AssistantTest {
     static func dump(_ m: AsstMsg) {
         switch m.role {
         case .user: print("  主人：\(m.text)")
-        case .boss: print("  总管：\(m.text.replacingOccurrences(of: "\n", with: " ⏎ "))　〔\(m.backend ?? "") · \(m.model ?? "默认")〕")
+        case .boss: print("  总管：\(m.text.replacingOccurrences(of: "\n", with: " ⏎ "))　〔\(m.backend ?? "") · \(m.model ?? "默认")\(m.agent.map { " · 智能体 " + $0 } ?? "")〕")
         case .error: print("  出错：\(m.text)")
         case .memory: print("  记忆：\(m.text)（\(m.status ?? "")）")
         case .perm: print("  确认卡（\(m.status ?? "")）：\(m.command ?? "") | \(m.reason?.prefix(80) ?? "")")
         case .helper:
             print("  bot[\(m.helper ?? "")]\(m.caller.map { "（被 \($0) 叫来）" } ?? "") \(m.status ?? "") 用 \(m.backend ?? "") · \(m.model ?? "默认")\(m.own == true ? "（它自己选的）" : "（跟随总管）") 任务：\(m.task ?? "")")
             if let n = m.note { print("    卡片提示：\(n)") }
+            if let ag = m.agent { print("    Build 智能体：\(ag)" + (m.why.map { " · 理由：" + $0 } ?? "")) }
             for c in m.calls ?? [] { print("    命令（\(c.status)\(c.auth.isEmpty ? "" : "，" + c.auth)）：\(AsstHelperCard.short(c.command))") }
             print("    交回：\(m.text.replacingOccurrences(of: "\n", with: " ⏎ ").prefix(400))")
         }
@@ -196,6 +197,9 @@ enum AssistantTest {
         print("\n[每个 bot 选 AI 和模型]")
         fails += runtimes()
 
+        print("\n[灵基 Build 来源（假的 linky）]")
+        fails += await BuildTest.unit()
+
         for f in ["weekly", "oldie", "bad name", "caller"] { try? fm.removeItem(atPath: dir + "/\(f).md") }
         print("\n[assist] unit：\(fails == 0 ? "全部通过" : "失败 \(fails) 项")")
         return fails == 0 ? 0 : 1
@@ -251,7 +255,7 @@ enum AssistantTest {
         ok("只选了 AI、模型默认：用那个 AI 自己的默认", AssistRuntimes.resolve("action", boss: .kiro, bossModel: "x", modelName: nm) == .init(backend: .lingee, model: nil, own: true, note: nil))
         ToolSwitch.set("lingee-cli", false)
         let off = AssistRuntimes.resolve("note", boss: .kiro, bossModel: "claude-haiku-4.5", modelName: nm)
-        ok("选的灵基在设置里关掉了：退回总管，卡片上说一句", off.backend == .kiro && off.model == "claude-haiku-4.5" && !off.own && (off.note?.contains("选的 灵基 现在用不了（在设置里关掉了），这次用了总管的 Kiro · claude-haiku-4.5") ?? false), off.note ?? "")
+        ok("选的灵基在设置里关掉了：退回总管，卡片上说一句", off.backend == .kiro && off.model == "claude-haiku-4.5" && !off.own && (off.note?.contains("选的 灵基 现在用不了（在设置里关掉了），这次用了\(bossName)的 Kiro · claude-haiku-4.5") ?? false), off.note ?? "")
         ToolSwitch.memory = [:]
         HealthCache.set(.lingee, AIHealth(state: .unusable, reason: "没登录：在终端运行 lingee-cli login", path: tmp + "/lingee-cli"))
         let bad = AssistRuntimes.resolve("note", boss: .kiro, bossModel: nil, modelName: nm)
@@ -287,7 +291,7 @@ enum AssistantTest {
 
         // 列表
         let es = BotAdmin.entries()
-        ok("列表：总管在最上面", es.first?.kind == .coordinator && es.first?.name == "总管")
+        ok("列表：总管在最上面", es.first?.kind == .coordinator && es.first?.name == bossName)
         ok("列表：内置标内置、自定义标自定义", es.first { $0.key == "note" }?.kind == .builtin && es.first { $0.key == "weekly" }?.kind == .custom)
         ok("列表：编号不合法的文件不列（不是桌宠建的，用不到）", !es.contains { $0.key == "bad name" })
 
@@ -487,7 +491,23 @@ enum AssistantTest {
                                 RuntimeMenu(shown: [.kiro, .lingee]) {}
                             }.padding(14)), dir, "assist-picker.png", w: 340, h: 470) {
                                 s.backend = keep.0; s.model = keep.1
-                                done(0)
+                                // 备忘 bot 在灵基 Build 上跑：卡片上写总管挑的 Build 智能体和理由
+                                s.setDemo([
+                                    AsstMsg(role: .user, text: "用产品经理的眼光看看我的备忘里有没有能整理成需求的（只看）"),
+                                    AsstMsg(role: .helper, text: "", helper: "note", task: "翻看最近的备忘，挑出能整理成需求的，一句话说明理由；只看不改", status: "running",
+                                            calls: [], backend: "build", own: true, agent: "产品经理", why: "主人要用产品经理视角看需求"),
+                                ], busy: true, phase: "备忘 bot在跑")
+                                shot(m, dir, "assist-build-running.png") {
+                                    s.setDemo([
+                                        AsstMsg(role: .user, text: "用产品经理的眼光看看我的备忘里有没有能整理成需求的（只看）"),
+                                        AsstMsg(role: .helper, text: "共 2 条备忘，1 条可以整理成需求：「给几个小组开放工作区」，目标和范围都清楚。", helper: "note", task: "翻看最近的备忘，挑出能整理成需求的，一句话说明理由；只看不改", status: "done",
+                                                calls: [], backend: "build", own: true, agent: "产品经理", why: "主人要用产品经理视角看需求"),
+                                        AsstMsg(role: .boss, text: "2 条备忘里有 **1 条**能整理成需求：「给几个小组开放工作区」。", backend: "kiro"),
+                                        AsstMsg(role: .user, text: "用一句话介绍你自己"),
+                                        AsstMsg(role: .boss, text: "我是助手页签的总管：你交代一句话，我分给负责的 bot 去做，再把结果告诉你。", backend: "build", agent: "开发工程师"),
+                                    ])
+                                    shot(m, dir, "assist-build.png") { done(0) }
+                                }
                             }
                         }
                     }

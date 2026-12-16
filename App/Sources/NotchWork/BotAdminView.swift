@@ -75,7 +75,7 @@ struct BotsView: View {
         HStack(spacing: 6) {
             Image(systemName: e.kind == .coordinator ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
                 .foregroundStyle(e.kind == .coordinator ? Pal.blue : .secondary)
-            Text(e.name).lineLimit(1)
+            Text(e.name).lineLimit(1).truncationMode(.tail).help(e.name)
             Spacer()
             if e.error != nil { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Pal.orange) }
             if BotAdmin.isModified(e.key) { Text("改过").font(.caption2).foregroundStyle(.secondary) }
@@ -113,7 +113,7 @@ struct BrokenDetail: View {
     @ObservedObject var model: BotAdminModel
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(entry.name).font(.title3.bold())
+            Text(entry.name).font(.title3.bold()).lineLimit(1).truncationMode(.tail).help(entry.name)
             Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Pal.orange)
             HStack {
                 Button("重新读一次") { model.reload() }
@@ -169,11 +169,11 @@ struct BotDetail: View {
                          : "改了就存，助手页签下一轮就用上。")
                 .font(.caption).foregroundStyle(.secondary)
 
-            field("名字", hint: "总管和别的 bot 都按这个名字认它") {
+            field("名字", hint: "\(bossName)和别的 bot 都按这个名字认它") {
                 TextField("名字", text: binding.name).textFieldStyle(.roundedBorder)
                 if !nameError.isEmpty { err(nameError) }
             }
-            field("负责的事项", hint: "总管按这个决定交不交给它，别的 bot 也按这个找它帮忙；想写多少写多少，回车换行") {
+            field("负责的事项", hint: "\(bossName)按这个决定交不交给它，别的 bot 也按这个找它帮忙；想写多少写多少，回车换行") {
                 // 多行：随内容长高，不限行数
                 TextField("它负责什么、主人通常会怎么说、有什么要注意的", text: binding.brief, axis: .vertical)
                     .textFieldStyle(.plain)
@@ -243,22 +243,22 @@ struct CoordinatorDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("总管").font(.title3.bold())
+                Text(bossName).font(.title3.bold()).lineLimit(1).truncationMode(.tail).help(bossName)
                 Badge(text: "第一层", fg: Pal.blue, bg: Pal.blue.opacity(0.12))
                 if modified { Text("改过，和内置那份不同").font(.caption).foregroundStyle(.secondary) }
                 Spacer()
                 if modified { TwoClickButton(title: "恢复默认", confirm: "再点一次，改动不要了") { BotAdmin.restore(BotAdmin.coordinatorKey); load(); model.reload() } }
             }
-            Label("这里是总管自己的分派规则：按它把主人的话分给 bot（bot 自己的定义在左边各个 bot 里）。分派规则改坏了，所有 bot 都会分不到活或分错；拿不准就点「恢复默认」。",
+            Label("这里是\(bossName)自己的分派规则：按它把主人的话分给 bot（bot 自己的定义在左边各个 bot 里）。分派规则改坏了，所有 bot 都会分不到活或分错；拿不准就点「恢复默认」。",
                   systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(Pal.orange).font(.callout)
                 .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Pal.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
-            Text("改了就存，助手页签下一句话起用新说明（总管会换个新会话）；重装桌宠不会盖掉你的修改。{{HELPERS}} 会换成现在的 bot 名单，{{CLI}} 换成桌宠的命令行。")
+            Text("改了就存，助手页签下一句话起用新说明（\(bossName)会换个新会话）；重装桌宠不会盖掉你的修改。{{HELPERS}} 会换成现在的 bot 名单，{{CLI}} 换成桌宠的命令行。")
                 .font(.caption).foregroundStyle(.secondary)
             BossRuntimeLine()
             if loaded && !text.contains("{{HELPERS}}") {
-                Text("说明里没有 {{HELPERS}}：总管看不到 bot 名单，就不知道能分给谁").font(.caption).foregroundStyle(Pal.red)
+                Text("说明里没有 {{HELPERS}}：\(bossName)看不到 bot 名单，就不知道能分给谁").font(.caption).foregroundStyle(Pal.red)
             }
             TextEditor(text: Binding(get: { text }, set: { text = $0; save() }))
                 .font(.system(size: 12, design: .monospaced))
@@ -303,29 +303,30 @@ struct BotRuntimeFields<F: View>: View {
         _ = tools.tick
         let boss = AssistantStore.shared
         return VStack(alignment: .leading, spacing: 14) {
-            field("用哪个 AI", "默认跟着总管（总管在弹窗助手页签顶上切）") {
+            field("用哪个 AI", "默认跟着\(bossName)（在弹窗助手页签顶上切）") {
                 AnyView(Picker("", selection: Binding(get: { rt.ai ?? Self.followTag }, set: { v in
                     rt.ai = v == Self.followTag ? nil : v
                     rt.model = nil; manual = false; typed = ""
                     save()
                     if let b = rt.ai.flatMap({ AssistBackend(rawValue: $0) }) { cat.ensure(b) }
                 })) {
-                    Text("跟随总管（现在是 \(boss.backend.label) · \(cat.name(boss.backend, boss.model))）").tag(Self.followTag)
+                    Text("跟随\(bossName)（现在是 \(boss.backend.label) · \(cat.name(boss.backend, boss.model))）").tag(Self.followTag)
                     ForEach(AssistBackend.allCases, id: \.self) { b in
                         Text(b.label + (AssistRuntimes.unusableWhy(b.rawValue).map { "（现在用不了：\($0)）" } ?? "")).tag(b.rawValue)
                     }
                     if let ai = rt.ai, AssistBackend(rawValue: ai) == nil { Text(ai + "（桌宠已经不支持了）").tag(ai) }
                 }.labelsHidden().pickerStyle(.menu).frame(maxWidth: 360, alignment: .leading))
             }
-            field("模型", rt.ai == nil ? "跟着总管用的模型" : "「默认」就是这个 AI 自己的默认模型；列表是从它那里取来的，没有的可以手填") {
+            field("模型", rt.ai == nil ? "跟着\(bossName)用的模型" : "「默认」就是这个 AI 自己的默认模型；列表是从它那里取来的，没有的可以手填") {
                 AnyView(modelControl)
             }
             if let ai = rt.ai {
                 if let why = AssistRuntimes.unusableWhy(ai) {
-                    Label("\(AssistRuntimes.label(ai)) 现在用不了（\(why)）：派给它时会先用总管的，并在回复卡片上说一句", systemImage: "exclamationmark.triangle.fill")
+                    Label("\(AssistRuntimes.label(ai)) 现在用不了（\(why)）：派给它时会先用\(bossName)的，并在回复卡片上说一句", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("选的 AI 以后被关掉、卸掉或用不了时，这个 bot 会自动用总管的，并在它的回复卡片上说一句。")
+                    Text((ai == AssistBackend.build.rawValue ? "用灵基 Build 时，\(bossName)分派给它时会看 Build 有哪些智能体，按事情替它挑一个（或不指定），并写一句为什么。" : "")
+                         + "选的 AI 以后被关掉、卸掉或用不了时，这个 bot 会自动用\(bossName)的，并在它的回复卡片上说一句。")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -366,9 +367,9 @@ struct BotRuntimeFields<F: View>: View {
                 }
             }
         } else if rt.ai == nil {
-            Text("跟随总管").foregroundStyle(.secondary)
+            Text("跟随\(bossName)").foregroundStyle(.secondary)
         } else {
-            Text("跟随总管（选的 AI 桌宠已经不支持了）").foregroundStyle(.secondary)
+            Text("跟随\(bossName)（选的 AI 桌宠已经不支持了）").foregroundStyle(.secondary)
         }
     }
 
@@ -380,7 +381,7 @@ struct BossRuntimeLine: View {
     @ObservedObject var a = AssistantStore.shared
     @ObservedObject var cat = ModelCatalog.shared
     var body: some View {
-        Text("总管现在用 \(a.backend.label) · \(cat.name(a.backend, a.model))，在弹窗「助手」页签顶上的小胶囊里切换；每个 bot 默认跟着总管，也可以在左边选中它单独选。")
+        Text("\(bossName)现在用 \(a.backend.label) · \(cat.name(a.backend, a.model))，在弹窗「助手」页签顶上的小胶囊里切换；每个 bot 默认跟着\(bossName)，也可以在左边选中它单独选。")
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }

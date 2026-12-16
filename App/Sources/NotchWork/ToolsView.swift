@@ -330,14 +330,14 @@ struct YzjSelfRow: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 8) {
                 Image(systemName: "iphone").font(.caption).foregroundStyle(.secondary)
-                Text("手机上给自己发消息，交给总管").font(.caption)
+                Text("手机上给自己发消息，交给\(bossName)").font(.caption)
                 Spacer()
-                Toggle("给自己发消息交给总管", isOn: Binding(get: { on && toolOn }, set: { yzj.switchOn = $0 }))
+                Toggle("给自己发消息交给\(bossName)", isOn: Binding(get: { on && toolOn }, set: { yzj.switchOn = $0 }))
                     .toggleStyle(.switch).labelsHidden().controlSize(.small)
                     .disabled(!toolOn)
                     .help(toolOn ? "" : "先打开上面的云之家命令行")
             }
-            Text("在云之家里给自己发一句文字，总管照常处理（也会分给别的 bot），先回「收到」，做完把结果发回来；对话在「助手」页签里也看得到。桌宠自己发回的不算指令，图片和文件不管。")
+            Text("在云之家里给自己发一句文字，\(bossName)照常处理（也会分给别的 bot），先回「收到」，做完把结果发回来；对话在「助手」页签里也看得到。桌宠自己发回的不算指令，图片和文件不管。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if on && toolOn && !yzj.status.isEmpty {
                 Text(yzj.status).font(.caption).foregroundStyle(yzj.problem ? Pal.orange : .secondary)
@@ -347,6 +347,41 @@ struct YzjSelfRow: View {
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
                     Text(yzj.pulse(ctx.date)).font(.caption).foregroundStyle(.secondary)
                 }
+            }
+        }
+        .padding(.leading, 14)
+    }
+}
+
+/// 灵基 Build 那一行下面：能不能用、有几个智能体可选；不能用时写原因（没登录、本机 Build 没开……）
+struct BuildStatusRow: View {
+    var installed: Bool
+    var on: Bool
+    @ObservedObject var store = ToolsStore.shared
+    var body: some View {
+        let _ = store.tick
+        let h = BuildRuntime.health
+        VStack(alignment: .leading, spacing: 3) {
+            if !installed {
+                Text("装好 linky 命令行、登录后才能打开。").font(.caption).foregroundStyle(.secondary)
+            } else if on {
+                HStack(spacing: 8) {
+                    Image(systemName: "person.2.wave.2").font(.caption).foregroundStyle(.secondary)
+                    if store.buildChecking {
+                        ProgressView().controlSize(.mini)
+                        Text("正在看 Build 能不能用…").font(.caption).foregroundStyle(.secondary)
+                    } else if let h, h.state == .unusable {
+                        Text("现在用不了：" + h.reason).font(.caption).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    } else if let h, h.state == .ok {
+                        Text("能用：" + h.reason).font(.caption).foregroundStyle(Pal.green)
+                    } else {
+                        Text("还没检测过").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("重新检测") { store.checkBuild(force: true) }.controlSize(.small).disabled(store.buildChecking)
+                }
+                Text("\(bossName)分派时先看 Build 有哪些智能体，按事情挑一个（或不指定、用第一个）；Build 的对话不能选智能体团队，团队只在工作项的一键执行里用。没登录或检测出用不了时，助手里选不到它。")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.leading, 14)

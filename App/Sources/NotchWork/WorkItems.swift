@@ -367,7 +367,7 @@ final class WorkItemStore: ObservableObject {
 
     // MARK: 交给工作项 bot（走「助手」现在用的底层）
     private func judge(_ facts: [[String: Any]]) async -> (verdicts: [String: WorkItemJudgement], error: String?, backend: String, sessions: Int) {
-        let pick = AssistBackend.available.contains(AssistantStore.shared.backend) ? AssistantStore.shared.backend : AssistBackend.available.first
+        let pick = AssistBackend.acpAvailable.contains(AssistantStore.shared.backend) ? AssistantStore.shared.backend : AssistBackend.acpAvailable.first
         guard let b = pick else { return ([:], "没有能用的 AI 底层（Kiro / 灵基）：到「设置 → 外部工具」装好并打开", "", 0) }
         let spec = AssistFiles.load("issue")
         let sys = WorkItemJudge.system(spec)

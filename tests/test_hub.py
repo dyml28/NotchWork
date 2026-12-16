@@ -10,6 +10,7 @@
       python3 tests/test_hub.py --e2e kiro|lingee   再用真实底层跑「助手」页签的两句话（只读一句、写一句）
       python3 tests/test_hub.py --chain kiro|lingee 用真实底层跑一次 bot 叫 bot（对话 bot 叫备忘 bot）
       python3 tests/test_hub.py --runtime kiro|lingee  总管和 bot 各用各的 AI / 模型：总管用这个底层的指定模型，对话 bot 单独用另一个 AI，备忘 bot 选了用不了的退回总管
+      python3 tests/test_hub.py --build            真实灵基 Build（只读）：bot 用 Build、总管挑智能体；总管自己用 Build 不指定智能体
       python3 tests/test_hub.py --yzj kiro|lingee   假的云之家 + 真实总管：自己发给自己的一句话交给总管、结果发回、不把发回的当指令
 跑命令行测试时也会跑「助手」的无 AI 检查（NOTCH_ASSIST_TEST=unit：bot 名单读取、调用链、授权），
 和「工作项」页签的无 AI 检查（NOTCH_WORKITEMS_TEST=unit，演示数据，不连 Linky），
@@ -372,6 +373,30 @@ def runtime(backend):
     return home
 
 
+def build():
+    """真实灵基 Build（只读问题）：① 总管用 Kiro、备忘 bot 选 Build，总管替它挑 Build 智能体并写理由；② 总管自己用 Build（不指定智能体 = 第一个已装的）直接回答"""
+    out_all = ""
+    for boss, botrt, prompt in [("kiro", "note=build", "列出我最近 3 条备忘的开头一句（只看，不要改任何东西）"),
+                                ("build", "", "用一句话介绍你自己")]:
+        home, cl = make_home()
+        e = env_for(home, cl)
+        e["NOTCH_ASSIST_TEST"] = boss
+        e["NOTCH_ASSIST_BOTRT"] = botrt
+        e["NOTCH_ASSIST_PROMPTS"] = prompt
+        e["NOTCH_ASSIST_SNAP"] = home
+        print("\n[助手 · 总管 %s · %s] 测试目录 %s" % (boss, botrt or "bot 跟随总管", home))
+        r = subprocess.run([EXE], env=e, capture_output=True, text=True, timeout=1800)
+        print(r.stdout[-6000:])
+        out_all += r.stdout
+        if boss == "kiro":
+            check("Build：备忘 bot 在 Build 上做完", "bot[note] done 用 build" in r.stdout, r.stdout[-800:])
+            check("Build：总管替它挑了智能体并写了理由", "Build 智能体：" in r.stdout and "理由：" in r.stdout, r.stdout[-800:])
+        else:
+            check("Build：总管自己用 Build 直接回答（用默认智能体）", "〔build · 默认 · 智能体" in r.stdout and "出错" not in r.stdout, r.stdout[-800:])
+        shutil.rmtree(home, ignore_errors=True)
+    return out_all
+
+
 def main():
     keep = "--keep" in sys.argv
     if "--e2e" in sys.argv:
@@ -381,6 +406,8 @@ def main():
         chain(sys.argv[sys.argv.index("--chain") + 1])
     elif "--runtime" in sys.argv:
         runtime(sys.argv[sys.argv.index("--runtime") + 1])
+    elif "--build" in sys.argv:
+        build()
     elif "--yzj" in sys.argv:
         yzj(sys.argv[sys.argv.index("--yzj") + 1])
     else:

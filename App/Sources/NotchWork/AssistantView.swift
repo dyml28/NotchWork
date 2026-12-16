@@ -30,7 +30,7 @@ struct AssistantTab: View {
             HStack(spacing: 8) {
                 if !shown.isEmpty {
                     RuntimePill(open: $picking).disabled(a.busy).opacity(a.busy ? 0.5 : 1)
-                        .help(a.busy ? "这一轮跑完才能换" : "总管用哪个 AI、哪个模型；会记住。bot 默认跟着总管，也能在客户端「助手」里给每个 bot 单独选")
+                        .help(a.busy ? "这一轮跑完才能换" : "\(bossName)用哪个 AI、哪个模型；会记住。bot 默认跟着\(bossName)，也能在客户端「助手」里给每个 bot 单独选")
                 }
                 if a.busy || !a.statusText.isEmpty {
                     HStack(spacing: 6) {
@@ -50,8 +50,8 @@ struct AssistantTab: View {
             }
             if shown.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(AssistBackend.allCases.contains { $0.runtime.switchedOff }
-                         ? "能用在这里的 AI（Kiro、灵基）在设置里关掉了。到设置 → 外部工具打开开关，这里马上就能用。"
+                    Text(AssistBackend.allCases.contains { $0.switchedOff }
+                         ? "能用在这里的 AI（Kiro、灵基、灵基 Build）在设置里关掉了。到设置 → 外部工具打开开关，这里马上就能用。"
                          : "本机还没有能用在这里的 AI（没装，或装了但没登录、模型不可用）。到设置里一键安装或看原因，弄好后这里马上就能用。")
                         .font(.system(size: FS.body)).foregroundStyle(asstOrange).fixedSize(horizontal: false, vertical: true)
                     Button { model.set(false); OpenSettings.post() } label: {
@@ -122,7 +122,7 @@ struct AsstEmpty: View {
     let samples = ["我有几条待测？", "记一条备忘：周五前交周报", "哪些对话在等我？", "现在有哪些 AI 在跑？", "有哪些动作可以用？"]
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("在这里一句话交代事情：总管判断归谁，交给负责的 bot 去做；bot 之间也能互相叫，做完在这里汇报。改东西不用你确认，判断不了才会问你。")
+            Text("在这里一句话交代事情：\(bossName)判断归谁，交给负责的 bot 去做；bot 之间也能互相叫，做完在这里汇报。改东西不用你确认，判断不了才会问你。")
                 .font(.system(size: FS.body)).foregroundStyle(Color(white: 0.7)).fixedSize(horizontal: false, vertical: true)
             FlowChips(items: samples, pick: pick)
         }.padding(12).background(Color(red: 0.10, green: 0.10, blue: 0.11), in: RoundedRectangle(cornerRadius: 10))
@@ -154,8 +154,8 @@ struct AsstRow: View {
     var m: AsstMsg
     /// 总管 · Kiro · 模型（选了模型才写模型）
     static func bossTitle(_ m: AsstMsg) -> String {
-        guard let b = m.backend.flatMap({ AssistBackend(rawValue: $0) }) else { return "总管" }
-        return "总管 · " + b.label + (m.model.map { " · " + ModelCatalog.shared.name(b, $0) } ?? "")
+        guard let b = m.backend.flatMap({ AssistBackend(rawValue: $0) }) else { return bossName }
+        return bossName + " · " + b.label + (m.model.map { " · " + ModelCatalog.shared.name(b, $0) } ?? "") + (m.agent.map { " · " + $0 } ?? "")
     }
     var body: some View {
         switch m.role {
@@ -177,6 +177,7 @@ struct AsstRow: View {
                     Image(systemName: "sparkles").font(.system(size: FS.iconSmall)).foregroundStyle(asstPurple)
                     Text(Self.bossTitle(m))
                         .font(.system(size: FS.small, weight: .semibold)).foregroundStyle(Color(white: 0.6))
+                        .lineLimit(1).truncationMode(.tail).help(Self.bossTitle(m))
                 }
                 Text(m.text.isEmpty ? "…" : asstMarkdown(m.text))
                     .font(.system(size: FS.body)).foregroundStyle(Color(white: 0.92)).textSelection(.enabled)
@@ -229,6 +230,12 @@ struct AsstHelperCard: View {
                 Label(n, systemImage: "arrow.uturn.backward.circle").font(.system(size: FS.small)).foregroundStyle(asstOrange)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            // 在灵基 Build 上跑的：总管挑了哪个 Build 智能体、为什么
+            if let ag = m.agent, !ag.isEmpty {
+                Label("Build 智能体：" + ag + (m.why.map { $0.isEmpty ? "" : " · " + $0 } ?? ""), systemImage: "person.2.wave.2")
+                    .font(.system(size: FS.small)).foregroundStyle(Color(red: 0.62, green: 0.54, blue: 1))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let t = m.task, !t.isEmpty {
                 Text("任务：" + t).font(.system(size: FS.small)).foregroundStyle(Color(white: 0.55)).fixedSize(horizontal: false, vertical: true)
             }
@@ -238,6 +245,8 @@ struct AsstHelperCard: View {
                 }.padding(8).background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: 8))
             } else if m.status == "running", let last = calls.last {
                 Text("正在跑：" + Self.short(last.command)).font(.system(size: FS.small, design: .monospaced)).foregroundStyle(Color(white: 0.5)).lineLimit(1)
+            } else if m.status == "running", m.backend == AssistBackend.build.rawValue {
+                Text("在本机 Build 里做，中间过程在灵基客户端里看得到，做完把结果交回这里").font(.system(size: FS.small)).foregroundStyle(Color(white: 0.5)).fixedSize(horizontal: false, vertical: true)
             }
             if !kids.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -399,6 +408,10 @@ struct RuntimeMenu: View {
             } else if opts.isEmpty {
                 Text("没取到 \(b.label) 的模型列表" + (cat.error(b).map { "（\($0)）" } ?? "") + "，可以在下面手填")
                     .font(.system(size: FS.small)).foregroundStyle(asstOrange).fixedSize(horizontal: false, vertical: true)
+            }
+            if b == .build {
+                Text("灵基 Build 每句话是一次新对话（带上最近几轮），\(bossName)用 Build 第一个智能体；给 bot 挑智能体也是\(bossName)定。")
+                    .font(.system(size: FS.small)).foregroundStyle(Color(white: 0.55)).fixedSize(horizontal: false, vertical: true)
             }
             TextField("手填模型名，回车用上", text: $typed)
                 .textFieldStyle(.plain).font(.system(size: FS.small))

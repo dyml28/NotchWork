@@ -58,6 +58,9 @@ struct AsstMsg: Codable, Identifiable, Hashable {
     var thread: String? = nil
     /// 主人的话：是接着这个对话聊的后续一轮
     var followUp: Bool? = nil
+    /// 用灵基 Build 跑的：用了哪个 Build 智能体（名字），总管为什么选它（一句话）
+    var agent: String? = nil
+    var why: String? = nil
 }
 
 /// 一个 bot 的定义（来自 assistant/helpers/<内部编号>.md）。名单不写死：文件夹里放一个文件就多一个 bot。
@@ -221,7 +224,7 @@ enum AssistFiles {
 
     static func coordinator() -> String? {
         guard let t = try? String(contentsOfFile: BotAdmin.effectivePath(BotAdmin.coordinatorKey), encoding: .utf8) else { return nil }
-        return fill(t.replacingOccurrences(of: "{{HELPERS}}", with: roster())) + MemoryPrompt.boss(MainActor.assumeIsolated { Store.shared.data })
+        return fill(BotAdmin.renameBoss(t).replacingOccurrences(of: "{{HELPERS}}", with: roster())) + MemoryPrompt.boss(MainActor.assumeIsolated { Store.shared.data })
     }
 
     /// bot 的提示：桌宠统一拼出来 = 通用规则 + 负责的事项 + 勾选能力的用法 + 怎么叫别的 bot（公共说明） + 补充。
@@ -233,7 +236,7 @@ enum AssistFiles {
             : "你只能用自己能力里的命令：" + h.caps.map { "\(cli) \($0) …" }.joined(separator: "、") + "（用法见下面「你的能力」）。"
         let callers = chain.dropLast().map { name($0) }
         var out = """
-        【桌宠助手 · \(h.name)】你是桌宠「个人工作台」「助手」页签里的一个 bot：\(h.name)。\(callers.isEmpty ? "总管把主人一句话里归你的那部分交给了你。" : "这个任务是 \(callers.joined(separator: " → ")) 交给你的。")
+        【桌宠助手 · \(h.name)】你是桌宠「个人工作台」「助手」页签里的一个 bot：\(h.name)。\(callers.isEmpty ? "\(bossName)把主人一句话里归你的那部分交给了你。" : "这个任务是 \(callers.joined(separator: " → ")) 交给你的。")
         你负责的事：
         \(h.brief.isEmpty ? "（没写）" : fill(h.brief))
 
@@ -519,7 +522,7 @@ final class AssistantStore: ObservableObject {
         let after = messages[(i + 1)...]
         if let b = after.last(where: { $0.role == .boss && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { return (true, b.text) }
         if let e = after.last(where: { $0.role == .error }) { return (false, e.text) }
-        return (false, "总管没有回答")
+        return (false, "\(bossName)没有回答")
     }
 
     func stop() {
@@ -527,6 +530,7 @@ final class AssistantStore: ObservableObject {
         stopped = true
         phase = "正在停止…"
         for (s, c) in active { c.cancel(s) }
+        for c in buildCancels.values { c.stop() }
         for (id, w) in permWait { w.resume(returning: false); edit(id) { $0.status = "rejected" } }
         permWait = [:]
     }
@@ -551,8 +555,9 @@ final class AssistantStore: ObservableObject {
 
     private func turn(_ text: String, note: String = "", thread: String? = nil) async {
         let b = backend
+        if b == .build { await turnBuild(text, note: note, thread: thread); return }
         do {
-            guard let sys = AssistFiles.coordinator() else { throw ACPError(message: "缺少总管说明文件 assistant/helpers/coordinator.md，重新跑一次 install.sh") }
+            guard let sys = AssistFiles.coordinator() else { throw ACPError(message: "缺少\(bossName)的说明文件 assistant/helpers/coordinator.md，重新跑一次 install.sh") }
             phase = "正在连 \(b.label)…"
             let c = try await connection(b)
             // 主人在客户端改了总管的说明：总管换个新会话，用上新说明
@@ -585,7 +590,7 @@ final class AssistantStore: ObservableObject {
             }
             // 总管的模型：主人在胶囊里换了，就在这个会话上切（不用重开）
             let bm = model
-            if let warn = await applyModel(c, bs.session, bm) { append(AsstMsg(role: .error, text: "总管" + warn + "，这次用了 \(b.label) 自己的默认模型")) }
+            if let warn = await applyModel(c, bs.session, bm) { append(AsstMsg(role: .error, text: bossName + warn + "，这次用了 \(b.label) 自己的默认模型")) }
             var prompt = ""
             let roster = AssistFiles.roster()
             if !bs.primed { prompt += sys + "\n\n" }
@@ -596,39 +601,114 @@ final class AssistantStore: ObservableObject {
                 let rc = recap(thread: thread)
                 if !rc.isEmpty { prompt += "（之前在这个页签里的对话，供参考）\n" + rc + "\n\n" }
             }
-            prompt += note + "主人说：" + text
-            phase = "总管在判断归谁…"
+            prompt += await buildBossNote() + note + "主人说：" + text
+            phase = "\(bossName)在判断归谁…"
             bossCapture = ""; bossVisible = nil
             active[bs.session] = c
             defer { active[bs.session] = nil }
             _ = try await c.prompt(bs.session, prompt, timeout: 240)
             if stopped { append(AsstMsg(role: .error, text: "已停止")); return }
-            switch Self.parsePlan(bossCapture) {
-            case .reply(let r): append(AsstMsg(role: .boss, text: r, backend: b.rawValue, model: bm))
-            case .ask(let q): append(AsstMsg(role: .boss, text: q, backend: b.rawValue, model: bm))
-            case .tasks(let ts):
-                phase = "总管把活分给了 " + ts.map { AssistFiles.name($0.helper) }.joined(separator: "、")
-                let results = await runHelpers(ts)
-                // bot 叫出去还没做完的（叫了没等），等它们做完再汇报
-                await Hub.wait(AssistChain.timeout) { !self.messages.contains { $0.role == .helper && $0.status == "running" } }
-                if stopped { append(AsstMsg(role: .error, text: "已停止")); return }
-                phase = "总管在汇报…"
-                let mid = append(AsstMsg(role: .boss, text: "", backend: b.rawValue, model: bm))
-                bossVisible = mid
-                var p2 = "【bot 结果】\n"
-                for r in results {
-                    p2 += "- \(r.name)（任务：\(r.task)）\(r.ok ? "" : "【没跑成】")：\(r.text)\n"
-                    p2 += nestedReport(r.msg, indent: "  ")
-                }
-                p2 += "\n请直接用中文向主人汇报：先说结论，几句话说清做了什么、结果如何；bot 叫过别的 bot 的，把它们做的事也一并说清；bot 说需要主人确认的，把问题转述给主人。不要输出 JSON，不要运行任何命令。"
+            try await handlePlan(Self.parsePlan(bossCapture), b, bm) { p2, mid in
+                self.bossVisible = mid
                 _ = try await c.prompt(bs.session, p2, timeout: 240)
-                bossVisible = nil
-                if let i = idx(mid), messages[i].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    edit(mid) { $0.text = results.map { "\($0.name)：\($0.text)" }.joined(separator: "\n") }
-                }
+                self.bossVisible = nil
             }
         } catch {
             bossVisible = nil
+            append(AsstMsg(role: .error, text: (error as? ACPError)?.message ?? error.localizedDescription))
+        }
+    }
+
+    /// 总管的回答（分派 JSON / 直接回答 / 要问）落到对话里；分派了就跑 bot，再让总管汇报（report 把汇报写进 mid 那条消息）
+    private func handlePlan(_ plan: Plan, _ b: AssistBackend, _ bm: String?, agent: String? = nil,
+                            report: (_ prompt: String, _ mid: String) async throws -> Void) async throws {
+        switch plan {
+        case .reply(let r): append(AsstMsg(role: .boss, text: r, backend: b.rawValue, model: bm, agent: agent))
+        case .ask(let q): append(AsstMsg(role: .boss, text: q, backend: b.rawValue, model: bm, agent: agent))
+        case .tasks(let ts):
+            phase = "\(bossName)把活分给了 " + ts.map { AssistFiles.name($0.helper) }.joined(separator: "、")
+            let results = await runHelpers(ts)
+            // bot 叫出去还没做完的（叫了没等），等它们做完再汇报
+            await Hub.wait(AssistChain.timeout) { !self.messages.contains { $0.role == .helper && $0.status == "running" } }
+            if stopped { append(AsstMsg(role: .error, text: "已停止")); return }
+            phase = "\(bossName)在汇报…"
+            let mid = append(AsstMsg(role: .boss, text: "", backend: b.rawValue, model: bm, agent: agent))
+            var p2 = "【bot 结果】\n"
+            for r in results {
+                p2 += "- \(r.name)（任务：\(r.task)）\(r.ok ? "" : "【没跑成】")：\(r.text)\n"
+                p2 += nestedReport(r.msg, indent: "  ")
+            }
+            p2 += "\n请直接用中文向主人汇报：先说结论，几句话说清做了什么、结果如何；bot 叫过别的 bot 的，把它们做的事也一并说清；bot 说需要主人确认的，把问题转述给主人。不要输出 JSON，不要运行任何命令。"
+            do { try await report(p2, mid) } catch {
+                // 汇报这一步没成：把 bot 的结果直接列出来，再说原因
+                if let i = idx(mid), messages[i].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    edit(mid) { $0.text = results.map { "\($0.name)：\($0.text)" }.joined(separator: "\n") }
+                }
+                throw error
+            }
+            if let i = idx(mid), messages[i].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                edit(mid) { $0.text = results.map { "\($0.name)：\($0.text)" }.joined(separator: "\n") }
+            }
+        }
+    }
+
+    // MARK: 灵基 Build
+
+    /// 正在跑的 Build 对话（主人点「停止」时一起叫停）
+    private var buildCancels: [String: BuildCancel] = [:]
+
+    /// 有 bot 这一轮在 Build 上跑：查一次 Build 能选的智能体（10 分钟内用缓存），拼成给总管的说明；没有就是空
+    private func buildBossNote() async -> String {
+        let bots = AssistFiles.all.filter { pick($0.key).backend == .build }.map { (key: $0.key, name: $0.name) }
+        guard !bots.isEmpty else { return "" }
+        let keep = phase
+        phase = "正在查灵基 Build 有哪些智能体…"
+        defer { phase = keep }
+        guard case .success(let o) = await BuildRuntime.options() else { return "" }
+        return BuildRuntime.bossNote(bots: bots, options: o)
+    }
+
+    /// 跑一次 Build 对话（登记好「停止」）
+    private func buildChat(_ message: String, context: String?, agent: String, model: String?, sandbox: String?, timeout: TimeInterval) async -> Result<BuildRuntime.Reply, BuildFail> {
+        let id = UUID().uuidString
+        let cc = BuildCancel()
+        buildCancels[id] = cc
+        defer { buildCancels[id] = nil }
+        if stopped { cc.stop() }
+        return await BuildRuntime.chat(message: message, context: context, agent: agent, model: model, sandbox: sandbox, timeout: timeout, cancel: cc)
+    }
+
+    /// 总管用灵基 Build：每一轮是 Build 里的一次新对话（Build 不能接着某个会话说），说明和最近几轮对话作为补充上下文带上。
+    /// 总管自己用 Build 的默认智能体（第一个已装的）；只读权限，它只回 JSON 或汇报，不跑命令
+    private func turnBuild(_ text: String, note: String, thread: String?) async {
+        let b = AssistBackend.build
+        let bm = model
+        do {
+            guard let sys = AssistFiles.coordinator() else { throw ACPError(message: "缺少\(bossName)的说明文件 assistant/helpers/coordinator.md，重新跑一次 install.sh") }
+            phase = "正在查灵基 Build 有哪些智能体…"
+            let opts: BuildOptions
+            switch await BuildRuntime.options() {
+            case .success(let o): opts = o
+            case .failure(let f): throw ACPError(message: "灵基 Build 用不了：" + f.message)
+            }
+            guard let ag = opts.fallback else { throw ACPError(message: "灵基 Build 用不了：" + (opts.agentProblem ?? "没有可用的智能体")) }
+            let rc = recap(thread: thread)
+            let ctx = sys + (rc.isEmpty ? "" : "\n\n（灵基 Build 每一轮是新会话，下面是之前在这个页签里的对话，供参考）\n" + rc)
+            let msg = await buildBossNote() + note + "主人说：" + text
+            phase = "\(bossName)在判断归谁…"
+            let r1 = await buildChat(msg, context: ctx, agent: ag.id, model: bm, sandbox: "read-only", timeout: 300)
+            if stopped { append(AsstMsg(role: .error, text: "已停止")); return }
+            let first: BuildRuntime.Reply
+            switch r1 { case .success(let r): first = r; case .failure(let f): throw ACPError(message: "灵基 Build：" + f.message) }
+            try await handlePlan(Self.parsePlan(first.text), b, bm, agent: ag.name) { p2, mid in
+                let ctx2 = ctx + "\n\n（这一轮主人说：「\(text)」。你已经按上面的规则把活分给了 bot，下面是它们交回的结果）"
+                let r2 = await self.buildChat(p2, context: ctx2, agent: ag.id, model: bm, sandbox: "read-only", timeout: 300)
+                switch r2 {
+                case .success(let r): self.edit(mid) { $0.text = r.text }
+                case .failure(let f): throw ACPError(message: "\(bossName)汇报时灵基 Build 出错：" + f.message)
+                }
+            }
+        } catch {
             append(AsstMsg(role: .error, text: (error as? ACPError)?.message ?? error.localizedDescription))
         }
     }
@@ -641,7 +721,7 @@ final class AssistantStore: ObservableObject {
     /// thread 不为空时只带这个对话的（云之家的新任务就是从头开始）
     private func recap(thread: String? = nil) -> String {
         let l = messages.dropLast().filter { ($0.role == .user || $0.role == .boss) && (thread == nil ? $0.thread == nil : $0.thread == thread) }.suffix(12)
-        return l.map { ($0.role == .user ? "主人：" : "总管：") + String($0.text.prefix(300)) }.joined(separator: "\n")
+        return l.map { ($0.role == .user ? "主人：" : bossName + "：") + String($0.text.prefix(300)) }.joined(separator: "\n")
     }
 
     /// 某张 bot 卡叫过的 bot（一层层往下）写成给总管看的几行
@@ -655,7 +735,8 @@ final class AssistantStore: ObservableObject {
     }
 
     enum Plan: Equatable { case tasks([PlanTask]), reply(String), ask(String) }
-    struct PlanTask: Equatable { var helper: String; var task: String }
+    /// agent / why：这个 bot 在灵基 Build 上跑时，总管挑的 Build 智能体（空 = 不指定）和一句理由
+    struct PlanTask: Equatable { var helper: String; var task: String; var agent: String? = nil; var why: String? = nil }
 
     /// 从总管的回答里取出 JSON；取不出来就当作直接回答。known 是现有的 bot 键
     static func parsePlan(_ text: String, known: [String] = AssistFiles.keys) -> Plan {
@@ -665,14 +746,16 @@ final class AssistantStore: ObservableObject {
             if let ts = j["tasks"] as? [[String: Any]] {
                 let l = ts.compactMap { x -> PlanTask? in
                     guard let h = (x["bot"] as? String) ?? (x["helper"] as? String), known.contains(h) else { return nil }
-                    return PlanTask(helper: h, task: (x["task"] as? String) ?? "")
+                    let ag = ((x["agent"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let why = ((x["why"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    return PlanTask(helper: h, task: (x["task"] as? String) ?? "", agent: ag.isEmpty ? nil : ag, why: why.isEmpty ? nil : why)
                 }
                 if !l.isEmpty { return .tasks(l) }
             }
             if let q = j["ask"] as? String, !q.isEmpty { return .ask(q) }
             if let r = j["reply"] as? String, !r.isEmpty { return .reply(r) }
         }
-        return .reply(t.isEmpty ? "（总管没有回答）" : t)
+        return .reply(t.isEmpty ? "（\(bossName)没有回答）" : t)
     }
 
     struct HelperResult { var name: String; var task: String; var text: String; var ok: Bool; var msg: String = "" }
@@ -713,6 +796,7 @@ final class AssistantStore: ObservableObject {
         }
         // 用它自己选的 AI 和模型；选的用不了（关掉、没装、检测出不可用、连不上）就退回总管用的，卡片上说一句
         var p = pick(t.helper)
+        if p.backend == .build { return await runBuildHelper(t, mid, chain: chain, spec: spec, pick: p) }
         let c: ACPConn
         do {
             c = try await connection(p.backend)
@@ -720,6 +804,7 @@ final class AssistantStore: ObservableObject {
             let why = (error as? ACPError)?.message ?? error.localizedDescription
             p = AssistRuntimes.Pick(backend: backend, model: model, own: false,
                                     note: AssistRuntimes.fallbackNote(p.backend.label, why: why, boss: backend, bossModel: model) { ModelCatalog.shared.name($0, $1) })
+            if backend == .build { return await runBuildHelper(t, mid, chain: chain, spec: spec, pick: p) }
             do { c = try await connection(backend) } catch {
                 let m = (error as? ACPError)?.message ?? error.localizedDescription
                 let note = p.note
@@ -763,6 +848,49 @@ final class AssistantStore: ObservableObject {
             let st = stopped ? "stopped" : "failed"
             edit(mid) { $0.status = st; $0.text = stopped ? "已停止" : m }
             return HelperResult(name: name, task: t.task, text: stopped ? "已停止" : m, ok: false, msg: mid)
+        }
+    }
+
+    // MARK: bot 之间互相叫（notchctl bot ask / bot wait 走到这里）
+
+    /// bot 在灵基 Build 上跑：用总管挑的智能体（没挑、挑的不在名单里、被别的 bot 叫来的用 Build 的默认智能体），
+    /// bot 的说明作为补充上下文，任务作为消息，发起一次 Build 对话，等回复。Build 里看不到中间调了哪些命令
+    private func runBuildHelper(_ t: PlanTask, _ mid: String, chain: [String], spec: HelperSpec, pick p: AssistRuntimes.Pick) async -> HelperResult {
+        let name = AssistFiles.name(t.helper)
+        edit(mid) { $0.backend = AssistBackend.build.rawValue; $0.model = p.model; $0.own = p.own ? true : nil; $0.note = p.note }
+        func fail(_ m: String) -> HelperResult {
+            let st = stopped ? "stopped" : "failed"
+            edit(mid) { $0.status = st; $0.text = self.stopped ? "已停止" : m }
+            return HelperResult(name: name, task: t.task, text: stopped ? "已停止" : m, ok: false, msg: mid)
+        }
+        let opts: BuildOptions
+        switch await BuildRuntime.options() {
+        case .success(let o): opts = o
+        case .failure(let f): return fail("灵基 Build 用不了：" + f.message)
+        }
+        let chosen = opts.agent(t.agent)
+        guard let ag = chosen ?? opts.fallback else { return fail("灵基 Build 用不了：" + (opts.agentProblem ?? "没有可用的智能体")) }
+        var why = t.why
+        if chosen == nil {
+            if let a = t.agent { why = "\(bossName)选的「\(a)」不在 Build 的名单里，用了默认的" }
+            else if chain.count > 1 { why = "被别的 bot 叫来，用 Build 默认的智能体" }
+        }
+        let shown = ag.name + (chosen == nil ? "（默认）" : "")
+        edit(mid) { $0.agent = shown; $0.why = why }
+        let token = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16)).lowercased()
+        let sys = AssistFiles.helperSystem(spec, token: token, chain: chain)
+        let limit: TimeInterval = chain.count > 1 ? AssistChain.timeout : 900
+        nodes[token] = ChainNode(session: "build-" + token, key: t.helper, chain: chain, msg: mid)
+        defer { nodes[token] = nil }
+        if stopped { return fail("已停止") }
+        let r = await buildChat("任务：" + t.task, context: sys, agent: ag.id, model: p.model, sandbox: nil, timeout: limit)
+        switch r {
+        case .failure(let f): return fail("灵基 Build：" + f.message)
+        case .success(let rep):
+            if stopped { return fail("已停止") }
+            let text = rep.text
+            edit(mid) { $0.status = "done"; $0.text = text.isEmpty ? "（没有交回结果）" : text }
+            return HelperResult(name: name, task: t.task, text: text.isEmpty ? "没有交回结果" : text, ok: true, msg: mid)
         }
     }
 
@@ -870,7 +998,7 @@ final class AssistantStore: ObservableObject {
         case .ask: break
         }
         if stopped { return rejectId }
-        let who = helperKey.map(AssistFiles.name) ?? "总管"
+        let who = helperKey.map(AssistFiles.name) ?? bossName
         let pid = append(AsstMsg(role: .perm, text: who + "想做一件需要你确认的事", helper: helperKey, status: "pending",
                                  command: cmd.isEmpty ? r.title : cmd, reason: r.reason, backend: backend.rawValue))
         let ok: Bool

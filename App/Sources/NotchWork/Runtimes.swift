@@ -17,6 +17,8 @@ enum ToolFinder {
     private static var only = false
 
     static func setTestDirs(_ d: [String], only o: Bool = false) { lock.lock(); extra = d; only = o; cache = [:]; misses = []; lock.unlock() }
+    /// 测试时只找给定的目录（别处的兜底位置也别看）
+    static var isolated: Bool { lock.lock(); defer { lock.unlock() }; return only }
 
     /// 常见的安装目录（顺序就是优先级）
     static var commonDirs: [String] {
