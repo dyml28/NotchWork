@@ -68,7 +68,7 @@ struct BotsView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .onAppear { m.reload(); if let k = initial { m.selected = k } }
+        .onAppear { if let k = initial { m.selected = k } }   // 刚建好的 BotAdminModel 已经读过一遍，不再重复读
     }
 
     func row(_ e: BotAdmin.Entry) -> some View {
@@ -123,7 +123,7 @@ struct BrokenDetail: View {
                     TwoClickButton(title: "删除", confirm: "再点一次删除") { try? BotAdmin.delete(entry.key); model.reload() }
                 }
             }
-        }.padding(18)
+        }.padding(UI.pad)
     }
 }
 
@@ -142,7 +142,7 @@ struct BotDetail: View {
             if let _ = doc {
                 form
             } else {
-                Label(loadError.isEmpty ? "读取中…" : loadError, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Pal.orange).padding(18)
+                Label(loadError.isEmpty ? "读取中…" : loadError, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Pal.orange).padding(UI.pad)
             }
         }
         .onAppear(perform: load)
@@ -199,7 +199,7 @@ struct BotDetail: View {
             BotRuntimeFields(key: key, field: field)
             if !saveError.isEmpty { err(saveError) }
         }
-        .padding(18)
+        .padding(UI.pad)
     }
 
     func field<C: View>(_ title: String, hint: String, @ViewBuilder _ c: () -> C) -> some View {
@@ -267,7 +267,7 @@ struct CoordinatorDetail: View {
                 .disabled(!loaded)
             if !error.isEmpty { Text(error).font(.caption).foregroundStyle(Pal.red) }
         }
-        .padding(18)
+        .padding(UI.pad)
         .onAppear(perform: load)
     }
 

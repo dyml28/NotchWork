@@ -1,76 +1,6 @@
 import SwiftUI
 
-enum Page: String, CaseIterable, Identifiable {
-    case today = "今天", items = "需求事项", work = "工作", all = "全部对话", done = "已结束", notes = "备忘", actions = "动作追问", memory = "记忆", bots = "助手", settings = "设置"
-    var id: String { rawValue }
-    var icon: String {
-        switch self {
-        case .today: "sun.max"; case .items: "checklist"; case .work: "square.stack.3d.up"; case .all: "bubble.left.and.bubble.right"
-        case .done: "checkmark.circle"; case .notes: "note.text"; case .actions: "play.rectangle.on.rectangle"; case .memory: "brain"; case .bots: "person.2"; case .settings: "gearshape"
-        }
-    }
-}
-
-@MainActor
-final class ClientNav: ObservableObject {
-    @Published var page: Page = .today
-    @Published var work: String? = nil
-    @Published var whoFilter = ""   // "", me, ai, stale
-    /// 「动作追问」页里正在看的那次执行
-    @Published var actionRun: String? = nil
-}
-
-struct ClientRoot: View {
-    @ObservedObject var store = Store.shared
-    @ObservedObject var nav: ClientNav
-
-    var body: some View {
-        NavigationSplitView {
-            List(selection: Binding(get: { nav.page }, set: { if let p = $0 { nav.page = p } })) {
-                ForEach(Page.allCases) { p in
-                    HStack {
-                        Label(p.rawValue, systemImage: p.icon)
-                        Spacer()
-                        if let n = count(p) { Text("\(n)").font(.caption).foregroundStyle(.secondary) }
-                    }.tag(p)
-                }
-            }
-            .navigationSplitViewColumnWidth(170)
-        } detail: {
-            Group {
-                switch nav.page {
-                case .today: TodayView(nav: nav)
-                case .work: WorksView(nav: nav)
-                case .all: AllView(nav: nav)
-                case .done: DoneView()
-                case .notes: NotesView()
-                case .actions: ActionChatPage(nav: nav)
-                case .items: ItemsView()
-                case .memory: MemoryView()
-                case .bots: BotsView()
-                case .settings: SettingsView()
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .navigationTitle(nav.page.rawValue)
-        }
-        .environmentObject(store)
-        .frame(minWidth: 860, minHeight: 560)
-    }
-
-    func count(_ p: Page) -> Int? {
-        switch p {
-        case .work: Set(store.open.map { $0.work }).count
-        case .all: store.open.count
-        case .done: store.done.count
-        case .notes: store.notes.count
-        case .actions: ActionStore.shared.openChats.count
-        case .items: store.items(.test).count
-        case .memory: store.memories.count
-        default: nil
-        }
-    }
-}
+// 客户端各页面。菜单、页面框架和样式在 ClientShell.swift
 
 // MARK: 通用行
 struct ConvCard<Ops: View>: View {
@@ -79,39 +9,47 @@ struct ConvCard<Ops: View>: View {
     var showWork = false
     @ViewBuilder var ops: () -> Ops
     var body: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
-                if showWork { Text(c.work).font(.caption).foregroundStyle(.secondary) }
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
-                    Badge(text: c.tool, fg: .secondary, bg: Color.gray.opacity(0.15))
-                    Text(c.title).font(.body)
                     whoBadge(c, dark: false)
                     if let b = stageBadge(c, dark: false) { b }
-                    sizeBadge(c, dark: false)
+                    Text(c.title).font(.system(size: 13, weight: .medium)).lineLimit(2)
                 }
-                if let n = c.next, !n.isEmpty { Text("下一步：" + n).font(.callout).foregroundStyle(.secondary) }
-                HStack(spacing: 4) {
+                if let n = c.next, !n.isEmpty { Text("下一步：" + n).font(UI.body).foregroundStyle(.secondary).lineLimit(3) }
+                HStack(spacing: 6) {
+                    if showWork { Text(c.work) ; Text("·") }
+                    Text(c.tool); Text("·")
+                    sizeText
+                    Text("·")
                     Text(store.agoText(c))
                     if store.isStale(c) { Text("· 很久没动").foregroundStyle(Pal.red) }
-                }.font(.caption).foregroundStyle(.secondary)
+                }.font(UI.meta).foregroundStyle(.tertiary)
                 if c.isOpen { ReplyArea(c: c, dark: false).padding(.top, 2) }
             }
-            Spacer()
-            HStack { if c.isOpen { ReplyButton(c: c, dark: false) }; Button("回到对话") { Actions.goBack(c) }; ops() }
+            Spacer(minLength: 8)
+            HStack(spacing: 6) { if c.isOpen { ReplyButton(c: c, dark: false) }; Button("回到对话") { Actions.goBack(c) }; ops() }
+                .controlSize(.small)
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8).stroke(Color.gray.opacity(0.25)))
+        .uiCard()
     }
+    var sizeText: Text { Text(c.isBig ? "复杂" : "小事") }
 }
 
 struct SectionTitle: View {
     var t: String; var sub: String = ""
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(t).font(.headline)
-            if !sub.isEmpty { Text(sub).font(.caption).foregroundStyle(.secondary) }
-        }.padding(.top, 10)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(t).font(UI.section)
+            if !sub.isEmpty { Text(sub).font(UI.meta).foregroundStyle(.secondary) }
+        }.padding(.top, 8)
     }
+}
+
+/// 空状态：一行灰字
+struct EmptyLine: View {
+    var t: String
+    var body: some View { Text(t).font(UI.body).foregroundStyle(.secondary).padding(.vertical, 4) }
 }
 
 // MARK: 今天
@@ -123,34 +61,43 @@ struct TodayView: View {
         let me = open.filter { $0.waitingMe }.sorted { store.minutesAgo($0) > store.minutesAgo($1) }
         let stale = open.filter { store.isStale($0) }
         let today = store.done.filter { c in parseDate(c.doneAt).map { Calendar.current.isDateInToday($0) } ?? false }
+        let ai = open.filter { !$0.waitingMe }
         ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
+            LazyVStack(alignment: .leading, spacing: UI.row) {
+                HStack(spacing: UI.gap) {
                     stat("\(me.count)", "在等我", Pal.red) { nav.whoFilter = "me"; nav.page = .all }
                     stat("\(stale.count)", "很久没动", .primary) { nav.whoFilter = "stale"; nav.page = .all }
                     stat("\(Set(open.map { $0.work }).count)", "进行中的工作", .primary) { nav.page = .work }
                     stat("\(today.count)", "今天结束", .primary) { nav.page = .done }
-                }
+                }.padding(.bottom, 4)
                 SectionTitle(t: "先处理这些", sub: "等我的对话，最久没动的排前面")
-                if me.isEmpty { Text("没有在等你的对话").foregroundStyle(.secondary) }
+                if me.isEmpty { EmptyLine(t: "没有在等你的对话") }
                 ForEach(me) { c in ConvCard(c: c, showWork: true) { Button("结束") { store.end(c.id) } } }
-                SectionTitle(t: "AI 在做")
-                let ai = open.filter { !$0.waitingMe }
-                if ai.isEmpty { Text("没有").foregroundStyle(.secondary) }
+                SectionTitle(t: "AI 在做", sub: "\(ai.count)")
+                if ai.isEmpty { EmptyLine(t: "没有") }
                 ForEach(ai) { c in ConvCard(c: c, showWork: true) { Button("结束") { store.end(c.id) } } }
-            }.padding(18)
+            }.padding(.horizontal, UI.pad).padding(.bottom, UI.pad)
         }
     }
     func stat(_ n: String, _ t: String, _ color: Color, _ act: @escaping () -> Void) -> some View {
+        StatTile(n: n, t: t, color: color, act: act)
+    }
+}
+
+struct StatTile: View {
+    var n: String; var t: String; var color: Color; var act: () -> Void
+    @State private var hover = false
+    var body: some View {
         Button(action: act) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(n).font(.system(size: 26, weight: .semibold)).foregroundStyle(color)
-                Text(t).font(.caption).foregroundStyle(.secondary)
+                Text(n).font(.system(size: 22, weight: .semibold)).monospacedDigit().foregroundStyle(color)
+                Text(t).font(UI.meta).foregroundStyle(.secondary)
             }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-            .background(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.25)))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .uiCard()
+            .overlay(RoundedRectangle(cornerRadius: UI.radius).stroke(hover ? UI.accent.opacity(0.4) : .clear))
             .contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).onHover { hover = $0 }
     }
 }
 
@@ -158,10 +105,6 @@ struct TodayView: View {
 struct WorksView: View {
     @EnvironmentObject var store: Store
     @ObservedObject var nav: ClientNav
-    @State private var renaming = false
-    @State private var newName = ""
-    @State private var editingDesc = false
-    @State private var descText = ""
     var live: [String] {
         var names = store.workNames
         for c in store.data.conversations where !names.contains(c.work) { names.append(c.work) }
@@ -171,51 +114,86 @@ struct WorksView: View {
         let names = live
         let cur = nav.work.flatMap { names.contains($0) ? $0 : nil } ?? names.first
         HStack(spacing: 0) {
-            List(selection: Binding(get: { cur }, set: { nav.work = $0; renaming = false; editingDesc = false })) {
-                ForEach(names, id: \.self) { w in
-                    let l = store.open.filter { $0.work == w }
-                    let me = l.filter { $0.waitingMe }.count
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(w)
-                        Text("\(l.count) 个进行中" + (me > 0 ? " · 等我 \(me)" : "")).font(.caption).foregroundStyle(.secondary)
-                    }.tag(w)
-                }
-            }.frame(width: 230)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(names, id: \.self) { w in
+                        let l = store.open.filter { $0.work == w }
+                        let me = l.filter { $0.waitingMe }.count
+                        ListPick(on: w == cur) { nav.work = w } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(w).font(.system(size: 13, weight: w == cur ? .semibold : .regular)).lineLimit(1)
+                                Text("\(l.count) 个进行中" + (me > 0 ? " · 等我 \(me)" : "")).font(UI.meta).foregroundStyle(me > 0 ? Pal.red : .secondary)
+                            }
+                        }
+                    }
+                }.padding(.horizontal, 10).padding(.vertical, 4)
+            }.frame(width: 220)
             Divider()
-            if let w = cur { detail(w, names) } else { Text("还没有工作").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity) }
+            if let w = cur { WorkDetail(w: w, names: names, nav: nav).id(w) } else { EmptyLine(t: "还没有工作").frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
     }
-    func detail(_ w: String, _ names: [String]) -> some View {
+}
+
+/// 列表里可点选的一行（工作、记忆分组等共用）
+struct ListPick<L: View>: View {
+    var on: Bool
+    var act: () -> Void
+    @ViewBuilder var label: () -> L
+    @State private var hover = false
+    var body: some View {
+        Button(action: act) {
+            label().frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(on ? UI.accent.opacity(0.12) : (hover ? UI.hover : .clear), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).onHover { hover = $0 }
+    }
+}
+
+/// 一个工作的详情：名字和说明直接改（名字回车或点别处生效，说明边打边存），下面是这组的对话
+struct WorkDetail: View {
+    @EnvironmentObject var store: Store
+    var w: String
+    var names: [String]
+    @ObservedObject var nav: ClientNav
+    @State private var name = ""
+    @State private var desc = ""
+    @State private var descSave: Task<Void, Never>? = nil
+    @FocusState private var nameFocus: Bool
+
+    var body: some View {
         let open = store.sorted(store.open.filter { $0.work == w })
         let done = store.done.filter { $0.work == w }
-        let trimmed = newName.trimmingCharacters(in: .whitespaces)
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    if renaming {
-                        TextField("工作名", text: $newName).frame(width: 260)
-                        Button(trimmed != w && names.contains(trimmed) ? "合并" : "保存") {
-                            store.renameWork(w, to: trimmed); nav.work = trimmed; renaming = false
-                        }
-                        .disabled(trimmed.isEmpty)
-                        .buttonStyle(.borderedProminent)
-                        Button("取消") { renaming = false }
-                        if trimmed != w && names.contains(trimmed) {
-                            Text("已有这个分组：会把两组的对话合到一起，「\(w)」记成它的别名").font(.caption).foregroundStyle(.secondary)
-                        }
-                    } else {
-                        Text(w).font(.title3.weight(.semibold))
-                        Button("改名") { newName = w; renaming = true }.buttonStyle(.link)
-                        Menu("合并到…") {
-                            ForEach(names.filter { $0 != w }, id: \.self) { t in Button(t) { store.mergeWork(w, into: t); nav.work = t } }
-                        }.fixedSize().disabled(names.count < 2)
-                        if !open.isEmpty { Button("整件工作结束") { store.endWork(w) }.buttonStyle(.link) }
-                    }
-                    Spacer()
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        let merging = trimmed != w && names.contains(trimmed)
+        let aliases = store.data.works.first { $0.name == w }?.aliases ?? []
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: UI.row) {
+                HStack(spacing: 10) {
+                    TextField("工作名", text: $name).textFieldStyle(.plain).font(.system(size: 17, weight: .semibold))
+                        .focused($nameFocus)
+                        .onSubmit(commitName)
+                        .onChange(of: nameFocus) { _, f in if !f { commitName() } }
+                    Menu("合并到…") {
+                        ForEach(names.filter { $0 != w }, id: \.self) { t in Button(t) { store.mergeWork(w, into: t); nav.work = t } }
+                    }.menuStyle(.borderlessButton).fixedSize().disabled(names.count < 2)
+                    if !open.isEmpty { Button("整件工作结束") { store.endWork(w) }.buttonStyle(.link) }
                 }
-                descBlock(w)
+                if merging {
+                    Text("已有这个分组：回车后两组的对话合到一起，「\(w)」记成它的别名").font(UI.meta).foregroundStyle(Pal.orange)
+                }
+                TextField("这组管什么（一句话，AI 挑分组时看这个）", text: $desc, axis: .vertical)
+                    .textFieldStyle(.plain).font(UI.body).foregroundStyle(.secondary)
+                    .onChange(of: desc) { _, v in scheduleDesc(v) }
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("别名：" + (aliases.isEmpty ? "没有" : aliases.joined(separator: "、"))).font(UI.meta).foregroundStyle(.secondary)
+                    if !aliases.isEmpty {
+                        Menu("去掉别名") { ForEach(aliases, id: \.self) { a in Button(a) { store.removeAlias(w, a) } } }
+                            .menuStyle(.borderlessButton).fixedSize().font(UI.meta)
+                    }
+                }
                 SectionTitle(t: "进行中", sub: "\(open.count)")
-                if open.isEmpty { Text("没有").foregroundStyle(.secondary) }
+                if open.isEmpty { EmptyLine(t: "没有") }
                 ForEach(open) { c in
                     ConvCard(c: c) {
                         Button("结束") { store.end(c.id) }
@@ -223,38 +201,32 @@ struct WorksView: View {
                     }
                 }
                 SectionTitle(t: "已结束", sub: "\(done.count)")
-                if done.isEmpty { Text("没有").foregroundStyle(.secondary) }
+                if done.isEmpty { EmptyLine(t: "没有") }
                 ForEach(done) { c in ConvCard(c: c) { Button("重新打开") { store.reopen(c.id) } } }
-            }.padding(18)
+            }.padding(.horizontal, UI.pad).padding(.bottom, UI.pad).padding(.top, 4)
+        }
+        .onAppear { name = w; desc = store.data.works.first { $0.name == w }?.desc ?? "" }
+        .onDisappear { flushDesc() }
+    }
+
+    func commitName() {
+        let t = name.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty, t != w else { name = w; return }
+        flushDesc()
+        store.renameWork(w, to: t); nav.work = t
+    }
+    func scheduleDesc(_ v: String) {
+        descSave?.cancel()
+        descSave = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            if !Task.isCancelled { saveDesc(v) }
         }
     }
-}
-
-extension WorksView {
-    /// 分组说明和别名：AI 登记时按这个挑分组，别名一致就自动归过来
-    @ViewBuilder func descBlock(_ w: String) -> some View {
-        let work = store.data.works.first { $0.name == w }
-        let aliases = work?.aliases ?? []
-        VStack(alignment: .leading, spacing: 6) {
-            if editingDesc {
-                HStack {
-                    TextField("这组管什么（一句话）", text: $descText).frame(maxWidth: 420)
-                    Button("保存") { store.setWorkDesc(w, descText); editingDesc = false }.buttonStyle(.borderedProminent)
-                    Button("取消") { editingDesc = false }
-                }
-            } else {
-                HStack(spacing: 8) {
-                    Text("说明：" + ((work?.desc ?? "").isEmpty ? "（还没写，AI 挑分组时看不到）" : work!.desc!)).foregroundStyle(.secondary)
-                    Button("编辑说明") { descText = work?.desc ?? ""; editingDesc = true }.buttonStyle(.link)
-                }
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("别名：" + (aliases.isEmpty ? "（没有）" : aliases.joined(separator: "、"))).font(.caption).foregroundStyle(.secondary)
-                if !aliases.isEmpty {
-                    Menu("去掉别名") { ForEach(aliases, id: \.self) { a in Button(a) { store.removeAlias(w, a) } } }.fixedSize()
-                }
-            }
-        }
+    func flushDesc() { if descSave != nil { descSave?.cancel(); descSave = nil; saveDesc(desc) } }
+    func saveDesc(_ v: String) {
+        descSave = nil
+        let cur = store.data.works.first { $0.name == w }?.desc ?? ""
+        if v.trimmingCharacters(in: .whitespacesAndNewlines) != cur { store.setWorkDesc(w, v) }
     }
 }
 
@@ -302,14 +274,14 @@ struct AllView: View {
         if !size.isEmpty { l = l.filter { $0.size == size } }
         if !key.isEmpty { l = l.filter { ($0.title + ($0.next ?? "") + $0.work).localizedCaseInsensitiveContains(key) } }
         let tools = Array(Set(store.data.conversations.map { $0.tool })).sorted()
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
+        return VStack(alignment: .leading, spacing: UI.gap) {
+            HStack(spacing: 8) {
                 Picker("", selection: $work) { Text("全部工作").tag(""); ForEach(store.workNames, id: \.self) { Text($0).tag($0) } }.frame(width: 190)
                 Picker("", selection: $tool) { Text("全部工具").tag(""); ForEach(tools, id: \.self) { Text($0).tag($0) } }.frame(width: 130)
                 Picker("", selection: $nav.whoFilter) { Text("谁在动").tag(""); Text("等我").tag("me"); Text("AI 在做").tag("ai"); Text("很久没动").tag("stale") }.frame(width: 120)
                 Picker("", selection: $size) { Text("大小").tag(""); Text("复杂").tag("big"); Text("小").tag("small") }.frame(width: 90)
-                TextField("搜对话", text: $key)
-            }
+                TextField("搜对话", text: $key).textFieldStyle(.roundedBorder)
+            }.controlSize(.small).labelsHidden()
             Table(l) {
                 TableColumn("工作") { c in Text(c.work) }
                 TableColumn("对话") { c in HStack { Text(c.title); sizeBadge(c, dark: false) } }
@@ -326,7 +298,9 @@ struct AllView: View {
                     HStack { Button("回到对话") { Actions.goBack(c) }.buttonStyle(.link); ReplyLink(c: c); Button("结束") { store.end(c.id) }.buttonStyle(.link) }
                 }.width(150)
             }
-        }.padding(18)
+            .clipShape(RoundedRectangle(cornerRadius: UI.radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: UI.radius, style: .continuous).stroke(UI.line))
+        }.padding(.horizontal, UI.pad).padding(.bottom, UI.pad)
     }
 }
 
@@ -337,17 +311,23 @@ struct DoneView: View {
         let done = store.done
         var names = store.workNames
         for c in done where !names.contains(c.work) { names.append(c.work) }
+        // 按工作分好组再交给懒加载列表：只画屏幕上看得到的那几张卡片
+        let groups = names.compactMap { w -> (String, [Conv])? in
+            let l = done.filter { $0.work == w }
+            return l.isEmpty ? nil : (w, l)
+        }
         return ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                if done.isEmpty { Text("还没有结束的对话").foregroundStyle(.secondary) }
-                ForEach(names, id: \.self) { w in
-                    let l = done.filter { $0.work == w }
-                    if !l.isEmpty {
-                        SectionTitle(t: w, sub: "\(l.count)")
+            LazyVStack(alignment: .leading, spacing: UI.row, pinnedViews: [.sectionHeaders]) {
+                if done.isEmpty { EmptyLine(t: "还没有结束的对话") }
+                ForEach(groups, id: \.0) { w, l in
+                    Section {
                         ForEach(l) { c in ConvCard(c: c) { Button("重新打开") { store.reopen(c.id) } } }
+                    } header: {
+                        SectionTitle(t: w, sub: "\(l.count)").frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.bottom, 4).background(Color(nsColor: .windowBackgroundColor))
                     }
                 }
-            }.padding(18)
+            }.padding(.horizontal, UI.pad).padding(.bottom, UI.pad)
         }
     }
 }
@@ -359,18 +339,15 @@ struct ItemsView: View {
 
     var body: some View {
         let order: [Stage] = showTested ? [.tested] : [.test, .dev, .todo, .design]
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: UI.gap) {
             HStack {
-                Text("AI 每次回复后按对话里实际做的事判断阶段。判断错了可以在这里改。").font(.callout).foregroundStyle(.secondary)
+                SegTabs(items: [(false, "进行中"), (true, "已测完 \(store.items(.tested).count)")], selection: $showTested)
+                Text("AI 每次回复后按对话里实际做的事判断阶段，判断错了在这里改").font(UI.meta).foregroundStyle(.secondary)
                 Spacer()
-                Picker("", selection: $showTested) {
-                    Text("进行中").tag(false)
-                    Text("已测完 \(store.items(.tested).count)").tag(true)
-                }.pickerStyle(.segmented).frame(width: 200).labelsHidden()
-            }
+            }.padding(.horizontal, UI.pad)
             ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    if order.allSatisfy({ store.items($0).isEmpty }) { Text("还没有事项").foregroundStyle(.secondary) }
+                LazyVStack(alignment: .leading, spacing: UI.row) {
+                    if order.allSatisfy({ store.items($0).isEmpty }) { EmptyLine(t: "还没有事项") }
                     ForEach(order) { s in
                         let l = store.items(s)
                         if !l.isEmpty {
@@ -378,9 +355,9 @@ struct ItemsView: View {
                             ForEach(l) { c in card(c) }
                         }
                     }
-                }
+                }.padding(.horizontal, UI.pad).padding(.bottom, UI.pad)
             }
-        }.padding(18)
+        }
     }
 
     func card(_ c: Conv) -> some View {
@@ -388,18 +365,15 @@ struct ItemsView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     if let b = stageBadge(c, dark: false) { b }
-                    Text(c.item?.isEmpty == false ? c.item! : c.title).font(.body)
+                    Text(c.item?.isEmpty == false ? c.item! : c.title).font(.system(size: 13, weight: .medium))
                 }
                 if c.stageValue == .test || c.stageValue == .tested, let t = c.testWhat, !t.isEmpty {
-                    Text("要测：" + t).font(.callout)
+                    Text("要测：" + t).font(UI.body)
                 }
-                HStack(spacing: 6) {
-                    Badge(text: c.tool, fg: .secondary, bg: Color.gray.opacity(0.15))
-                    Text(c.work + " · " + c.title).lineLimit(1)
-                }.font(.caption).foregroundStyle(.secondary)
+                Text(c.tool + " · " + c.work + " · " + c.title).lineLimit(1).font(UI.meta).foregroundStyle(.tertiary)
             }
-            Spacer()
-            HStack {
+            Spacer(minLength: 8)
+            HStack(spacing: 6) {
                 if c.stageValue == .test { Button("测完了") { store.setStage(c.id, .tested) }.buttonStyle(.borderedProminent) }
                 Menu("改阶段") {
                     ForEach([Stage.design, .todo, .dev, .test, .tested]) { s in Button(s.label) { store.setStage(c.id, s) } }
@@ -407,10 +381,9 @@ struct ItemsView: View {
                     Button("不算需求") { store.setStage(c.id, nil) }
                 }.fixedSize()
                 Button("回到对话") { Actions.goBack(c) }
-            }
+            }.controlSize(.small)
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8).stroke(Color.gray.opacity(0.25)))
+        .uiCard()
     }
 }
 
@@ -424,24 +397,24 @@ struct NotesView: View {
 
     var body: some View {
         let l = store.notes.filter { $0.id != draftID && (key.isEmpty || NoteMD.plain($0.text).localizedCaseInsensitiveContains(key)) }
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
+        return VStack(alignment: .leading, spacing: UI.gap) {
+            HStack(spacing: 10) {
                 Button("＋ 新建备忘") { drafting = true; draftID = nil }.disabled(drafting)
-                Text("共 \(store.notes.count) 条，新的在上面；直接改，改了自动保存").font(.callout).foregroundStyle(.secondary)
+                Text("共 \(store.notes.count) 条，新的在上面；直接改，自动保存").font(UI.meta).foregroundStyle(.secondary)
                 Spacer()
-                TextField("搜备忘", text: $key).frame(width: 200)
-            }
+                TextField("搜备忘", text: $key).textFieldStyle(.roundedBorder).frame(width: 200)
+            }.controlSize(.small).padding(.horizontal, UI.pad)
             ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
+                LazyVStack(alignment: .leading, spacing: UI.row) {
                     if drafting {
                         ClientNoteCard(noteID: draftID, store: store, onCreated: { draftID = $0 }, onClose: { drafting = false; draftID = nil })
                             .id("draft")
                     }
-                    if l.isEmpty && !drafting { Text(key.isEmpty ? "还没有备忘" : "没找到").foregroundStyle(.secondary) }
+                    if l.isEmpty && !drafting { EmptyLine(t: key.isEmpty ? "还没有备忘" : "没找到") }
                     ForEach(l) { n in ClientNoteCard(noteID: n.id, store: store).id(n.id) }
-                }
+                }.padding(.horizontal, UI.pad).padding(.bottom, UI.pad)
             }
-        }.padding(18)
+        }
     }
 }
 
@@ -496,7 +469,7 @@ struct SettingsView: View {
             }
             Section("数据") {
                 HStack {
-                    VStack(alignment: .leading) { Text("数据文件"); Text(Paths.data).font(.caption).foregroundStyle(.secondary) }
+                    Text("对话、备忘、记忆都存在本机")
                     Spacer()
                     Button("在访达中显示") { Actions.revealData() }
                 }

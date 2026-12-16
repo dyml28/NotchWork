@@ -279,7 +279,7 @@ struct TopicReplyBox: View {
         .padding(8)
         .background(p.unclear ? warn.opacity(0.10) : Color(white: 0.12), in: RoundedRectangle(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(p.unclear ? warn.opacity(0.6) : .clear, lineWidth: 1))
-        .task(id: p.conv) { if let id = p.conv, let c = ts.convById(id) { await rs.refresh(c) } }
+        .task(id: p.conv) { if let id = p.conv, let c = ts.convById(id) { await rs.refresh(c, cached: true) } }
     }
 
     func update(_ p: TopicPart, _ f: (inout TopicPart) -> Void) {

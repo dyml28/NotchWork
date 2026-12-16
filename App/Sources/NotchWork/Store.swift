@@ -185,7 +185,22 @@ enum Paths {
 
 private let isoIn: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime]; return f }()
 
-func parseDate(_ s: String?) -> Date? { s.flatMap { isoIn.date(from: $0) } }
+/// 解析时间很慢（每次都要走一遍系统的日期格式库），列表排序时同一个时间会被反复解析成百上千次，
+/// 所以解析过的记下来，下次直接拿。时间字符串就那么几百个，占不了多少内存。
+private let dateMemoLock = NSLock()
+nonisolated(unsafe) private var dateMemo: [String: Date?] = [:]
+func parseDate(_ s: String?) -> Date? {
+    guard let s else { return nil }
+    dateMemoLock.lock()
+    if let hit = dateMemo[s] { dateMemoLock.unlock(); return hit }
+    dateMemoLock.unlock()
+    let d = isoIn.date(from: s)
+    dateMemoLock.lock()
+    if dateMemo.count > 20_000 { dateMemo.removeAll(keepingCapacity: true) }
+    dateMemo[s] = d
+    dateMemoLock.unlock()
+    return d
+}
 func nowString() -> String {
     let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime]; f.timeZone = .current
     return f.string(from: Date())
@@ -194,8 +209,8 @@ func nowString() -> String {
 @MainActor
 final class Store: ObservableObject {
     static let shared = Store()
-    @Published private(set) var data = DataFile()
-    @Published var tick = Date()   // 每分钟刷新「多久没动」
+    @Published private(set) var data = DataFile() { didSet { derive() } }
+    @Published var tick = Date() { didSet { groupsCache = nil } }   // 每分钟刷新「多久没动」
     @AppStorage("staleHours") var staleHours: Int = 4
     private var lastMod: Date?
     private var dirSrc: DispatchSourceFileSystemObject?
@@ -281,8 +296,16 @@ final class Store: ObservableObject {
     }
 
     // MARK: 查询
-    var open: [Conv] { data.conversations.filter { $0.isOpen } }
-    var done: [Conv] { data.conversations.filter { !$0.isOpen } }
+    // 进行中 / 已结束 / 分组在数据变化时算一次，界面重画时直接拿，不再每次都把全部对话筛一遍、排一遍
+    private(set) var open: [Conv] = []
+    private(set) var done: [Conv] = []
+    var openCount: Int { open.count }
+    private var groupsCache: [(work: String, list: [Conv])]? = nil
+    private func derive() {
+        open = data.conversations.filter { $0.isOpen }
+        done = data.conversations.filter { !$0.isOpen }
+        groupsCache = nil
+    }
     var workNames: [String] { data.works.map { $0.name } }
     var staleMinutes: Double { Double(staleHours * 60) }
 
@@ -314,6 +337,12 @@ final class Store: ObservableObject {
     }
     /// 刘海分组：有在等我的工作排前面
     func openGroups() -> [(work: String, list: [Conv])] {
+        if let g = groupsCache { return g }
+        let g = computeGroups()
+        groupsCache = g
+        return g
+    }
+    private func computeGroups() -> [(work: String, list: [Conv])] {
         var names = workNames
         for c in open where !names.contains(c.work) { names.append(c.work) }
         return names.compactMap { w in

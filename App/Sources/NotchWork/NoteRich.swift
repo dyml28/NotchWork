@@ -65,6 +65,8 @@ extension Store {
     func updateNote(_ id: String, markdown: String, images: [String], deleteRemoved: Bool = true) {
         let t = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !NoteMD.plain(t).isEmpty || !images.isEmpty else { return }
+        // 内容没变（比如只是切走页面、关掉弹窗时的收尾保存）就不写文件：写一次要把整份数据重写、再让所有界面重画
+        if let n = notes.first(where: { $0.id == id }), n.text == t, (n.images ?? []) == images, n.fmt == NoteMD.format { return }
         var removed: [String] = []
         mutate { d in
             guard var l = d.notes, let i = l.firstIndex(where: { $0.id == id }) else { return }

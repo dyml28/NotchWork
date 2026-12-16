@@ -79,11 +79,22 @@ struct ExternalToolsSection: View {
         }
         .onAppear { if store.status.isEmpty { store.check() }; reloadRules() }
     }
-    func reloadRules() { rules = rulesOverride ?? Actions.ruleStatus() }
+    /// 规则装没装要跑一次命令行（约 0.1~0.2 秒），放到后台跑，不让打开设置页卡一下
+    func reloadRules() {
+        if let o = rulesOverride { rules = o; return }
+        Task {
+            let r = await Task.detached(priority: .userInitiated) { Actions.ruleStatus() }.value
+            rules = r
+        }
+    }
     func installRule(_ r: Actions.RuleTarget, _ id: String) {
         guard rulesOverride == nil else { return }
-        ruleMsg[id] = Actions.installRule(r.name).trimmingCharacters(in: .whitespacesAndNewlines)
-        reloadRules()
+        let name = r.name
+        Task {
+            let m = await Task.detached(priority: .userInitiated) { Actions.installRule(name) }.value
+            ruleMsg[id] = m.trimmingCharacters(in: .whitespacesAndNewlines)
+            reloadRules()
+        }
     }
 }
 

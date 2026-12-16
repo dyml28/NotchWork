@@ -30,15 +30,107 @@ struct TabButton: View {
 }
 
 // MARK: - 点小龙弹出的工作台
+//
+// 性能：外壳只看弹窗自己的状态（在哪个页签、开没开详情）。页签栏和每个页签各自盯自己要用的数据，
+// 后台刷新 AI 待办、工作项、动作时只重画用到它的那一小块，不会把整个弹窗（尤其是要排序分组的对话列表）重算一遍。
 
 struct NotchExpanded: View {
     @ObservedObject var model: NotchModel
+    var store: Store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // 操作行：打开客户端、收起在右（新建备忘改成备忘页签顶上的直接输入框）
+            HStack(spacing: 14) {
+                Spacer()
+                Button("打开客户端") { model.set(false); if model.tab == 1 { model.onOpenNotes() } else { model.onOpenClient(model.focus) } }.buttonStyle(.plain).foregroundStyle(.secondary)
+                Button("收起") { model.set(false) }.buttonStyle(.plain).foregroundStyle(.secondary)
+            }.font(.system(size: FS.button)).lineLimit(1).fixedSize(horizontal: false, vertical: true)
+            PopupTabBar(model: model, store: store)
+            PopupTabContent(model: model, store: store)
+        }
+        .padding(.top, 20)
+        .padding(.horizontal, 24).padding(.bottom, 20)
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay { PopupDetailLayer(model: model, store: store) }
+        .overlay { if let p = model.preview { ImagePreview(name: p) { model.preview = nil } } }
+    }
+}
+
+/// 页签栏：浅色圆角底槽，页签平分宽度；「助手」放最前面。
+/// 「进行中」页签已隐藏（代码和数据都留着，把 NotchModel.runningTabVisible 改回 true 就恢复）；进行中的会话数只看小龙尾尖的绿珠
+struct PopupTabBar: View {
+    @ObservedObject var model: NotchModel
     @ObservedObject var store: Store
     @ObservedObject private var todo = AITodoStore.shared
-    @ObservedObject private var run = RunningStore.shared
     @ObservedObject private var act = ActionStore.shared
-    @ObservedObject private var pendingStore = PendingStore.shared
     @ObservedObject private var workItems = WorkItemStore.shared
+    var body: some View {
+        HStack(spacing: 2) {
+            TabButton(title: "助手", icon: "sparkles", badge: 0, on: model.tab == 6) { model.tab = 6 }
+            TabButton(title: "AI 待办", icon: "bell", badge: todo.badge, on: model.tab == 2) { model.tab = 2 }
+            TabButton(title: "备忘 \(store.notes.count)", icon: "note.text", on: model.tab == 1) { model.tab = 1 }
+            TabButton(title: "对话 \(store.openCount)", icon: "bubble.left.and.bubble.right", on: model.tab == 0) { model.tab = 0 }
+            TabButton(title: "工作项" + (workItems.items.isEmpty ? "" : " \(workItems.items.count)"), icon: "checklist", on: model.tab == 7) { model.tab = 7 }
+            if NotchModel.runningTabVisible { RunningTabButton(model: model) }
+            TabButton(title: "动作", icon: "play.rectangle", badge: act.runningCount, on: model.tab == 4) { model.tab = 4 }
+        }
+        .padding(3)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 13))
+    }
+}
+
+/// 隐藏的「进行中」页签按钮：单独盯在跑的会话数，平时不在界面上，就不会因为后台扫描而重画
+struct RunningTabButton: View {
+    @ObservedObject var model: NotchModel
+    @ObservedObject private var run = RunningStore.shared
+    var body: some View { TabButton(title: "进行中", icon: "bolt", badge: run.count, on: model.tab == 3) { model.tab = 3 } }
+}
+
+/// 当前页签的内容：只有选中的那个页签在界面上
+struct PopupTabContent: View {
+    @ObservedObject var model: NotchModel
+    var store: Store
+    var body: some View {
+        switch model.tab {
+        case 6: AssistantTab(model: model)
+        case 7: WorkItemsTab(store: WorkItemStore.shared)
+        case 4: ActionsTab(model: model, store: ActionStore.shared)
+        case 3: RunningTab(model: model, run: RunningStore.shared)
+        case 2: AITodoTab(model: model, todo: AITodoStore.shared)
+        case 1: NoteList(model: model, store: store)
+        default: ConvTab(model: model, store: store)
+        }
+    }
+}
+
+/// 盖在弹窗上的详情页（备忘、动作、AI 待办详情等）
+struct PopupDetailLayer: View {
+    @ObservedObject var model: NotchModel
+    var store: Store
+    var body: some View {
+        if let d = model.detail {
+            let act = ActionStore.shared
+            if d.hasPrefix("run:") { RunningDetailView(itemId: String(d.dropFirst(4)), model: model, run: RunningStore.shared) }
+            else if d.hasPrefix("actform:") { ActionFormView(cardId: String(d.dropFirst(8)), model: model, store: act).id(d) }
+            else if d.hasPrefix("actrun:") { ActionRunDetail(runId: String(d.dropFirst(7)), model: model, store: act).id(d) }
+            else if d == "actnew" { ActionEditView(cardId: nil, model: model, store: act).id(d) }
+            else if d.hasPrefix("actedit:") { ActionEditView(cardId: String(d.dropFirst(8)), model: model, store: act).id(d) }
+            else if d.hasPrefix("actcand:") { CandidateEditView(candId: String(d.dropFirst(8)), model: model, store: act).id(d) }
+            else if d == "digest" { DigestDetailView(model: model) }
+            else if d == "crew" { CrewPage(model: model) }
+            else if d.hasPrefix("todo:") { TodoDetailView(itemId: String(d.dropFirst(5)), model: model, todo: AITodoStore.shared) }
+            else { NoteDetail(id: d, model: model, store: store).id(d) }
+        }
+    }
+}
+
+/// 「对话」页签：对话 / 待测两个小分段，按工作分组的对话卡片
+struct ConvTab: View {
+    @ObservedObject var model: NotchModel
+    @ObservedObject var store: Store
+    @ObservedObject private var pendingStore = PendingStore.shared
     /// 对话 / 待测默认按主题卡片看；关掉就是原来的逐条列表
     @AppStorage("topicMode") private var topicMode = true
     var waitCount: Int { store.open.filter { $0.waitingMe }.count }
@@ -48,52 +140,7 @@ struct NotchExpanded: View {
         let open = store.open
         let stale = open.filter { store.isStale($0) }.count
         let shown = groups.filter { model.focus == nil || $0.work == model.focus }
-        return VStack(alignment: .leading, spacing: 10) {
-            // 操作行：打开客户端、收起在右（新建备忘改成备忘页签顶上的直接输入框）
-            HStack(spacing: 14) {
-                Spacer()
-                Button("打开客户端") { model.set(false); if model.tab == 1 { model.onOpenNotes() } else { model.onOpenClient(model.focus) } }.buttonStyle(.plain).foregroundStyle(.secondary)
-                Button("收起") { model.set(false) }.buttonStyle(.plain).foregroundStyle(.secondary)
-            }.font(.system(size: FS.button)).lineLimit(1).fixedSize(horizontal: false, vertical: true)
-            // 页签栏：浅色圆角底槽，六个页签平分宽度；「助手」放最前面。
-            // 「进行中」页签已隐藏（代码和数据都留着，把 NotchModel.runningTabVisible 改回 true 就恢复）；进行中的会话数只看小龙尾尖的绿珠
-            HStack(spacing: 2) {
-                TabButton(title: "助手", icon: "sparkles", badge: 0, on: model.tab == 6) { model.tab = 6 }
-                TabButton(title: "AI 待办", icon: "bell", badge: todo.badge, on: model.tab == 2) { model.tab = 2 }
-                TabButton(title: "备忘 \(store.notes.count)", icon: "note.text", on: model.tab == 1) { model.tab = 1 }
-                TabButton(title: "对话 \(open.count)", icon: "bubble.left.and.bubble.right", on: model.tab == 0) { model.tab = 0 }
-                TabButton(title: "工作项" + (workItems.items.isEmpty ? "" : " \(workItems.items.count)"), icon: "checklist", on: model.tab == 7) { model.tab = 7 }
-                if NotchModel.runningTabVisible { TabButton(title: "进行中", icon: "bolt", badge: run.count, on: model.tab == 3) { model.tab = 3 } }
-                TabButton(title: "动作", icon: "play.rectangle", badge: act.runningCount, on: model.tab == 4) { model.tab = 4 }
-            }
-            .padding(3)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 13))
-            if model.tab == 6 { AssistantTab(model: model) }
-            else if model.tab == 7 { WorkItemsTab(store: workItems) }
-            else if model.tab == 4 { ActionsTab(model: model, store: act) }
-            else if model.tab == 3 { RunningTab(model: model, run: run) }
-            else if model.tab == 2 { AITodoTab(model: model, todo: todo) }
-            else if model.tab == 1 { NoteList(model: model, store: store) } else { convs(groups: groups, open: open, stale: stale, shown: shown) }
-        }
-        .padding(.top, 20)
-        .padding(.horizontal, 24).padding(.bottom, 20)
-        .foregroundStyle(.white)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .overlay {
-            if let d = model.detail {
-                if d.hasPrefix("run:") { RunningDetailView(itemId: String(d.dropFirst(4)), model: model, run: run) }
-                else if d.hasPrefix("actform:") { ActionFormView(cardId: String(d.dropFirst(8)), model: model, store: act).id(d) }
-                else if d.hasPrefix("actrun:") { ActionRunDetail(runId: String(d.dropFirst(7)), model: model, store: act).id(d) }
-                else if d == "actnew" { ActionEditView(cardId: nil, model: model, store: act).id(d) }
-                else if d.hasPrefix("actedit:") { ActionEditView(cardId: String(d.dropFirst(8)), model: model, store: act).id(d) }
-                else if d.hasPrefix("actcand:") { CandidateEditView(candId: String(d.dropFirst(8)), model: model, store: act).id(d) }
-                else if d == "digest" { DigestDetailView(model: model) }
-                else if d == "crew" { CrewPage(model: model) }
-                else if d.hasPrefix("todo:") { TodoDetailView(itemId: String(d.dropFirst(5)), model: model, todo: todo) }
-                else { NoteDetail(id: d, model: model, store: store).id(d) }
-            }
-        }
-        .overlay { if let p = model.preview { ImagePreview(name: p) { model.preview = nil } } }
+        return convs(groups: groups, open: open, stale: stale, shown: shown)
     }
 
     @ViewBuilder

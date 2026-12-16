@@ -316,14 +316,15 @@ final class PetController {
             guard let self, self.animID == id, !self.open else { return }
             self.popup.orderOut(nil)
         }
-        let sp = CASpringAnimation(perceptualDuration: e ? 0.40 : 0.28, bounce: e ? 0.2 : 0)
+        // 短而轻：打开约 0.25 秒、只带一点点回弹，收起 0.2 秒
+        let sp = CASpringAnimation(perceptualDuration: e ? 0.26 : 0.2, bounce: e ? 0.1 : 0)
         sp.keyPath = "transform"
         sp.fromValue = NSValue(caTransform3D: start); sp.toValue = NSValue(caTransform3D: to)
         sp.duration = sp.settlingDuration
         sp.preferredFrameRateRange = fastFPS
         let op = CABasicAnimation(keyPath: "opacity")
         op.fromValue = e && fromOp == 0 ? 0 : fromOp; op.toValue = toOp
-        op.duration = e ? 0.18 : 0.2
+        op.duration = e ? 0.15 : 0.16
         op.timingFunction = CAMediaTimingFunction(name: .easeOut)
         op.preferredFrameRateRange = fastFPS
         l.transform = to; l.opacity = toOp

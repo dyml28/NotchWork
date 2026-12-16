@@ -95,13 +95,25 @@ enum ConvReplyRouter {
     }
 
     /// v3 会话：~/.kiro/sessions/<哈希>/<编号>/session.json
+    /// 找一次要翻遍几百个子目录，找到的记下来（会话不会换目录）；没找到的 1 分钟内不再翻
+    private static let dirLock = NSLock()
+    nonisolated(unsafe) private static var dirHit: [String: String] = [:]
+    nonisolated(unsafe) private static var dirMiss: [String: Date] = [:]
     static func sessionDir(_ sid: String) -> String? {
         let fm = FileManager.default
+        dirLock.lock()
+        if let d = dirHit[sid] { dirLock.unlock(); if fm.fileExists(atPath: d + "/session.json") { return d } ; dirLock.lock(); dirHit[sid] = nil; dirLock.unlock() }
+        else if let t = dirMiss[sid], Date().timeIntervalSince(t) < 60 { dirLock.unlock(); return nil }
+        else { dirLock.unlock() }
         let root = kiroHome + "/sessions"
-        for h in (try? fm.contentsOfDirectory(atPath: root)) ?? [] {
+        for h in RunningReader.cachedList(root) ?? [] {
             let d = root + "/" + h + "/" + sid
-            if fm.fileExists(atPath: d + "/session.json") { return d }
+            if fm.fileExists(atPath: d + "/session.json") {
+                dirLock.lock(); dirHit[sid] = d; dirMiss[sid] = nil; dirLock.unlock()
+                return d
+            }
         }
+        dirLock.lock(); dirMiss[sid] = Date(); dirLock.unlock()
         return nil
     }
     static func sessionJSON(_ sid: String) -> [String: Any]? {
@@ -227,6 +239,8 @@ final class ReplyStore: ObservableObject {
     static let allowWriteKey = "replyAllowWrite"
 
     @Published private(set) var states: [String: ReplyState] = [:]
+    /// 性能核对用：后台查过几次「能不能回复」
+    static var lookupCount = 0
     /// 调试 / 截图：直接指定某条对话的走法，不去读本机文件
     var routeOverride: [String: ReplyRoute] = [:]
     var runningOverride: Set<String> = []
@@ -285,10 +299,22 @@ final class ReplyStore: ObservableObject {
         }
     }
 
-    /// 重新判断这条对话的走法，结果放进 info
-    func refresh(_ c: Conv) async {
+    /// 重新判断这条对话的走法，结果放进 info。
+    /// 同一张卡片上的「回复」按钮和回复区会同时来问，列表一显示就是几十条：
+    /// 正在查的就等同一次结果，刚查过（2 秒内）的直接用上次的，不重复去翻本机文件。
+    private var inflight: [String: Task<ReplyInfo, Never>] = [:]
+    private var checkedAt: [String: Date] = [:]
+    /// cached = true：界面显示时来问的，可以用刚查过的结果；发完消息、轮询等要最新状态的不传
+    func refresh(_ c: Conv, cached: Bool = false) async {
         if let o = routeOverride[c.id] { info[c.id] = ReplyInfo(route: o, running: runningOverride.contains(c.id), perms: permsOverride[c.id] ?? []); return }
-        let n = await lookup(c)
+        if cached, info[c.id] != nil, let t = checkedAt[c.id], Date().timeIntervalSince(t) < 2 { return }
+        if cached, let t = inflight[c.id] { _ = await t.value; return }
+        Self.lookupCount += 1
+        let task = Task { await self.lookup(c) }
+        inflight[c.id] = task
+        let n = await task.value
+        inflight[c.id] = nil
+        checkedAt[c.id] = Date()
         if info[c.id] != n { info[c.id] = n }
     }
 
@@ -539,7 +565,7 @@ struct ReplyButton: View {
             }
         }
         .disabled(!ok || busy).opacity(ok && !busy ? 1 : 0.4).help(why)
-        .task(id: c.id) { await rs.refresh(c) }
+        .task(id: c.id) { await rs.refresh(c, cached: true) }
     }
     func open() { rs.composing.insert(c.id); onOpen() }
 }
@@ -588,7 +614,7 @@ struct ReplyArea: View {
             }
         }
         .task(id: c.id) {
-            await rs.refresh(c)
+            await rs.refresh(c, cached: true)
             if rs.demoComposing.contains(c.id) { rs.composing.insert(c.id); text = rs.demoText ?? "先按第二种方案做，\n做完告诉我改了哪些文件"; files = rs.demoFiles[c.id] ?? [] }
         }
         .task(id: isLingee) {

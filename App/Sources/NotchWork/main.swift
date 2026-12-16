@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let m = ProcessInfo.processInfo.environment["NOTCH_WORKITEMS_TEST"] { WorkItemsTest.run(m) { code in fflush(stdout); exit(code) }; return }
         if let m = ProcessInfo.processInfo.environment["NOTCH_YZJ_TEST"] { YzjSelfTest.run(m) { code in fflush(stdout); exit(code) }; return }
         if let m = ProcessInfo.processInfo.environment["NOTCH_ASSIST_TEST"] { AssistantTest.run(m) { code in fflush(stdout); exit(code) }; return }
+        if ProcessInfo.processInfo.environment["NOTCH_PERF_TEST"] == "1" { PerfTest.run { fflush(stdout); exit(0) }; return }
         if let m = ProcessInfo.processInfo.environment["NOTCH_MD_TEST"] { MarkdownTest.run(m) { code in fflush(stdout); exit(code) }; return }
         if let m = ProcessInfo.processInfo.environment["NOTCH_MEMORY_TEST"] { MemoryTest.run(m) { code in fflush(stdout); exit(code) }; return }
         if let m = ProcessInfo.processInfo.environment["NOTCH_DIGEST_TEST"] { DigestTest.run(m) { NSApp.terminate(nil) }; return }
@@ -89,6 +90,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 660),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             w.title = appName
+            // 标题栏透明、不显示标题：左侧菜单顶到窗口最上面，应用名写在菜单顶上
+            w.titlebarAppearsTransparent = true
+            w.titleVisibility = .hidden
             w.contentViewController = NSHostingController(rootView: ClientRoot(nav: nav))
             w.isReleasedWhenClosed = false
             w.delegate = self

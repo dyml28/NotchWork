@@ -61,7 +61,7 @@ struct MemoryView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("找到 \(l.count) 条").font(.callout).foregroundStyle(.secondary)
                 ForEach(l) { m in MemoryCard(m: m, groups: groups, showGroup: true, onDelete: { confirmDelete = m }).id(m.id + (m.updatedAt ?? "")) }
-            }.padding(18)
+            }.padding(UI.pad)
         }
     }
 
@@ -83,7 +83,7 @@ struct MemoryView: View {
                     MemoryCard(m: m, groups: groups, showGroup: false, onDelete: { confirmDelete = m })
                         .id(m.id)
                 }
-            }.padding(18)
+            }.padding(UI.pad)
         }
     }
 }

@@ -487,12 +487,13 @@ final class AITodoStore: ObservableObject {
     }
 
     private func apply(_ all: [TodoItem], _ errs: [String: String], _ warns: [String: String], fetched: Set<String>) {
+        // 值没变的不重新赋：每次赋值都会让盯着它的界面（页签角标、列表、小龙）重画一遍
         refreshing = false
-        loaded = true
-        errors = errs
-        warnings = warns
+        if !loaded { loaded = true }
+        if errors != errs { errors = errs }
+        if warnings != warns { warnings = warns }
         // 出错的来源：数据当作没有，角标不显示
-        items = all
+        if items != all { items = all }
         // 调试用：NOTCH_FAKE_TODO=1 时塞一条假事项，方便截图核对角标和展开样子（不会发出任何消息）
         if ProcessInfo.processInfo.environment["NOTCH_FAKE_TODO"] == "1" {
             items.append(TodoItem(id: "orca:演示:1", source: "Orca", owner: "研发助手", number: 1, title: "合并前要不要补回归测试",
@@ -515,7 +516,8 @@ final class AITodoStore: ObservableObject {
             UserDefaults.standard.set(replied, forKey: Self.defaultsKey)
         }
         let liveSend = Set(items.map { Self.sendKey($0) })
-        again = again.filter { liveSend.contains($0) }
+        let keptAgain = again.filter { liveSend.contains($0) }
+        if keptAgain != again { again = keptAgain }
         // 已选未发的答案：事项关闭、问题被新一轮替换（key 对不上）就清掉。该来源有 bot 读取失败时不清，免得误删
         let staleDrafts = Set(drafts.keys).union(confirmed).filter { k in
             let src = k.split(separator: ":", maxSplits: 1).first.map { String($0) } ?? ""

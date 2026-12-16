@@ -81,7 +81,8 @@ final class RunningStore: ObservableObject {
             await MainActor.run {
                 let s = RunningStore.shared
                 if s.items != list { s.items = list }
-                s.loaded = true
+                // 没变就不重新赋值：每赋一次值，盯着它的界面都要重画一遍
+                if !s.loaded { s.loaded = true }
                 s.refreshing = false
             }
         }
@@ -136,12 +137,12 @@ enum RunningReader {
 
     static func isoDate(_ s: String?) -> Date? {
         guard let s else { return nil }
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = f.date(from: s) { return d }
-        f.formatOptions = [.withInternetDateTime]
-        return f.date(from: s)
+        if let d = isoFrac.date(from: s) { return d }
+        return isoPlain.date(from: s)
     }
+    // 建格式器很贵，建一次反复用（这个类型本身可以跨线程用）
+    nonisolated(unsafe) private static let isoFrac: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
+    nonisolated(unsafe) private static let isoPlain: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime]; return f }()
 
     /// 子代理会话的标题是这两种开头（AI 自己派出去干活的，不单独列）
     /// 「助手」页签自己开的会话（总管和各个 bot）不算在「进行中」里
@@ -154,10 +155,28 @@ enum RunningReader {
         title.hasPrefix("[AGENT SYSTEM PROMPT]") || title.hasPrefix("[SESSION CONTEXT")
     }
 
+    /// 读目录很贵（Kiro 的会话目录有几百个子目录、几千个会话）。子目录没变（修改时间一样）就用上次列出来的结果；
+    /// 目录里新建会话时它的修改时间会变，所以新会话照样能发现。
+    private static let listLock = NSLock()
+    nonisolated(unsafe) private static var listCache: [String: (mtime: timespec, names: [String])] = [:]
+    static func mtimeOf(_ path: String) -> timespec? {
+        var st = stat()
+        return stat(path, &st) == 0 ? st.st_mtimespec : nil
+    }
+    static func cachedList(_ dir: String) -> [String]? {
+        guard let mt = mtimeOf(dir) else { return nil }
+        listLock.lock()
+        if let c = listCache[dir], c.mtime.tv_sec == mt.tv_sec, c.mtime.tv_nsec == mt.tv_nsec { listLock.unlock(); return c.names }
+        listLock.unlock()
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir) else { return nil }
+        listLock.lock(); listCache[dir] = (mt, names); listLock.unlock()
+        return names
+    }
+
     static func scanKiro() -> [RunItem] {
         let fm = FileManager.default
         let root = kiroHome + "/sessions"
-        guard let hashes = try? fm.contentsOfDirectory(atPath: root) else { return [] }
+        guard let hashes = cachedList(root) else { return [] }
 
         // 有进程记录的会话：进程还在才算
         var lease: [String: (alive: Bool, client: String)] = [:]
@@ -173,12 +192,13 @@ enum RunningReader {
         var out: [RunItem] = []
         for h in hashes {
             let hd = root + "/" + h
-            guard let subs = try? fm.contentsOfDirectory(atPath: hd) else { continue }
+            guard let subs = cachedList(hd) else { continue }
             for s in subs where s.hasPrefix("sess_") {
                 let l = lease[s]
                 if let l, !l.alive { continue }                       // 进程已经不在：不算在跑
                 let sj = hd + "/" + s + "/session.json"
-                let mtime = (try? fm.attributesOfItem(atPath: sj)[.modificationDate] as? Date) ?? nil
+                // 只取修改时间：直接问系统，比 FileManager 取全套属性快得多
+                let mtime = mtimeOf(sj).map { Date(timeIntervalSince1970: Double($0.tv_sec) + Double($0.tv_nsec) / 1e9) }
                 // 没有进程记录的，session.json 太久没动就不用打开看了
                 if l == nil, let mt = mtime, now.timeIntervalSince(mt) > quietLimit { continue }
                 guard let d = fm.contents(atPath: sj),

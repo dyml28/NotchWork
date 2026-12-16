@@ -37,7 +37,7 @@ struct ActionChatPage: View {
                 }
             }
             Spacer()
-        }.padding(20)
+        }.padding(UI.pad)
     }
 }
 
