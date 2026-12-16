@@ -40,7 +40,7 @@ enum PerfTest {
         for round in 1...2 {
             for p in pages { steps.append(("客户端 \(p.rawValue)" + (round == 2 ? "（再次）" : ""), { nav.page = p }, chost)) }
         }
-        let tabs: [(Int, String)] = [(6, "助手"), (2, "AI 待办"), (1, "备忘"), (0, "对话"), (7, "工作项"), (4, "动作")]
+        let tabs: [(Int, String)] = [(6, "助手"), (2, "AI 待办"), (7, "工作项"), (1, "备忘"), (0, "对话"), (4, "动作")]
         for round in 1...2 {
             for (t, n) in tabs { steps.append(("弹窗 \(n)" + (round == 2 ? "（再次）" : ""), { model.tab = t }, phost)) }
         }
