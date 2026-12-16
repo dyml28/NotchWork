@@ -84,14 +84,15 @@ enum AssistantTest {
         ok("内置 bot 标了内置、能力是同名命令组", AssistFiles.builtinOrder.allSatisfy { k in all.first { $0.key == k }.map { $0.builtin && $0.caps == [k] } ?? false })
         ok("内置 bot 名字改成「… bot」", all.first { $0.key == "note" }?.name == "备忘 bot", all.first { $0.key == "note" }?.name ?? "")
         let w = all.first { $0.key == "weekly" }
-        ok("新放的文件就是一个新 bot（名字、职责、能力）", w?.name == "周报 bot" && w?.brief == "汇总待测和备忘写一句话进展" && w?.caps == ["note", "conv"] && w?.builtin == false)
-        ok("文件头不进补充", !(w?.body.contains("caps:") ?? true))
-        ok("内置 bot 的定义只有三样（没有补充）", AssistFiles.builtinOrder.filter { k in (try? String(contentsOfFile: dir + "/\(k).md", encoding: .utf8))?.contains("## ") == false }.allSatisfy { k in all.first { $0.key == k }?.body.isEmpty ?? false })
+        ok("新放的文件就是一个新 bot（名字、能力）", w?.name == "周报 bot" && w?.caps == ["note", "conv"] && w?.builtin == false)
+        ok("旧格式：一行职责 + 下面的内容合成负责的事项", w?.brief == "汇总待测和备忘写一句话进展\n\n要数据就叫别的 bot。", w?.brief ?? "")
+        ok("内置 bot 是新格式、负责的事项不空", AssistFiles.builtinOrder.filter { k in (try? String(contentsOfFile: dir + "/\(k).md", encoding: .utf8))?.contains("format: 2") == true }.allSatisfy { k in !(all.first { $0.key == k }?.brief.isEmpty ?? true) })
         let o = all.first { $0.key == "oldie" }
         ok("旧格式也认（# 名字、> 职责、没有能力）", o?.name == "老格式 bot" && o?.brief == "没有文件头的旧说明" && o?.caps == [])
         ok("总管说明不算 bot、坏文件名不算", !keys.contains("coordinator") && !keys.contains("bad name"))
         ok("caps 里不认识的命令组会丢掉", AssistFiles.parse(key: "x", text: "---\ncaps: note, rm, worktrack\n---\n").caps == ["note"])
         ok("总管说明里列出了新 bot", AssistFiles.coordinator()?.contains("weekly（周报 bot）") ?? false)
+        ok("名单里多行的负责事项缩进，还算一条", AssistFiles.roster().contains("汇总待测和备忘写一句话进展\n  \n  要数据就叫别的 bot。") || AssistFiles.roster().contains("汇总待测和备忘写一句话进展\n\n  要数据就叫别的 bot。"), AssistFiles.roster())
         let hs = w.map { AssistFiles.helperSystem($0, token: "tok123", chain: ["conv", "weekly"]) } ?? ""
         print("\n[拼出来的提示]")
         ok("有公共调用说明（带令牌）", hs.contains("# 别的 bot") && hs.contains("bot ask --from tok123 --to") && hs.contains("bot wait --from tok123"))
@@ -99,27 +100,34 @@ enum AssistantTest {
         ok("公共说明列了别的 bot（名字和负责的事）、不列自己", hs.contains("- note（备忘 bot）：主人随手记的备忘") && !hs.contains("- weekly（"))
         ok("有勾选能力的用法（note、conv）", hs.contains("# 能力：备忘（note）") && hs.contains("# 能力：对话跟进和待测（conv）") && hs.contains(HubPaths.cliCommand + " note add"))
         ok("没有没勾的能力（todo、run、action）", !hs.contains("（todo）") && !hs.contains("（run）") && !hs.contains("（action）") && !hs.contains(" action run"))
-        ok("负责的事项写进提示", hs.contains("你负责的事：汇总待测和备忘写一句话进展"))
-        ok("补充附在最后", hs.hasSuffix("# 补充\n\n要数据就叫别的 bot。"), String(hs.suffix(60)))
+        ok("负责的事项原样写进提示（保留换行）", hs.contains("你负责的事：\n汇总待测和备忘写一句话进展\n\n要数据就叫别的 bot。"))
+        ok("没有单独的补充段", !hs.contains("# 补充"))
         ok("被叫来的 bot 知道是谁叫的", hs.contains("对话 bot 交给你的"))
-        let three = AssistFiles.parse(key: "mini", text: "---\nname: 迷你 bot\nbrief: 只管备忘\ncaps: note\n---\n")
+        let three = AssistFiles.parse(key: "mini", text: "---\nname: 迷你 bot\ncaps: note\nformat: 2\n---\n只管备忘。\n\n- 第二行：周五的加【周报】前缀\n> 第三行原样\n# 第四行也原样\n")
         let hm = AssistFiles.helperSystem(three, token: "t", chain: ["mini"])
-        ok("定义只有三样也能跑（提示里有能力用法和调用说明、没有补充）", three.body.isEmpty && hm.contains("# 能力：备忘（note）") && hm.contains("# 别的 bot") && !hm.contains("# 补充"))
+        ok("新格式：多行负责事项原样读出（# 和 > 开头的行也不丢）", three.brief == "只管备忘。\n\n- 第二行：周五的加【周报】前缀\n> 第三行原样\n# 第四行也原样", three.brief)
+        ok("定义只有三样也能跑（提示里有能力用法和调用说明）", hm.contains("# 能力：备忘（note）") && hm.contains("# 别的 bot") && hm.contains("> 第三行原样"))
         let hn = AssistFiles.helperSystem(AssistFiles.load("caller")!, token: "t", chain: ["caller"])
         ok("没勾能力的 bot：没有能力段，靠叫别人", !hn.contains("# 你的能力") && hn.contains("你没有直接读写数据的能力"))
 
         print("\n[旧说明迁移]")
         let oldNote = Self.legacyNote
-        let mn = BotMigrate.migrated(key: "note", text: oldNote, known: BotLegacy.sections.union(AssistCaps.allSections()))
-        ok("内置原样的旧说明：迁完只剩三样", BotMigrate.splitFront(mn).body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && mn.contains("caps: note"), mn)
+        let K = BotLegacy.sections.union(AssistCaps.allSections())
+        let mn = BotMigrate.migrated(key: "note", text: oldNote, known: K)
+        let mnd = BotDoc.from(key: "note", text: mn)
+        ok("内置原样的旧说明：迁完负责的事项只剩原来那一句", mn.contains("format: 2") && mnd.brief == "备忘：主人随手记的事——列出 / 搜索、新建文字备忘、修改、删除。" && mn.contains("caps: note"), mn)
         let mine = oldNote.replacingOccurrences(of: "## 常见请求怎么办", with: "## 主人自己加的\n\n- 周五的备忘都加上【周报】前缀。\n\n## 常见请求怎么办")
             .replacingOccurrences(of: "- 汇报时写出备忘的内容和编号，方便主人核对。", with: "- 汇报时写出备忘的内容和编号，方便主人核对。主人改过：再附上时间。")
-        let mm = BotMigrate.migrated(key: "note", text: mine, known: BotLegacy.sections.union(AssistCaps.allSections()))
-        let mb = BotMigrate.splitFront(mm).body
-        ok("改过的旧说明：自己加的段留进补充", mb.contains("## 主人自己加的") && mb.contains("周五的备忘都加上【周报】前缀"))
+        let mm = BotMigrate.migrated(key: "note", text: mine, known: K)
+        let mb = BotDoc.from(key: "note", text: mm).brief
+        ok("改过的旧说明：自己加的段接到负责的事项后面", mb.hasPrefix("备忘：主人随手记的事") && mb.contains("## 主人自己加的") && mb.contains("周五的备忘都加上【周报】前缀"), mb)
         ok("改过的旧说明：改过的段整段留着，不丢", mb.contains("主人改过：再附上时间") && mb.contains("## 常见请求怎么办"))
         ok("改过的旧说明：没改的命令用法去掉", !mb.contains("## 命令") && !mb.contains("## 数据怎么组织") && !mb.contains("什么时候叫别的 bot"))
-        ok("迁移是幂等的", BotMigrate.migrated(key: "note", text: mm, known: BotLegacy.sections.union(AssistCaps.allSections())) == mm)
+        ok("迁移是幂等的", BotMigrate.migrated(key: "note", text: mm, known: K) == mm && BotMigrate.migrated(key: "note", text: mn, known: K) == mn)
+        // 上一轮的格式（一行 brief + 补充）也合进来
+        let old2 = "---\nname: 周报\nbrief: 写周报\ncaps: note\n---\n## 怎么写\n\n先列本周备忘。\n"
+        let m2 = BotMigrate.migrated(key: "w2", text: old2, known: K)
+        ok("上一轮的补充合进负责的事项、迁两次一样", BotDoc.from(key: "w2", text: m2).brief == "写周报\n\n## 怎么写\n\n先列本周备忘。" && BotMigrate.migrated(key: "w2", text: m2, known: K) == m2, m2)
         // 覆盖文件：和内置一样的迁完删掉；改过的迁完留着
         try? fm.createDirectory(atPath: BotAdmin.overrides, withIntermediateDirectories: true)
         try? oldNote.write(toFile: BotAdmin.overridePath("note"), atomically: true, encoding: .utf8)
@@ -129,9 +137,12 @@ enum AssistantTest {
         BotMigrate.run()
         ok("覆盖文件：没改过内容的迁完和内置一样，删掉", !fm.fileExists(atPath: BotAdmin.overridePath("note")))
         let ao = (try? String(contentsOfFile: BotAdmin.overridePath("action"), encoding: .utf8)) ?? ""
-        ok("覆盖文件：改过的迁成新格式，补充里留着主人写的", ao.contains("周五的备忘都加上【周报】前缀") && !ao.contains("## 命令"), ao)
+        ok("覆盖文件：改过的迁成新格式，主人写的接在负责的事项后面", ao.contains("format: 2") && ao.contains("周五的备忘都加上【周报】前缀") && !ao.contains("## 命令"), ao)
         let oc = (try? String(contentsOfFile: dir + "/oldweekly.md", encoding: .utf8)) ?? ""
-        ok("自定义 bot：模板占位去掉，自己写的留进补充", oc.contains("## 怎么写") && oc.contains("先列本周备忘") && !oc.contains("这个 bot 管什么") && !oc.contains("什么时候叫别的 bot"), oc)
+        ok("自定义 bot：模板占位去掉，自己写的接进负责的事项", oc.contains("写周报\n\n## 怎么写") && oc.contains("先列本周备忘") && !oc.contains("这个 bot 管什么") && !oc.contains("什么时候叫别的 bot"), oc)
+        let before = [ao, oc]
+        BotMigrate.run()
+        ok("再迁一次什么都不变", [(try? String(contentsOfFile: BotAdmin.overridePath("action"), encoding: .utf8)) ?? "", (try? String(contentsOfFile: dir + "/oldweekly.md", encoding: .utf8)) ?? ""] == before)
         try? fm.removeItem(atPath: BotAdmin.overridePath("action")); try? fm.removeItem(atPath: dir + "/oldweekly.md")
         ok("总管的分派认新 bot、也认 helper 旧写法", AssistantStore.parsePlan(#"{"tasks":[{"bot":"weekly","task":"a"},{"helper":"note","task":"b"},{"bot":"nobody","task":"c"}]}"#)
             == .tasks([.init(helper: "weekly", task: "a"), .init(helper: "note", task: "b")]))
@@ -190,44 +201,47 @@ enum AssistantTest {
         let es = BotAdmin.entries()
         ok("列表：总管在最上面", es.first?.kind == .coordinator && es.first?.name == "总管")
         ok("列表：内置标内置、自定义标自定义", es.first { $0.key == "note" }?.kind == .builtin && es.first { $0.key == "weekly" }?.kind == .custom)
-        ok("列表：文件名不合法的列出来并写原因", es.first { $0.key == "bad name" }?.error?.contains("不合法") ?? false)
+        ok("列表：编号不合法的文件不列（不是桌宠建的，用不到）", !es.contains { $0.key == "bad name" })
 
-        // 新建
+        // 新建：只填名字，内部编号桌宠自己生成
         let k = (try? BotAdmin.create(name: "日报 助手")) ?? ""
-        ok("新建：填名字就建出来，文件名自动用拼音", k == "ri-bao-zhu-shou" && fm.fileExists(atPath: dir + "/\(k).md"), k)
+        ok("新建：只填名字就建出来，内部编号桌宠自己生成", k.hasPrefix("b") && k.count == 9 && AssistFiles.validKey(k) && fm.fileExists(atPath: dir + "/\(k).md"), k)
         let nd = try? BotAdmin.doc(k)
-        ok("新建：是自定义、定义只有三样（没有补充）", nd?.builtin == false && (nd?.body.isEmpty ?? false) && AssistFiles.keys.contains(k))
-        ok("新建：重名不让建、写原因", err { _ = try BotAdmin.create(name: "备忘 BOT") }.contains("重名"))
+        ok("新建：是自定义、名字对、负责的事项空着、能力都不勾", nd?.builtin == false && nd?.name == "日报 助手" && (nd?.brief.isEmpty ?? false) && (nd?.caps.isEmpty ?? false) && AssistFiles.keys.contains(k))
+        let dup = err { _ = try BotAdmin.create(name: "备忘 BOT") }
+        ok("新建：名字重复不让建、提示里不说文件", dup.contains("名字重复") && !dup.contains("文件"), dup)
         ok("新建：名字空着不让建", err { _ = try BotAdmin.create(name: "  ") }.contains("不能空着"))
         ok("新建：不能叫总管", err { _ = try BotAdmin.create(name: "总管") }.contains("第一层"))
-        let k2 = (try? BotAdmin.create(name: "Ri Bao 助手 2")) ?? ""
-        ok("新建：文件名重了自动加后缀", !k2.isEmpty && k2 != k, k2)
+        let k2 = (try? BotAdmin.create(name: "日报 助手 2")) ?? ""
+        ok("新建：再建一个，编号不重复", !k2.isEmpty && k2 != k, k2)
 
         // 改字段、改名
         if var d = nd {
-            d.brief = "每天下班前汇总一句话进展"; d.caps = ["conv", "note", "rm"]; d.body = "正文改过"
+            let multi = "每天下班前汇总一句话进展。\n\n- 先看待测，再看备忘\n- 周五多写一段本周小结\n> 引用的行也原样"
+            d.brief = multi; d.caps = ["conv", "note", "rm"]
             _ = try? BotAdmin.save(d)
             let s = AssistFiles.load(k)
-            ok("改字段：负责的事项、能力、补充存进文件，下一轮读到新的", s?.brief == "每天下班前汇总一句话进展" && s?.caps == ["note", "conv"] && s?.body == "正文改过", "\(String(describing: s))")
+            ok("改字段：多行负责事项和能力存进去，下一轮原样读到", s?.brief == multi && s?.caps == ["note", "conv"], "\(String(describing: s))")
+            let hp = s.map { AssistFiles.helperSystem($0, token: "t", chain: [k]) } ?? ""
+            ok("多行负责事项拼进提示时保留换行", hp.contains("你负责的事：\n" + multi))
+            // 旧聊天卡片：按内部编号去查当前名字
+            let card = AsstMsg(role: .helper, helper: k, task: "x", status: "done")
+            ok("改名前：卡片显示原名", AssistFiles.name(card.helper!) == "日报 助手")
             d.name = "日报 bot"
             let why = try? BotAdmin.save(d)
-            ok("改名：名字改了", why == .some(nil) && AssistFiles.load(k)?.name == "日报 bot")
+            ok("改名：名字改了，内部编号不变", why == .some(nil) && AssistFiles.load(k)?.name == "日报 bot" && fm.fileExists(atPath: dir + "/\(k).md"))
+            ok("改名后：旧卡片马上显示新名字", AssistFiles.name(card.helper!) == "日报 bot")
             d.name = "对话 bot"
             let why2 = (try? BotAdmin.save(d)) ?? nil
-            ok("改名：重名写原因、不存名字，别的照存", (why2?.contains("重名") ?? false) && AssistFiles.load(k)?.name == "日报 bot", why2 ?? "")
+            ok("改名：名字重复写原因、不存名字，别的照存", (why2?.contains("名字重复") ?? false) && AssistFiles.load(k)?.name == "日报 bot", why2 ?? "")
             d.name = ""
             ok("改名：名字空着写原因", ((try? BotAdmin.save(d)) ?? nil)?.contains("不能空着") ?? false)
         }
-        ok("改文件名：不合法写原因", err { try BotAdmin.rename(k, to: "日报") }.contains("不合法"))
-        ok("改文件名：和已有的重了写原因", err { try BotAdmin.rename(k, to: "note") }.contains("已经有"))
-        ok("改文件名：内置的不能改", err { try BotAdmin.rename("note", to: "memo") }.contains("不能改文件名"))
-        ok("改文件名：改成功，旧文件没了", err { try BotAdmin.rename(k, to: "daily") }.isEmpty && fm.fileExists(atPath: dir + "/daily.md") && !fm.fileExists(atPath: dir + "/\(k).md")
-           && AssistFiles.load("daily")?.name == "日报 bot")
 
         // 删除
         ok("删除：内置 bot 不能删", err { try BotAdmin.delete("note") }.contains("不能删") && fm.fileExists(atPath: dir + "/note.md"))
         ok("删除：总管不能删", err { try BotAdmin.delete("coordinator") }.contains("不能删"))
-        ok("删除：自定义 bot 删掉，名单里没了", err { try BotAdmin.delete("daily") }.isEmpty && !AssistFiles.keys.contains("daily") && !fm.fileExists(atPath: dir + "/daily.md"))
+        ok("删除：自定义 bot 删掉，名单里没了", err { try BotAdmin.delete(k) }.isEmpty && !AssistFiles.keys.contains(k) && !fm.fileExists(atPath: dir + "/\(k).md"))
         try? BotAdmin.delete(k2)
 
         // 内置 bot 改过：写覆盖文件，重装不盖掉，恢复默认回到内置
@@ -240,7 +254,7 @@ enum AssistantTest {
         ok("内置改过：下一轮用的是改过的", AssistFiles.load("note")?.brief == "主人改过的备忘职责" && BotAdmin.isModified("note"))
         ok("内置改过：内置标记还在", AssistFiles.load("note")?.builtin == true && BotAdmin.entries().first { $0.key == "note" }?.kind == .builtin)
         // 模拟重新跑 install.sh：内置那份被新版覆盖
-        try? base.replacingOccurrences(of: "brief: ", with: "brief: 新版内置 ").write(toFile: dir + "/note.md", atomically: true, encoding: .utf8)
+        try? base.replacingOccurrences(of: "format: 2\n---\n", with: "format: 2\n---\n新版内置 ").write(toFile: dir + "/note.md", atomically: true, encoding: .utf8)
         ok("重装后：改过的还在、没被盖掉", AssistFiles.load("note")?.brief == "主人改过的备忘职责")
         BotAdmin.restore("note")
         ok("恢复默认：回到内置那份", AssistFiles.load("note")?.brief.hasPrefix("新版内置") ?? false && !BotAdmin.isModified("note"))
@@ -268,7 +282,7 @@ enum AssistantTest {
     /// 客户端「助手」页截图（不跑 AI）：选总管、选内置 bot、选自定义 bot
     static func botSnaps(_ dir: String, done: @escaping (Int32) -> Void) {
         let h = AssistFiles.helpers
-        try? "---\nname: 周报 bot\nbrief: 汇总待测和备忘写一句话进展\ncaps: note, conv\n---\n# 周报 bot\n\n要数据就叫别的 bot。\n".write(toFile: h + "/weekly.md", atomically: true, encoding: .utf8)
+        try? "---\nname: 周报 bot\ncaps: note, conv\nformat: 2\n---\n每周五汇总待测和备忘，写一段本周进展。\n\n- 先看还有几条待测、挂了多久\n- 再看这周记过的备忘，按项目分组\n- 最后写三五句话，交给主人过目\n".write(toFile: h + "/weekly.md", atomically: true, encoding: .utf8)
         let shots: [(String, String)] = [("coordinator", "bots-coordinator.png"), ("note", "bots-builtin.png"), ("weekly", "bots-custom.png")]
         func next(_ i: Int) {
             guard i < shots.count else { try? FileManager.default.removeItem(atPath: h + "/weekly.md"); done(0); return }

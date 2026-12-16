@@ -48,16 +48,18 @@ struct AsstMsg: Codable, Identifiable, Hashable {
     var backend: String? = nil
 }
 
-/// 一个 bot 的定义（来自 assistant/helpers/<键>.md）。名单不写死：文件夹里放一个文件就多一个 bot。
-/// 定义就是文件头这几行：
+/// 一个 bot 的定义（来自 assistant/helpers/<内部编号>.md）。名单不写死：文件夹里放一个文件就多一个 bot。
+/// 内部编号（文件名）是桌宠自己定的：内置 bot 用 note 这类，主人新建的由桌宠生成；改名不改编号，界面上不出现。
+/// 现在的格式（format: 2）：
 ///   ---
 ///   name: 备忘 bot
-///   brief: 负责的事项，一两句（给总管和别的 bot 看）
 ///   caps: note            拥有的能力（notchctl 的命令组，逗号隔开；可以不写，那就只能叫别的 bot）
 ///   builtin: true         桌宠自带的（安装时会更新；主人在客户端改过的另存在 overrides/，安装不碰）
+///   format: 2
 ///   ---
-/// 文件头下面一般是空的；旧版「完整说明」迁移时，命令用法以外的内容留在这里，叫「补充」（选填）。
-/// 没有文件头的旧格式也认：第一行 # 是名字，第一行 > 是负责的事项，能力就是和文件同名的那组命令。
+///   负责的事项（多行，原样保留，不限长度）
+/// 旧格式也认：文件头里 brief: 一行是负责的事项，下面的旧「完整说明」去掉命令用法后接在后面（见 BotMigrate）；
+/// 没有文件头的更旧格式：第一行 # 是名字，第一行 > 是负责的事项，能力就是和文件同名的那组命令。
 struct HelperSpec: Equatable {
     let key: String
     let name: String
@@ -65,8 +67,8 @@ struct HelperSpec: Equatable {
     /// 拥有的能力（命令组）
     let caps: [String]
     let builtin: Bool
-    /// 补充（已去掉旧说明里的命令用法，替换过 {{CLI}}）
-    let body: String
+    /// 已不用（以前的「补充」并进了负责的事项），留着给读它的地方返回空
+    var body: String { "" }
 }
 
 /// 能力：notchctl 的一组命令。用法说明在 assistant/caps/<组>.md，桌宠自带
@@ -139,11 +141,17 @@ enum AssistFiles {
             body = lines[(end + 1)...].joined(separator: "\n").trimmingCharacters(in: .newlines)
         }
         let bl = body.components(separatedBy: "\n")
-        let extra = BotMigrate.extra(body)
         let name = meta["name"].flatMap { $0.isEmpty ? nil : $0 }
             ?? bl.first(where: { $0.hasPrefix("# ") }).map { String($0.dropFirst(2)).trimmingCharacters(in: .whitespaces) } ?? key
-        let brief = meta["brief"].flatMap { $0.isEmpty ? nil : $0 }
-            ?? bl.first(where: { $0.hasPrefix(">") }).map { String($0.dropFirst()).trimmingCharacters(in: .whitespaces) } ?? ""
+        let brief: String
+        if meta["format"] == "2" {
+            brief = body
+        } else {
+            // 旧格式：一行 brief + 旧说明里命令用法以外的内容（原来的「补充」）接在后面
+            let first = meta["brief"].flatMap { $0.isEmpty ? nil : $0 }
+                ?? bl.first(where: { $0.hasPrefix(">") }).map { String($0.dropFirst()).trimmingCharacters(in: .whitespaces) } ?? ""
+            brief = [first, BotMigrate.extra(body)].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        }
         let caps: [String]
         if let c = meta["caps"] {
             caps = c.split(whereSeparator: { $0 == "," || $0 == "，" || $0 == " " || $0 == "、" })
@@ -152,7 +160,7 @@ enum AssistFiles {
             caps = groups.contains(key) ? [key] : []
         }
         let builtin = ["true", "yes", "1", "是"].contains((meta["builtin"] ?? "").lowercased())
-        return HelperSpec(key: key, name: name, brief: brief, caps: caps, builtin: builtin, body: fill(extra))
+        return HelperSpec(key: key, name: name, brief: brief, caps: caps, builtin: builtin)
     }
 
     static func load(_ key: String) -> HelperSpec? {
@@ -185,10 +193,17 @@ enum AssistFiles {
         return nameCache.map[key] ?? key
     }
 
+    /// 多行的负责事项放进名单时，后面几行缩进两格，还算这一条
+    static func indent(_ s: String) -> String {
+        s.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: "\n  ")
+    }
+    /// 改名后马上用新名字（不等短缓存过期）
+    static func forgetNames() { nameCache = (.distantPast, [:]) }
+
     /// 名单（给总管和 bot 看）。except 是不列出来的（叫它自己没意义）
     static func roster(_ list: [HelperSpec] = all, except: String? = nil) -> String {
         list.filter { $0.key != except }.map { h in
-            "- \(h.key)（\(h.name)\(h.builtin ? "，内置" : "")）：\(h.brief)" + (h.caps.isEmpty ? "" : "　能力：" + h.caps.map { AssistCaps.meta($0).name }.joined(separator: "、"))
+            "- \(h.key)（\(h.name)\(h.builtin ? "，内置" : "")）：\(indent(h.brief))" + (h.caps.isEmpty ? "" : "　能力：" + h.caps.map { AssistCaps.meta($0).name }.joined(separator: "、"))
         }.joined(separator: "\n")
     }
 
@@ -207,7 +222,8 @@ enum AssistFiles {
         let callers = chain.dropLast().map { name($0) }
         var out = """
         【桌宠助手 · \(h.name)】你是桌宠「个人工作台」「助手」页签里的一个 bot：\(h.name)。\(callers.isEmpty ? "总管把主人一句话里归你的那部分交给了你。" : "这个任务是 \(callers.joined(separator: " → ")) 交给你的。")
-        你负责的事：\(h.brief.isEmpty ? "（没写）" : h.brief)
+        你负责的事：
+        \(h.brief.isEmpty ? "（没写）" : fill(h.brief))
 
         规则：
         - \(mine)用 shell 直接运行，一次一条，不要加 cd、管道、分号、重定向，也不要用 jq 之类处理输出（输出本来就是 JSON，自己读）。
@@ -221,16 +237,13 @@ enum AssistFiles {
             out += "# 你的能力\n\n" + h.caps.map { AssistCaps.usage($0) }.joined(separator: "\n\n") + "\n\n"
         }
         out += collab(token: token, list: list, except: h.key)
-        if !h.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            out += "\n\n# 补充\n\n" + h.body
-        }
         return out
     }
 
     /// 公共说明：别的 bot 是谁、怎么叫、什么时候叫（所有 bot 一样，由桌宠统一给）
     static func collab(token: String, list: [HelperSpec], except: String) -> String {
         let cli = HubPaths.cliCommand
-        let others = list.filter { $0.key != except }.map { "- \($0.key)（\($0.name)）：\($0.brief)" }.joined(separator: "\n")
+        let others = list.filter { $0.key != except }.map { "- \($0.key)（\($0.name)）：\(indent($0.brief))" }.joined(separator: "\n")
         return """
         # 别的 bot
 

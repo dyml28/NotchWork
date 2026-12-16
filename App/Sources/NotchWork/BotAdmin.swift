@@ -6,42 +6,30 @@ import Foundation
 //   - coordinator.md：总管。
 //   - overrides/<键>.md：主人改过的内置 bot / 总管。读的时候优先用它，install.sh 不碰这个文件夹，所以重装不会盖掉主人的修改。
 //     「恢复默认」就是删掉这份覆盖文件，回到内置那份。
-// 自定义 bot 直接改它自己的文件；能改名（显示的名字）、能改文件名（键）、能删。内置 bot 和总管不能删。
+// 自定义 bot 直接改它自己的文件；能改名、能删。内部编号（文件名）是桌宠自己生成的，改名不改它，界面上不出现。内置 bot 和总管不能删。
 
-/// 一份 bot 定义拆开后的样子。body 是选填的「补充」（旧说明迁移时留下的命令用法以外的内容；保留原文，不替换 {{CLI}}）
+/// 一份 bot 定义：名字、负责的事项（多行，原样保留，不替换 {{CLI}}）、能力
 struct BotDoc: Equatable {
     var key: String
     var name: String
     var brief: String
     var caps: [String]
     var builtin: Bool
-    var body: String
 
+    /// 认法和 AssistFiles.parse 一样（含旧格式：一行 brief + 旧说明里留下的内容，合成负责的事项）
     static func from(key: String, text t: String) -> BotDoc {
-        var meta: [String: String] = [:]
-        var body = t
-        let lines = t.components(separatedBy: "\n")
-        if lines.first?.trimmingCharacters(in: .whitespaces) == "---",
-           let end = lines.dropFirst().firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "---" }) {
-            for l in lines[1..<end] {
-                guard let c = l.firstIndex(of: ":") else { continue }
-                let k = l[..<c].trimmingCharacters(in: .whitespaces).lowercased()
-                meta[k] = l[l.index(after: c)...].trimmingCharacters(in: .whitespaces)
-            }
-            body = lines[(end + 1)...].joined(separator: "\n").trimmingCharacters(in: .newlines)
-        }
-        // 名字、职责、能力的认法和 AssistFiles.parse 一样（含没有文件头的旧格式）
         let s = AssistFiles.parse(key: key, text: t)
-        return BotDoc(key: key, name: s.name, brief: s.brief, caps: s.caps,
-                      builtin: ["true", "yes", "1", "是"].contains((meta["builtin"] ?? "").lowercased()), body: body)
+        return BotDoc(key: key, name: s.name, brief: s.brief, caps: s.caps, builtin: s.builtin)
     }
 
+    /// 存成新格式（format: 2）：负责的事项放在文件头下面，换行原样保留
     var text: String {
-        func one(_ s: String) -> String { s.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces) }
-        var h = "---\nname: \(one(name))\nbrief: \(one(brief))\ncaps: \(caps.joined(separator: ", "))\n"
+        let n = name.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+        var h = "---\nname: \(n)\ncaps: \(caps.joined(separator: ", "))\n"
         if builtin { h += "builtin: true\n" }
-        let b = body.trimmingCharacters(in: .newlines)
-        return h + "---\n" + (b.isEmpty ? "" : b + "\n")
+        h += "format: 2\n---\n"
+        let b = brief.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .newlines)
+        return h + (b.isEmpty ? "" : b + "\n")
     }
 }
 
@@ -95,18 +83,18 @@ enum BotAdmin {
 
     static func read(_ path: String) throws -> String {
         guard let d = FileManager.default.contents(atPath: path) else {
-            throw Failure.reason(FileManager.default.fileExists(atPath: path) ? "说明文件读不出来（没有读的权限）" : "说明文件不见了（可能被删了）")
+            throw Failure.reason(FileManager.default.fileExists(atPath: path) ? "这个 bot 的内容读不出来（没有读的权限）" : "这个 bot 已经不在了（可能被删了）")
         }
-        guard let t = String(data: d, encoding: .utf8) else { throw Failure.reason("说明文件读不出来（不是 UTF-8 文本），用文本编辑器另存为 UTF-8 再来") }
+        guard let t = String(data: d, encoding: .utf8) else { throw Failure.reason("这个 bot 的内容读不出来（被别的程序改坏了）。内置的点「恢复默认」，自己建的删掉重建") }
         return t
     }
 
-    /// 左边列表：总管在最上面，下面是所有 bot（内置在前），读不出来、文件名不合法的也列出来并写原因
+    /// 左边列表：总管在最上面，下面是所有 bot（内置在前），读不出来的也列出来并写原因；编号不合法的不是桌宠建的，用不到，不列
     static func entries() -> [Entry] {
         var out: [Entry] = []
         let cp = effectivePath(coordinatorKey)
         var ce = Entry(key: coordinatorKey, name: "总管", kind: .coordinator, file: cp)
-        if !FileManager.default.fileExists(atPath: basePath(coordinatorKey)) { ce.error = "缺少总管说明文件 coordinator.md，重新跑一次 install.sh" }
+        if !FileManager.default.fileExists(atPath: basePath(coordinatorKey)) { ce.error = "缺少总管的分派规则，重新安装一次桌宠" }
         else { do { _ = try read(cp) } catch { ce.error = reason(error) } }
         out.append(ce)
         let files = ((try? FileManager.default.contentsOfDirectory(atPath: AssistFiles.helpers)) ?? [])
@@ -115,10 +103,7 @@ enum BotAdmin {
         for f in files {
             let key = String(f.dropLast(3))
             let p = effectivePath(key)
-            guard AssistFiles.validKey(key) else {
-                bots.append(Entry(key: key, name: f, kind: .custom, error: "文件名「\(f)」不合法：只能用字母、数字、- 和 _，这个 bot 不会被用到。到文件夹里改个名就好", file: p))
-                continue
-            }
+            guard AssistFiles.validKey(key) else { continue }
             do {
                 let d = BotDoc.from(key: key, text: try read(p))
                 let base = (try? read(basePath(key))).map { BotDoc.from(key: key, text: $0).builtin } ?? d.builtin
@@ -155,7 +140,7 @@ enum BotAdmin {
             try fm.createDirectory(atPath: overrides, withIntermediateDirectories: true)
             try text.write(toFile: overridePath(key), atomically: true, encoding: .utf8)
         } else {
-            guard fm.fileExists(atPath: basePath(key)) else { throw Failure.reason("说明文件不见了（可能被删了）") }
+            guard fm.fileExists(atPath: basePath(key)) else { throw Failure.reason("这个 bot 已经不在了（可能被删了）") }
             try text.write(toFile: basePath(key), atomically: true, encoding: .utf8)
         }
     }
@@ -170,6 +155,7 @@ enum BotAdmin {
         let why = checkName(d.name, except: d.key)
         if why != nil { d.name = old.name }
         if old.text != d.text || (try? read(effectivePath(d.key))) != d.text { try write(d.key, d.text) }
+        AssistFiles.forgetNames()
         return why
     }
 
@@ -183,60 +169,30 @@ enum BotAdmin {
         if t.contains("\n") || t.contains("\r") { return "名字里不能换行" }
         if t == "总管" { return "「总管」是第一层的名字，bot 不能叫这个" }
         for e in entries() where e.key != except && e.kind != .coordinator && e.error == nil {
-            if e.name.compare(t, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame { return "和「\(e.name)」重名了，换一个名字（总管是按名字认 bot 的）" }
+            if e.name.compare(t, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame { return "名字重复：已经有一个叫「\(e.name)」的 bot 了，换一个名字" }
         }
         return nil
     }
 
-    /// 文件名（键）能不能用：只能是英文字母、数字、- 和 _（命令里要写它）
-    static func checkKey(_ k: String, except: String? = nil) -> String? {
-        if k.isEmpty { return "文件名不能空着" }
-        if k.count > 40 { return "文件名太长了，最多 40 个字符" }
-        let ok = k.unicodeScalars.allSatisfy { ($0.isASCII && CharacterSet.alphanumerics.contains($0)) || $0 == "-" || $0 == "_" }
-        if !ok || k.hasPrefix("_") || k.hasPrefix("-") { return "文件名「\(k)」不合法：只能用英文字母、数字、- 和 _，不能以 - 或 _ 开头" }
-        if k == coordinatorKey || k == "overrides" { return "「\(k)」是桌宠自己用的，换一个" }
-        if k != except {
-            let fm = FileManager.default
-            if fm.fileExists(atPath: basePath(k)) || entries().contains(where: { $0.key.lowercased() == k.lowercased() && $0.key != except }) {
-                return "已经有文件名叫「\(k)」的 bot 了，换一个"
-            }
+    /// 新 bot 的内部编号：桌宠自己生成（b 加 8 位随机字母数字），不重复；主人看不到
+    static func newKey() -> String {
+        let fm = FileManager.default
+        while true {
+            let k = "b" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
+            if !fm.fileExists(atPath: basePath(k)) && !fm.fileExists(atPath: overridePath(k)) { return k }
         }
-        return nil
-    }
-
-    /// 从名字生成文件名：中文转拼音、只留英文字母数字，重了就加 -2、-3
-    static func slug(_ name: String) -> String {
-        let latin = (name.applyingTransform(.toLatin, reverse: false) ?? name).applyingTransform(.stripDiacritics, reverse: false) ?? name
-        var s = ""
-        for ch in latin.lowercased().unicodeScalars {
-            if ch.isASCII && CharacterSet.alphanumerics.contains(ch) { s.unicodeScalars.append(ch) }
-            else if !s.hasSuffix("-") { s += "-" }
-        }
-        s = s.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-        if s.count > 30 { s = String(s.prefix(30)).trimmingCharacters(in: CharacterSet(charactersIn: "-")) }
-        if s.isEmpty || s.first?.isNumber == true { s = "bot" + (s.isEmpty ? "" : "-" + s) }
-        var k = s, n = 2
-        while checkKey(k) != nil { k = "\(s)-\(n)"; n += 1 }
-        return k
     }
 
     /// 新建一个自定义 bot，返回它的键
     static func create(name: String) throws -> String {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if let why = checkName(n) { throw Failure.reason(why) }
-        let key = slug(n)
-        let d = BotDoc(key: key, name: n, brief: "", caps: [], builtin: false, body: "")
+        let key = newKey()
+        let d = BotDoc(key: key, name: n, brief: "", caps: [], builtin: false)
         try FileManager.default.createDirectory(atPath: AssistFiles.helpers, withIntermediateDirectories: true)
         try d.text.write(toFile: basePath(key), atomically: true, encoding: .utf8)
+        AssistFiles.forgetNames()
         return key
-    }
-
-    /// 自定义 bot 改文件名（键）
-    static func rename(_ key: String, to new: String) throws {
-        guard key != coordinatorKey, !isBuiltin(key) else { throw Failure.reason("内置 bot 和总管不能改文件名") }
-        if new == key { return }
-        if let why = checkKey(new, except: key) { throw Failure.reason(why) }
-        try FileManager.default.moveItem(atPath: basePath(key), toPath: basePath(new))
     }
 
     /// 删除自定义 bot
@@ -244,7 +200,7 @@ enum BotAdmin {
         if key == coordinatorKey { throw Failure.reason("总管不能删") }
         if isBuiltin(key) { throw Failure.reason("内置 bot 不能删，改坏了可以点「恢复默认」") }
         let fm = FileManager.default
-        guard fm.fileExists(atPath: basePath(key)) else { throw Failure.reason("说明文件已经不在了") }
+        guard fm.fileExists(atPath: basePath(key)) else { throw Failure.reason("这个 bot 已经不在了") }
         try fm.removeItem(atPath: basePath(key))
         try? fm.removeItem(atPath: overridePath(key))
     }

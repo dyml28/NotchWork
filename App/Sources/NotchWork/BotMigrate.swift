@@ -4,7 +4,8 @@ import Foundation
 // 以前每个 bot 文件下面是一大段「完整说明」（命令用法、数据怎么组织、常见请求怎么办、怎么叫别的 bot）。
 // 现在命令用法搬进了能力说明（assistant/caps/），怎么叫别的 bot 由桌宠统一给，bot 文件只剩文件头。
 // 迁移：按「## 」分段，和桌宠自带过的段落（BotLegacy）或现在能力说明里的段落一样的去掉；
-// 开头重复的「# 名字」「> 职责」去掉；剩下的（主人自己写的、改过的）原样留在文件头下面，叫「补充」。
+// 开头重复的「# 名字」「> 职责」去掉；剩下的（主人自己写的、改过的）接在负责的事项后面，内容不丢。
+// 迁完存成新格式（format: 2，负责的事项多行放在文件头下面）；已经是新格式的不再动，所以迁几次都一样。
 // 自定义 bot 和 overrides/ 里改过的内置 bot 都迁；迁完和内置那份一样的覆盖文件删掉。
 
 enum BotMigrate {
@@ -50,10 +51,8 @@ enum BotMigrate {
 
     /// 一个文件迁成新格式后的全文；已经是新格式就原样返回
     static func migrated(key: String, text: String, known: Set<String>) -> String {
-        let d = BotDoc.from(key: key, text: text)
-        var n = d
-        n.body = extra(d.body, known: known)
-        return n.body == d.body && !splitFront(text).front.isEmpty ? text : n.text
+        if splitFront(text).front.contains(where: { $0.replacingOccurrences(of: " ", with: "") == "format:2" }) { return text }
+        return BotDoc.from(key: key, text: text).text
     }
 
     /// 其它 bot 正在用的名字（换回内置名字前看一眼，免得重名）
@@ -84,7 +83,10 @@ enum BotMigrate {
                 if dir == BotAdmin.overrides, let bt = try? String(contentsOfFile: BotAdmin.basePath(key), encoding: .utf8) {
                     let base = BotDoc.from(key: key, text: bt)
                     var d = BotDoc.from(key: key, text: m)
-                    if BotLegacy.briefs.contains(d.brief) { d.brief = base.brief }
+                    // 负责的事项开头还是旧版内置那句：换成现在内置的，后面接着的（主人加的）照留
+                    if let old = BotLegacy.briefs.filter({ d.brief == $0 || d.brief.hasPrefix($0 + "\n") }).max(by: { $0.count < $1.count }) {
+                        d.brief = base.brief + d.brief.dropFirst(old.count)
+                    }
                     if BotLegacy.names.contains(d.name) && !names(except: key).contains(base.name) { d.name = base.name }
                     m = d.text
                 }

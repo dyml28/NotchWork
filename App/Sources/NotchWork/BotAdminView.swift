@@ -106,7 +106,7 @@ struct TwoClickButton: View {
     }
 }
 
-/// 读不出来、文件名不合法的：写原因，给个在访达里看的入口
+/// 读不出来的：写原因，能重新读、恢复默认（内置改过的）或删掉（自己建的）
 struct BrokenDetail: View {
     var entry: BotAdmin.Entry
     var error: String
@@ -115,12 +115,12 @@ struct BrokenDetail: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(entry.name).font(.title3.bold())
             Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Pal.orange)
-            Text("文件：" + entry.file).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             HStack {
-                Button("在访达中显示") { NSWorkspace.shared.selectFile(entry.file, inFileViewerRootedAtPath: "") }
                 Button("重新读一次") { model.reload() }
                 if entry.kind != .coordinator && BotAdmin.isModified(entry.key) {
                     TwoClickButton(title: "恢复默认", confirm: "再点一次，改动不要了") { BotAdmin.restore(entry.key); model.reload() }
+                } else if entry.kind == .custom {
+                    TwoClickButton(title: "删除", confirm: "再点一次删除") { try? BotAdmin.delete(entry.key); model.reload() }
                 }
             }
         }.padding(18)
@@ -132,15 +132,10 @@ struct BotDetail: View {
     @ObservedObject var model: BotAdminModel
     @State private var doc: BotDoc? = nil
     @State private var loadError = ""
-    @State private var fileKey = ""
     @State private var nameError = ""
-    @State private var keyError = ""
     @State private var saveError = ""
     @State private var builtin = false
     @State private var modified = false
-    /// 有补充（旧说明迁移留下的）才显示这一栏，默认收起
-    @State private var hasExtra = false
-    @State private var extraOpen = false
 
     var body: some View {
         ScrollView {
@@ -153,7 +148,7 @@ struct BotDetail: View {
         .onAppear(perform: load)
     }
 
-    private var binding: Binding<BotDoc> { Binding(get: { doc ?? BotDoc(key: key, name: "", brief: "", caps: [], builtin: false, body: "") }, set: { doc = $0; save() }) }
+    private var binding: Binding<BotDoc> { Binding(get: { doc ?? BotDoc(key: key, name: "", brief: "", caps: [], builtin: false) }, set: { doc = $0; save() }) }
 
     @ViewBuilder private var form: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -178,13 +173,16 @@ struct BotDetail: View {
                 TextField("名字", text: binding.name).textFieldStyle(.roundedBorder)
                 if !nameError.isEmpty { err(nameError) }
             }
-            field("文件名", hint: builtin ? "内置 bot 的文件名不能改" : "命令里叫它用这个（只能英文字母、数字、- 和 _），回车生效") {
-                TextField("文件名", text: $fileKey).textFieldStyle(.roundedBorder).disabled(builtin)
-                    .onSubmit(renameKey)
-                if !keyError.isEmpty { err(keyError) }
-            }
-            field("负责的事项", hint: "一两句。总管按这个决定交不交给它，别的 bot 也按这个找它帮忙") {
-                TextField("它负责什么", text: binding.brief, axis: .vertical).lineLimit(1...3).textFieldStyle(.roundedBorder)
+            field("负责的事项", hint: "总管按这个决定交不交给它，别的 bot 也按这个找它帮忙；想写多少写多少，回车换行") {
+                // 多行：随内容长高，不限行数
+                TextField("它负责什么、主人通常会怎么说、有什么要注意的", text: binding.brief, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(.body)
+                    .lineLimit(1...)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 7).padding(.vertical, 5)
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
+                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.gray.opacity(0.35)))
             }
             field("拥有的能力", hint: "勾上的它能直接用，用法桌宠会自动告诉它；没勾的需要时会找负责的 bot 帮忙") {
                 ForEach(AssistFiles.groups, id: \.self) { g in
@@ -198,18 +196,6 @@ struct BotDetail: View {
             }
             Text("怎么叫别的 bot 不用写：桌宠会把别的 bot 是谁、怎么叫告诉每个 bot，它只在自己的能力做不了时才叫。")
                 .font(.caption).foregroundStyle(.secondary)
-            if hasExtra {
-                DisclosureGroup(isExpanded: $extraOpen) {
-                    TextEditor(text: binding.body).font(.system(size: 12, design: .monospaced))
-                        .frame(minHeight: 160).padding(4)
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.3)))
-                } label: {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("补充").font(.headline)
-                        Text("选填。以前的完整说明里你自己写的内容（命令用法以外的）留在这里，会附在它的提示最后").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
             if !saveError.isEmpty { err(saveError) }
         }
         .padding(18)
@@ -227,12 +213,9 @@ struct BotDetail: View {
         do {
             doc = try BotAdmin.doc(key); loadError = ""
         } catch { doc = nil; loadError = BotAdmin.reason(error) }
-        fileKey = key
         builtin = BotAdmin.isBuiltin(key)
         modified = BotAdmin.isModified(key)
-        hasExtra = !(doc?.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        extraOpen = false
-        nameError = ""; keyError = ""; saveError = ""
+        nameError = ""; saveError = ""
     }
 
     func save() {
@@ -247,15 +230,6 @@ struct BotDetail: View {
         }
     }
 
-    func renameKey() {
-        let k = fileKey.trimmingCharacters(in: .whitespaces)
-        guard k != key else { keyError = ""; return }
-        do {
-            try BotAdmin.rename(key, to: k)
-            keyError = ""
-            model.reload(); model.selected = k
-        } catch { keyError = BotAdmin.reason(error) }
-    }
 }
 
 struct CoordinatorDetail: View {

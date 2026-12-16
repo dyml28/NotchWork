@@ -277,7 +277,8 @@ struct AsstPermCard: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "hand.raised").font(.system(size: FS.iconSmall)).foregroundStyle(asstOrange)
-                Text(m.text).font(.system(size: FS.small, weight: .semibold)).foregroundStyle(Color(white: 0.85))
+                // 按内部编号查现在的名字：bot 改过名，旧卡片也显示新名字
+                Text(m.helper.map { AssistFiles.name($0) + "想做一件需要你确认的事" } ?? m.text).font(.system(size: FS.small, weight: .semibold)).foregroundStyle(Color(white: 0.85))
                 Spacer()
                 switch m.status {
                 case "allowed": Badge(text: "已允许这一次", fg: asstGreen, bg: Color.green.opacity(0.15), fs: FS.small)
