@@ -1,7 +1,7 @@
 import Foundation
 
 // MARK: - 云之家「自己发给自己」：总管的一个入口
-// 主人在云之家（手机）里给自己发文字消息 → 桌宠每 10 秒查一次这一个对话 → 新的文字消息交给「助手」页签的总管，
+// 主人在云之家（手机）里给自己发文字消息 → 桌宠每 5 秒查一次这一个对话 → 新的文字消息交给「助手」页签的总管，
 // 和主人在助手页签里直接说话一样（总管照常分派给别的 bot）→ 做完把结果发回这个对话。
 // - 要不要先回一句「收到，处理中」由总管判断：打招呼、一句话能答的、查一下马上有结果的，只发一条结果；
 //   要转交 bot 做多步、耗时的事（总管分派时没标 quick），先回「收到，处理中」（不贴原话），做完再发结果。
@@ -17,10 +17,10 @@ import Foundation
 // - 多轮对话按引用回复分：主人引用回复某条（自己以前的指令，或桌宠发回的「收到」、结果），就接着那条所属的总管对话聊；
 //   不是引用回复的一律开新对话。引用的是桌宠没处理过的旧消息，也开新对话，把被引用内容的摘要带上作背景。
 //   每条消息属于哪个对话记在 threads 里（按 replyMsgId 找，找不到再按 replyRootMsgId 找）；桌宠发回的都引用主人那条指令。
-// - 限流（10000429 / rate_limit / 请求过于频繁）：先等 15 秒，再限流等 30 秒，再往后每次 60 秒；一成功就恢复每 10 秒。
+// - 限流（10000429 / rate_limit / 请求过于频繁）：先等 15 秒，再限流等 30 秒，再往后每次 60 秒；一成功就恢复每 5 秒。
 //   同一个云之家账号 FRIDAY 也在用，它一阵阵地发很多请求，限流多半是它那阵引起的，所以第一次只短等一下。读失败不推进游标，不漏消息。
-// - 读请求最多等 10 秒（平时 0.3 秒就回），没回就算这次没查到，下一轮照常 10 秒后再试，不额外等。
-// - 登录过期、本机没有 yzj-cli：停下不再每 10 秒试，设置里那一项上显示一句原因；之后每 5 分钟悄悄再试一次，或主人重开开关时马上试。
+// - 读请求最多等 10 秒（平时 0.3 秒就回），没回就算这次没查到，下一轮照常 5 秒后再试，不额外等。
+// - 登录过期、本机没有 yzj-cli：停下不再每 5 秒试，设置里那一项上显示一句原因；之后每 5 分钟悄悄再试一次，或主人重开开关时马上试。
 // - 日志 yzj-self.log：每次调 yzj-cli 的用时和结果、读到新消息比发送时晚了多少秒、每次等待的原因和时长。不记消息内容和凭证；
 //   超过 1 MB 换成 yzj-self.log.1（只留这一份旧的），合起来大约最近三四天。
 
@@ -67,7 +67,7 @@ final class YzjSelfChat: ObservableObject {
     static let legacyMark = "【桌宠】"
     /// 结果最多发多少字，再长就截断、提示去桌宠里看全文
     static let maxLen = 1500
-    static let interval: TimeInterval = 10
+    static let interval: TimeInterval = 5
     /// 限流后一次次拉长的等待：15、30，之后每次 60 秒；一成功就从头来
     static let rateDelays: [TimeInterval] = [15, 30, 60]
     static let rateDelay: TimeInterval = 60
@@ -170,7 +170,7 @@ final class YzjSelfChat: ObservableObject {
                 loop = Task { [weak self] in
                     while !Task.isCancelled {
                         await self?.tick()
-                        // 下一次：10 秒后；在等限流、登录的，等到那个时候（不再按 10 秒取整，等 15 秒就是 15 秒）
+                        // 下一次：5 秒后；在等限流、登录的，等到那个时候（不再按 5 秒取整，等 15 秒就是 15 秒）
                         guard let nb = self?.notBefore else { return }
                         let next = max(Date().addingTimeInterval(Self.interval), nb)
                         while !Task.isCancelled, Date() < next {
@@ -288,7 +288,7 @@ final class YzjSelfChat: ObservableObject {
         ["text", "md", "markdown"].contains(((m["msgType"] as? String) ?? "").lowercased())
     }
 
-    /// 一次查询。外面每 10 秒调一次
+    /// 一次查询。外面每 5 秒调一次
     func tick() async {
         guard active, !halted, Date() >= notBefore else { return }
         // 两次检查隔得太久（又不是在等），记一笔：能看出检查循环有没有被耽误
@@ -338,7 +338,7 @@ final class YzjSelfChat: ObservableObject {
     }
 
     private func listening() {
-        status = working ? "在处理你发来的一条" + (queued > 0 ? "，后面还有 \(queued) 条排队" : "") : "开着：每 10 秒看一次你在云之家发给自己的消息"
+        status = working ? "在处理你发来的一条" + (queued > 0 ? "，后面还有 \(queued) 条排队" : "") : "开着：每 \(Int(Self.interval)) 秒看一次你在云之家发给自己的消息"
     }
 
     private func poll() async {

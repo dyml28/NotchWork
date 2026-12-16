@@ -340,6 +340,7 @@ enum YzjSelfTest {
         y.clearWait()
         await y.tick(); await idle(y)
         check("一成功就清零，下次限流又从 15 秒起", y.rateStep == 0 && y.rateUntil == nil)
+        check("成功后状态写着每 5 秒看一次", y.status.contains("每 5 秒看一次"), y.status)
         check("上次查询：刚查过", y.pulse().hasPrefix("上次查询：0 秒前") || y.pulse().hasPrefix("上次查询：1 秒前"), y.pulse())
         check("几分钟前的写成分钟", y.pulse(Date().addingTimeInterval(130)).hasPrefix("上次查询：2 分钟前"), y.pulse(Date().addingTimeInterval(130)))
         let logRate = (YzjLog.memory ?? []).joined()
@@ -359,6 +360,7 @@ enum YzjSelfTest {
         }
         hang = true
         await y.tick()
+        check("平时每 5 秒查一次", YzjSelfChat.interval == 5, "\(YzjSelfChat.interval)")
         check("读请求最多等 10 秒", timeouts["读"] == 10, "\(timeouts)")
         check("读超时：不额外等 30 秒，下一轮照常查", y.notBefore <= Date() && !y.problem && y.status.contains("没响应"), "\(y.status) \(y.notBefore)")
         hang = false
@@ -406,7 +408,7 @@ enum YzjSelfTest {
         check("登录过期：停下，提示去终端登录", y.problem && y.status.contains("yzj-cli auth login"), y.status)
         let na = calls.count
         await y.tick(); await y.tick()
-        check("不再每 10 秒试", calls.count == na)
+        check("不再每 5 秒试", calls.count == na)
         set("auth", false)
         y.clearWait()
         await y.tick(); await idle(y)
