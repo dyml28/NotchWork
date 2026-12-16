@@ -374,6 +374,22 @@ final class NoteTextView: NSTextView {
         return super.performKeyEquivalent(with: e)
     }
 
+    /// 弹窗里选中文字右键：多一项「引用到对话」
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let m = super.menu(for: event) ?? NSMenu()
+        guard window is FloatPanel, selectedRange().length > 0 else { return m }
+        let it = NSMenuItem(title: "引用到对话", action: #selector(quoteSelection), keyEquivalent: "")
+        it.target = self
+        m.insertItem(it, at: 0)
+        m.insertItem(.separator(), at: 1)
+        return m
+    }
+    @objc private func quoteSelection() {
+        let t = (string as NSString).substring(with: selectedRange()).replacingOccurrences(of: "\u{FFFC}", with: "")
+        guard !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        MainActor.assumeIsolated { QuoteStore.shared.add(.selection(t, from: "备忘")) }
+    }
+
     override func paste(_ sender: Any?) {
         let imgs = NoteImages.fromPasteboard()
         if imgs.isEmpty { pasteAsPlainText(sender) }

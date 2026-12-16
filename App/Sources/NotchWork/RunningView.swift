@@ -69,6 +69,7 @@ struct RunRow: View {
             .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 2).fill(runGreen).frame(width: 3).padding(.vertical, 4) }
             .contentShape(RoundedRectangle(cornerRadius: 10))
         }.buttonStyle(.plain)
+        .quoteMenu { [item] in .run(item) }
     }
 }
 

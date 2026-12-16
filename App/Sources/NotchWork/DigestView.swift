@@ -49,6 +49,8 @@ struct PendingRow: View {
         .padding(.vertical, 10).padding(.horizontal, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(red: 0.10, green: 0.10, blue: 0.11), in: RoundedRectangle(cornerRadius: 10))
+        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .quoteMenu { [it] in .pending(it) }
         .overlay(alignment: .leading) {
             if Age.level(it.minutes) == 2 { RoundedRectangle(cornerRadius: 2).fill(Color(red: 1, green: 0.42, blue: 0.42)).frame(width: 3).padding(.vertical, 4) }
             else if Age.level(it.minutes) == 1 { RoundedRectangle(cornerRadius: 2).fill(Color(red: 1, green: 0.78, blue: 0.3)).frame(width: 3).padding(.vertical, 4) }

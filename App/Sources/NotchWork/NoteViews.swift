@@ -182,6 +182,8 @@ struct NoteRow: View {
             }.opacity(hover ? 1 : 0).padding(.top, 12).padding(.trailing, 12)
         }
         .background(Color(red: 0.10, green: 0.10, blue: 0.11), in: RoundedRectangle(cornerRadius: 10))
+        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .quoteMenu { [n] in .note(n) }
         .onHover { hover = $0 }
     }
 }

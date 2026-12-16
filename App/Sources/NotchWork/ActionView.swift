@@ -196,6 +196,8 @@ struct ActionRow: View {
         }
         .padding(.vertical, 10).padding(.horizontal, 12)
         .background(actBg, in: RoundedRectangle(cornerRadius: 10))
+        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .quoteMenu { [c, store] in .action(c, last: store.latest(c)) }
     }
 
     @ViewBuilder
@@ -253,6 +255,7 @@ struct CandidateRow: View {
                     Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: FS.iconSmall, weight: .semibold)).foregroundStyle(Color(white: 0.45)).padding(.top, 4)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
+            .quoteMenu { [c] in .candidate(c) }
             if open {
                 VStack(alignment: .leading, spacing: 6) {
                     if !c.why.isEmpty { Text("为什么：" + c.why).font(.system(size: FS.small)).foregroundStyle(Color(white: 0.65)).fixedSize(horizontal: false, vertical: true) }

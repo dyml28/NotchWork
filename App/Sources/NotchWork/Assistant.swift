@@ -61,6 +61,8 @@ struct AsstMsg: Codable, Identifiable, Hashable {
     /// 用灵基 Build 跑的：用了哪个 Build 智能体（名字），总管为什么选它（一句话）
     var agent: String? = nil
     var why: String? = nil
+    /// 主人的话：在弹窗里右键「引用到对话」带过来的引用（每条一段：来源 · 标题，下面几行内容），显示成引用块
+    var quotes: [String]? = nil
 }
 
 /// 一个 bot 的定义（来自 assistant/helpers/<内部编号>.md）。名单不写死：文件夹里放一个文件就多一个 bot。
@@ -489,13 +491,15 @@ final class AssistantStore: ObservableObject {
     }
 
     // MARK: 发一句话
-    func send(_ text: String) {
+    /// quotes：弹窗里右键引用的条目；显示在这句话上方，定位信息只写进给总管的说明
+    func send(_ text: String, quotes: [ChatQuote] = []) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, !busy else { return }
-        append(AsstMsg(role: .user, text: t, backend: backend.rawValue))
+        append(AsstMsg(role: .user, text: t, backend: backend.rawValue, quotes: quotes.isEmpty ? nil : quotes.map(\.display)))
         busy = true; stopped = false
+        let note = ChatQuote.prompt(quotes)
         Task {
-            await self.turn(t)
+            await self.turn(t, note: note)
             self.busy = false; self.phase = ""
             self.saveNow()
         }
@@ -752,7 +756,10 @@ final class AssistantStore: ObservableObject {
     /// thread 不为空时只带这个对话的（云之家的新任务就是从头开始）
     private func recap(thread: String? = nil) -> String {
         let l = messages.dropLast().filter { ($0.role == .user || $0.role == .boss) && (thread == nil ? $0.thread == nil : $0.thread == thread) }.suffix(12)
-        return l.map { ($0.role == .user ? "主人：" : bossName + "：") + String($0.text.prefix(300)) }.joined(separator: "\n")
+        return l.map { m in
+            let q = (m.quotes ?? []).map { "（引用：" + String($0.replacingOccurrences(of: "\n", with: "；").prefix(150)) + "）" }.joined()
+            return (m.role == .user ? "主人：" : bossName + "：") + q + String(m.text.prefix(300))
+        }.joined(separator: "\n")
     }
 
     /// 某张 bot 卡叫过的 bot（一层层往下）写成给总管看的几行

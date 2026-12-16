@@ -160,8 +160,12 @@ struct AsstRow: View {
                     if m.source == "yzj" {
                         Label(m.followUp == true ? "来自云之家 · 接着上一轮" : "来自云之家", systemImage: "iphone").font(.system(size: FS.small)).foregroundStyle(Color(white: 0.6))
                     }
-                    Text(m.text).font(.system(size: FS.body)).foregroundStyle(.white).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 6) {
+                        // 在弹窗里右键「引用到对话」带来的引用，显示在问题上方
+                        ForEach(Array((m.quotes ?? []).enumerated()), id: \.offset) { _, q in AsstQuoteBlock(text: q) }
+                        Text(m.text).font(.system(size: FS.body)).foregroundStyle(.white).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                         .padding(.vertical, 8).padding(.horizontal, 12)
                         .background(asstPurple.opacity(0.85), in: RoundedRectangle(cornerRadius: 12))
                 }

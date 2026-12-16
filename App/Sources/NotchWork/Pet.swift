@@ -135,6 +135,7 @@ final class PetController {
         model.onOpenNotes = { [weak self] in self?.setOpen(false); onOpenNotes() }
         model.onToggle = { [weak self] e in self?.setOpen(e) }
         model.onWantKey = { [weak self] in self?.popup.makeKey() }
+        QuoteStore.shared.model = model
         dragon.onClick = { [weak self] in guard let self else { return }; self.setOpen(!self.open) }
         dragon.onDragStart = { [weak self] in self?.setOpen(false) }
         dragon.onDragEnd = { [weak self] in self?.savePosition(); self?.updateFacing() }
@@ -363,6 +364,8 @@ final class PetController {
                 escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
                     MainActor.assumeIsolated {
                         guard let self, e.keyCode == 53, e.window === self.popup, (self.model.preview != nil || self.model.detail != nil) else { return e }
+                        // 悬浮引用框开着时，Esc 先收起它（输入框自己处理）
+                        if QuoteStore.shared.isOpen && self.model.tab != 6 { return e }
                         // 先收大图，再收详情
                         if self.model.preview != nil { self.model.preview = nil } else { self.model.detail = nil }
                         return nil

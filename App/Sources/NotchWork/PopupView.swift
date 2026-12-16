@@ -54,6 +54,8 @@ struct NotchExpanded: View {
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay { PopupDetailLayer(model: model, store: store) }
+        // 右键「引用到对话」后的悬浮对话框：盖在当前页签（和详情页）底部，不切页签
+        .overlay { QuoteComposerLayer(model: model) }
         .overlay { if let p = model.preview { ImagePreview(name: p) { model.preview = nil } } }
     }
 }
@@ -268,6 +270,7 @@ struct ConvTab: View {
         .background(Color(red: 0.10, green: 0.10, blue: 0.11), in: RoundedRectangle(cornerRadius: 10))
         .contentShape(RoundedRectangle(cornerRadius: 10))
         .onTapGesture { toggle(c.id) }
+        .quoteMenu { .conv(c) }
         .help(open ? "点一下收起" : "点一下看详情")
         .overlay(alignment: .leading) {
             if stale { RoundedRectangle(cornerRadius: 2).fill(Color(red: 1, green: 0.42, blue: 0.42)).frame(width: 3).padding(.vertical, 4) }

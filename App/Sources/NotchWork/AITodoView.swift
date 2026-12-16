@@ -136,6 +136,9 @@ struct TodoRow: View {
             // 还要你作答：橙色竖条；你已回复、对方还没处理：绿色竖条。两种都算在「需要你」里
             RoundedRectangle(cornerRadius: 2).fill(waitingThem ? okGreen.opacity(0.7) : Pal.orange).frame(width: 3).padding(.vertical, 4)
         }
+        .quoteMenu { [item, todo] in
+            .todo(item, replied: item.decisions.indices.compactMap { todo.replied[AITodoStore.key(item, $0)] })
+        }
     }
 
     var detail: some View {
@@ -318,10 +321,10 @@ struct TodoDetailView: View {
             Button { close() } label: { Color.black.opacity(0.94).contentShape(Rectangle()) }.buttonStyle(.plain)
             if let it = todo.item(itemId) {
                 VStack(alignment: .leading, spacing: 8) {
-                    topLine(it)
+                    topLine(it).contentShape(Rectangle()).quoteMenu { quote(it) }
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
-                            encountered(it)
+                            encountered(it).contentShape(Rectangle()).quoteMenu { quote(it) }
                             decide(it)
                             info(it)
                         }.padding(.trailing, 6)
@@ -359,6 +362,11 @@ struct TodoDetailView: View {
                     .foregroundStyle(Color(white: 0.75)).background(Color(white: 0.17), in: RoundedRectangle(cornerRadius: 6))
             }.buttonStyle(.plain).help("关闭（Esc）")
         }
+    }
+
+    /// 详情页里右键「引用到对话」：带上 AI 遇到了什么
+    func quote(_ it: TodoItem) -> ChatQuote {
+        .todo(it, replied: it.decisions.indices.compactMap { todo.replied[AITodoStore.key(it, $0)] }, conclusion: todo.details[it.id]?.conclusion)
     }
 
     @ViewBuilder func encountered(_ it: TodoItem) -> some View {

@@ -96,8 +96,13 @@ enum ReplyFiles {
 final class ReplyNSTextView: NSTextView {
     var onSubmit: () -> Void = {}
     var onAttach: ([ReplyAttachment]) -> Void = { _ in }
+    /// 按 Esc：有就交给它（悬浮引用框用来收起）
+    var onCancel: (() -> Void)? = nil
 
     override var acceptsFirstResponder: Bool { true }
+    override func cancelOperation(_ sender: Any?) {
+        if let f = onCancel { f() } else { super.cancelOperation(sender) }
+    }
 
     override func performKeyEquivalent(with e: NSEvent) -> Bool {
         guard window?.firstResponder === self else { return super.performKeyEquivalent(with: e) }
@@ -153,6 +158,9 @@ struct ReplyTextField: NSViewRepresentable {
     var dark: Bool
     var onSubmit: () -> Void
     var onAttach: ([ReplyAttachment]) -> Void
+    var onCancel: (() -> Void)? = nil
+    /// 变了就重新拿光标（悬浮引用框里每加一条引用）
+    var focusTick: Int = 0
 
     func makeCoordinator() -> Coord { Coord(self) }
 
@@ -185,6 +193,8 @@ struct ReplyTextField: NSViewRepresentable {
         tv.string = text
         tv.onSubmit = onSubmit
         tv.onAttach = onAttach
+        tv.onCancel = onCancel
+        context.coordinator.focusTick = focusTick
         tv.registerForDraggedTypes([.fileURL, .tiff, .png] + tv.registeredDraggedTypes)
         sv.documentView = tv
         DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
@@ -196,6 +206,11 @@ struct ReplyTextField: NSViewRepresentable {
         context.coordinator.parent = self
         tv.onSubmit = onSubmit
         tv.onAttach = onAttach
+        tv.onCancel = onCancel
+        if context.coordinator.focusTick != focusTick {
+            context.coordinator.focusTick = focusTick
+            DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
+        }
         if tv.string != text {   // 外面改了文字（比如清空）
             tv.string = text
             tv.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
@@ -206,6 +221,7 @@ struct ReplyTextField: NSViewRepresentable {
     @MainActor
     final class Coord: NSObject, NSTextViewDelegate {
         var parent: ReplyTextField
+        var focusTick = 0
         init(_ p: ReplyTextField) { parent = p }
         func textDidChange(_ n: Notification) {
             if let tv = n.object as? NSTextView, tv.string != parent.text { parent.text = tv.string }

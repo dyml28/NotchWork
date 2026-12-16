@@ -154,6 +154,7 @@ struct WorkItemRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button(action: toggle) { head.contentShape(Rectangle()) }.buttonStyle(.plain)
+                .quoteMenu { [item] in .workItem(item) }
             if expanded { detail.transition(.opacity) }
         }
         .padding(.vertical, 9).padding(.horizontal, 12)

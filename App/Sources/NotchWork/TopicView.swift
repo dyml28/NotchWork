@@ -86,8 +86,11 @@ struct TopicCardView: View {
                     }.buttonStyle(.plain).help("写一段话，AI 拆给卡片里的各条，确认后才发")
                 }
             }
+            .contentShape(Rectangle())
+            .quoteMenu { [card, items] in .topic(card, items: items) }
             if !card.summary.isEmpty {
                 Text(card.summary).font(.system(size: FS.body)).foregroundStyle(Color(white: 0.82)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    .quoteMenu { [card, items] in .topic(card, items: items) }
             }
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.1.key) { i, it in line(i + 1, it) }
@@ -118,6 +121,11 @@ struct TopicCardView: View {
                     Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: FS.iconSmall, weight: .semibold)).foregroundStyle(Color(white: 0.45))
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).help(open ? "收起" : "展开看原来的这一条")
+            .quoteMenu { [it, card, items] in
+                if let c = it.conv { return .conv(c) }
+                if let p = it.pending { return .pending(p) }
+                return .topic(card, items: items)
+            }
             if open {
                 if let c = it.conv { convRow(c) } else if let p = it.pending { PendingRow(it: p) }
             }
