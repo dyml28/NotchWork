@@ -30,6 +30,10 @@ enum YzjSelfTest {
         return a[a.index(k) + 1] if k in a else d
     if st.get("auth"):
         save(); sys.stderr.write(json.dumps({"success": False, "error": {"type": "authentication", "message": "登录已过期"}})); sys.exit(3)
+    if st.get("rateAfter", 0) > 0 and a[:3] == ["im", "message", "list"]:
+        st["rateAfter"] -= 1; save()
+    elif st.get("rateAfter", 0) == 0 and "rateAfter" in st and a[:3] == ["im", "message", "list"]:
+        del st["rateAfter"]; st["rate"] = 1
     if st.get("rate", 0) > 0:
         st["rate"] -= 1; save()
         sys.stderr.write(json.dumps({"success": False, "error": {"type": "api", "subtype": "rate_limit", "code": 10000429, "message": "请求过于频繁"}}, ensure_ascii=False)); sys.exit(1)
@@ -99,6 +103,7 @@ enum YzjSelfTest {
     /// 等它闲下来（没在处理、没在排队）
     static func idle(_ y: YzjSelfChat, _ t: TimeInterval = 20) async {
         _ = await Hub.wait(t) { !y.working && y.queued == 0 }
+        try? await Task.sleep(nanoseconds: 50_000_000)
     }
 
     static func run(_ mode: String, done: @escaping (Int32) -> Void) {
@@ -181,6 +186,32 @@ enum YzjSelfTest {
         check("按顺序一条条做完", got.suffix(3) == ["第一件", "第二件", "这次会失败"], got.joined(separator: " | "))
         let last = (sent.last?["content"] as? String) ?? ""
         check("失败时发回原因", last.contains("没做成：测试用的失败原因"), last)
+
+        print("[yzj] 一次来了不止一页")
+        let g0 = got.count
+        for i in 1...23 { say("连发第 \(i) 条") }
+        let nl = calls.count
+        await y.tick()
+        let listCalls = calls[nl...].filter { $0 == "im message list" }.count
+        check("一次检查里往后翻页直到没有更多（23 条翻 3 页）", listCalls == 3, "翻了 \(listCalls) 页")
+        check("翻到的都排上了队", y.queued + (y.working ? 1 : 0) == 23, "queued=\(y.queued)")
+        await idle(y, 60)
+        check("23 条按发送顺序一条条做完，一条不漏", Array(got[g0...]) == (1...23).map { "连发第 \($0) 条" }, got[g0...].joined(separator: " | "))
+
+        await y.tick(); await idle(y)   // 先把上面发回去的几十条「自己发的」读过去
+        check("自己发回的几十条一次翻完、都跳过", got.count == g0 + 23)
+        print("[yzj] 翻页中途限流")
+        let g1 = got.count
+        for i in 1...15 { say("限流翻页第 \(i) 条") }
+        set("rateAfter", 1)
+        await y.tick()
+        let w = y.working, q = y.queued
+        check("第 2 页限流：第 1 页的照常排队", q + (w ? 1 : 0) == 10 && y.status.contains("1 分钟"), "queued=\(q) working=\(w) \(y.status)")
+        y.clearWait()   // 不真等 1 分钟
+        await idle(y, 60)
+        check("限流前读到的 10 条照常做完", got.count == g1 + 10, "\(got.count - g1)")
+        await y.tick(); await idle(y, 60)
+        check("1 分钟后接着翻，后面 5 条也做了，顺序不乱", Array(got[g1...]) == (1...15).map { "限流翻页第 \($0) 条" }, got[g1...].joined(separator: " | "))
 
         print("[yzj] 长结果")
         say("给个长的")

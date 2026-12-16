@@ -4,7 +4,7 @@ import Foundation
 // 主人在云之家（手机）里给自己发文字消息 → 桌宠每 10 秒查一次这一个对话 → 新的文字消息交给「助手」页签的总管，
 // 和主人在助手页签里直接说话一样（总管照常分派给别的 bot）→ 先回一句「收到，处理中」，做完把结果发回这个对话。
 // - 只盯这一个对话：从最近会话里认出「两段一样的私聊」（groupId 形如 X-X），认出来后记下，不再每次刷新会话列表。
-// - 每次只发一个轻量请求：拿上次读到的最后一条往后读（--type new）。第一次打开时以当时的最后一条为起点，不处理历史消息。
+// - 平时每次只发一个轻量请求：拿上次读到的最后一条往后读（--type new）；两次检查之间发了不止一页（10 条）就一直往后翻到没有更多。第一次打开时以当时的最后一条为起点，不处理历史消息。
 // - 读到的消息先排队，同一时间只交给总管一条，按顺序做。处理完（或跳过）才推进记下的游标，桌宠重启后从游标接着读，
 //   重启期间发的、上次没做完的都会再做；已经做完的记在 done 里，不会做第二遍。
 // - 防死循环：桌宠自己发出去的每条消息记下 msgId（和发送放在同一把锁里，读不到「刚发出、还没记上」的那条），读到就跳过；
@@ -28,6 +28,8 @@ final class YzjSelfChat: ObservableObject {
     static let interval: TimeInterval = 10
     static let rateDelay: TimeInterval = 60
     static let pauseDelay: TimeInterval = 300
+    /// 一次检查最多往后翻几页（每页 10 条）
+    static let maxPages = 30
 
     /// 测试用：不读写本机设置
     static var memoryEnabled: Bool? = nil
@@ -250,25 +252,30 @@ final class YzjSelfChat: ObservableObject {
                 return
             }
         }
-        // 3. 从上次读到的往后读
-        let from = fetchCursor ?? state.cursor!
-        switch await call(["im", "message", "list", "--group-id", gid, "--type", "new", "--msg-id", from, "--limit", "10"]) {
-        case .failure(let f): fail(f); return
-        case .success(let j):
-            let ms = Self.sorted(Self.list(j))
-            for m in ms {
-                guard let id = m["msgId"] as? String, !id.isEmpty, id != from else { continue }
-                fetchCursor = id
-                if pending.contains(where: { $0.id == id }) { continue }
-                if state.done.contains(id) { pending.append(Entry(id: id, text: nil, finished: true)); continue }
-                let t = pick(m)
-                pending.append(Entry(id: id, text: t, finished: t == nil))
+        // 3. 从上次读到的往后读：一页 10 条，两次检查之间发了不止一页就一直往后翻，直到没有更多
+        var failed: YzjFail?
+        pages: for _ in 0..<Self.maxPages {
+            let from = fetchCursor ?? state.cursor!
+            switch await call(["im", "message", "list", "--group-id", gid, "--type", "new", "--msg-id", from, "--limit", "10"]) {
+            case .failure(let f): failed = f; break pages
+            case .success(let j):
+                var moved = false
+                for m in Self.sorted(Self.list(j)) {
+                    guard let id = m["msgId"] as? String, !id.isEmpty, id != from else { continue }
+                    fetchCursor = id; moved = true
+                    if pending.contains(where: { $0.id == id }) { continue }
+                    if state.done.contains(id) { pending.append(Entry(id: id, text: nil, finished: true)); continue }
+                    let t = pick(m)
+                    pending.append(Entry(id: id, text: t, finished: t == nil))
+                }
+                let more = ((j["data"] as? [String: Any])?["more"] as? Bool) == true
+                if !more || !moved { break pages }
             }
-            advance()
-            problem = false
-            listening()
-            drain()
         }
+        // 翻到一半失败的：已经读到的照常排队，没读到的下次从这里接着读
+        advance()
+        if let f = failed { fail(f) } else { problem = false; listening() }
+        drain()
     }
 
     /// 这条要不要交给总管：要就返回文字，跳过返回 nil
@@ -302,7 +309,8 @@ final class YzjSelfChat: ObservableObject {
         guard !working, let e = pending.first(where: { !$0.finished }), let text = e.text else { return }
         working = true
         advance()
-        listening()
+        // 刚遇到限流、登录过期的，那句提示留着，不盖掉
+        if !problem && Date() >= notBefore { listening() }
         Task {
             _ = await self.send(Self.mark + "收到，处理中：" + Self.clip(text, 30))
             let r = await self.handler(text)
@@ -312,7 +320,7 @@ final class YzjSelfChat: ObservableObject {
             if let i = self.pending.firstIndex(where: { $0.id == e.id }) { self.pending[i].finished = true }
             self.working = false
             self.advance()
-            if self.active && !self.problem { self.listening() }
+            if self.active && !self.problem && Date() >= self.notBefore { self.listening() }
             self.drain()
         }
     }
