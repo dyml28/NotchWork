@@ -63,21 +63,27 @@ struct PendingRow: View {
 struct DigestEntry: View {
     @ObservedObject var engine = DigestEngine.shared
     var open: () -> Void
+    /// 只在最近一晚（今天或昨晚）的整理真的收起或合并了东西时才显示
+    static func counts(_ r: DigestRecord?, now: Date = Date()) -> (merged: Int, collapsed: Int)? {
+        guard let r else { return nil }
+        let today = dayFmt.string(from: now)
+        let yesterday = dayFmt.string(from: Calendar.current.date(byAdding: .day, value: -1, to: now) ?? now)
+        guard r.date == today || r.date == yesterday else { return nil }
+        let m = r.merged.filter { !$0.undone }.count, c = r.collapsed.filter { !$0.undone }.count
+        return m + c > 0 ? (m, c) : nil
+    }
     var body: some View {
-        if engine.latest != nil || !engine.note.isEmpty {
+        if let n = Self.counts(engine.latest) {
             Button(action: open) {
                 HStack(spacing: 8) {
-                    Image(systemName: "moon.stars").font(.system(size: FS.icon))
-                    Text("今晚小结").font(.system(size: FS.body, weight: .semibold))
-                    if let r = engine.latest {
-                        Text("合并 \(r.merged.filter { !$0.undone }.count) · 收起 \(r.collapsed.filter { !$0.undone }.count)")
-                            .font(.system(size: FS.small)).foregroundStyle(Color(white: 0.6))
-                    }
+                    Image(systemName: "moon.stars").font(.system(size: FS.iconSmall))
+                    Text("今晚小结").font(.system(size: FS.small, weight: .semibold))
+                    Text([n.collapsed > 0 ? "收起 \(n.collapsed) 个对话" : nil, n.merged > 0 ? "合并 \(n.merged) 条待测" : nil].compactMap { $0 }.joined(separator: " · "))
+                        .font(.system(size: FS.small)).foregroundStyle(Color(white: 0.6))
                     Spacer()
-                    Text(engine.note.isEmpty ? "" : engine.note).font(.system(size: FS.small)).foregroundStyle(Color(white: 0.45)).lineLimit(1)
                     Image(systemName: "chevron.right").font(.system(size: FS.iconSmall)).foregroundStyle(Color(white: 0.45))
                 }
-                .padding(.vertical, 8).padding(.horizontal, 12)
+                .padding(.vertical, 6).padding(.horizontal, 12)
                 .foregroundStyle(Color(red: 0.78, green: 0.72, blue: 1))
                 .background(Color(red: 0.49, green: 0.36, blue: 0.96).opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
                 .contentShape(RoundedRectangle(cornerRadius: 10))
@@ -209,12 +215,13 @@ struct DigestDetailView: View {
                 Spacer(minLength: 0)
             }
         }
-        let waiting = store.sorted(store.open.filter { $0.waitingMe }).prefix(6)
+        let waiting = store.remindList().sorted { $0.why < $1.why }.prefix(6)
         if !waiting.isEmpty {
             section("等我的对话")
-            ForEach(Array(waiting)) { c in
+            ForEach(Array(waiting), id: \.conv.id) { x in
+                let c = x.conv
                 HStack(alignment: .top, spacing: 8) {
-                    AgeTag(minutes: store.hangMinutes(c))
+                    Badge(text: x.why.label, fg: x.why.fg, bg: x.why.bg, fs: FS.small)
                     Text(c.title).font(.system(size: FS.body)).foregroundStyle(Color(white: 0.85)).lineLimit(2)
                     Spacer(minLength: 0)
                 }

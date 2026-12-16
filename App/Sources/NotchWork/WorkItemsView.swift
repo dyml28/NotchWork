@@ -36,10 +36,13 @@ enum WorkItemFilter: String, CaseIterable {
     }
 }
 
-// MARK: - 「工作项」页签：上面「同步」和筛选标签，下面按进度分组（要关注的在前），点一行就地展开详情
+// MARK: - 「工作项」页签：上面「同步」和筛选标签，下面先是待测（从对话页签挪过来），再按进度分组（要关注的在前），点一行就地展开详情
 
 struct WorkItemsTab: View {
     @ObservedObject var store: WorkItemStore
+    @ObservedObject private var pending = PendingStore.shared
+    /// 待测这一段收没收起，记住上次的选择
+    @AppStorage("pendingFolded") private var pendingFolded = false
     /// 一键执行阈值：设置里改了，这里马上跟着变
     @AppStorage(WorkItemJudge.thresholdKey) private var threshold = 80
     @State private var filter: WorkItemFilter
@@ -59,6 +62,7 @@ struct WorkItemsTab: View {
             if !store.items.isEmpty { chips(t) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
+                    if !pending.items.isEmpty { pendingSection }
                     if store.result == nil {
                         if !store.syncing {
                             Text("还没同步过。点「同步」查一次 Linky 里你处理的和你提的工作项，工作项 bot 会判断每条做到哪了，并给没做完的打信心分（AI 能不能直接做完）。")
@@ -86,6 +90,18 @@ struct WorkItemsTab: View {
                 }
             }
         }
+    }
+
+    /// 待测：改完等主人测的需求和缺陷（来自待测试清单和阶段是待测试的对话）
+    @ViewBuilder var pendingSection: some View {
+        Button { withAnimation(.easeOut(duration: 0.15)) { pendingFolded.toggle() } } label: {
+            HStack(spacing: 6) {
+                Text((pendingFolded ? "▸ " : "▾ ") + "待测 \(pending.items.count)").font(.system(size: FS.title, weight: .semibold))
+                if pending.overdue > 0 { Text("\(pending.overdue) 件超过 3 天").font(.system(size: FS.small)).foregroundStyle(warnRed) }
+                Spacer()
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain).padding(.top, 4)
+        if !pendingFolded { ForEach(pending.items) { it in PendingRow(it: it) } }
     }
 
     func chips(_ t: Int) -> some View {
