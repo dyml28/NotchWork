@@ -196,6 +196,7 @@ struct BotDetail: View {
             }
             Text("怎么叫别的 bot 不用写：桌宠会把别的 bot 是谁、怎么叫告诉每个 bot，它只在自己的能力做不了时才叫。")
                 .font(.caption).foregroundStyle(.secondary)
+            BotRuntimeFields(key: key, field: field)
             if !saveError.isEmpty { err(saveError) }
         }
         .padding(18)
@@ -255,6 +256,7 @@ struct CoordinatorDetail: View {
                 .background(Pal.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
             Text("改了就存，助手页签下一句话起用新说明（总管会换个新会话）；重装桌宠不会盖掉你的修改。{{HELPERS}} 会换成现在的 bot 名单，{{CLI}} 换成桌宠的命令行。")
                 .font(.caption).foregroundStyle(.secondary)
+            BossRuntimeLine()
             if loaded && !text.contains("{{HELPERS}}") {
                 Text("说明里没有 {{HELPERS}}：总管看不到 bot 名单，就不知道能分给谁").font(.caption).foregroundStyle(Pal.red)
             }
@@ -278,5 +280,107 @@ struct CoordinatorDetail: View {
         guard loaded else { return }
         do { try BotAdmin.saveCoordinator(text); error = "" } catch { self.error = "没存上：" + BotAdmin.reason(error) }
         modified = BotAdmin.isModified(BotAdmin.coordinatorKey)
+    }
+}
+
+/// bot 详情里的「用哪个 AI」「模型」：默认跟随总管，改了马上存，下一次派给它就用上
+struct BotRuntimeFields<F: View>: View {
+    let key: String
+    let field: (String, String, () -> AnyView) -> F
+    @ObservedObject var cat = ModelCatalog.shared
+    @ObservedObject var tools = ToolsStore.shared
+    @State private var rt = BotRuntime()
+    @State private var manual = false
+    @State private var typed = ""
+
+    init(key: String, field: @escaping (String, String, () -> AnyView) -> F) { self.key = key; self.field = field }
+
+    private static var followTag: String { "__follow" }
+    private static var manualTag: String { "__manual" }
+    private static var defaultTag: String { "__default" }
+
+    var body: some View {
+        _ = tools.tick
+        let boss = AssistantStore.shared
+        return VStack(alignment: .leading, spacing: 14) {
+            field("用哪个 AI", "默认跟着总管（总管在弹窗助手页签顶上切）") {
+                AnyView(Picker("", selection: Binding(get: { rt.ai ?? Self.followTag }, set: { v in
+                    rt.ai = v == Self.followTag ? nil : v
+                    rt.model = nil; manual = false; typed = ""
+                    save()
+                    if let b = rt.ai.flatMap({ AssistBackend(rawValue: $0) }) { cat.ensure(b) }
+                })) {
+                    Text("跟随总管（现在是 \(boss.backend.label) · \(cat.name(boss.backend, boss.model))）").tag(Self.followTag)
+                    ForEach(AssistBackend.allCases, id: \.self) { b in
+                        Text(b.label + (AssistRuntimes.unusableWhy(b.rawValue).map { "（现在用不了：\($0)）" } ?? "")).tag(b.rawValue)
+                    }
+                    if let ai = rt.ai, AssistBackend(rawValue: ai) == nil { Text(ai + "（桌宠已经不支持了）").tag(ai) }
+                }.labelsHidden().pickerStyle(.menu).frame(maxWidth: 360, alignment: .leading))
+            }
+            field("模型", rt.ai == nil ? "跟着总管用的模型" : "「默认」就是这个 AI 自己的默认模型；列表是从它那里取来的，没有的可以手填") {
+                AnyView(modelControl)
+            }
+            if let ai = rt.ai {
+                if let why = AssistRuntimes.unusableWhy(ai) {
+                    Label("\(AssistRuntimes.label(ai)) 现在用不了（\(why)）：派给它时会先用总管的，并在回复卡片上说一句", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("选的 AI 以后被关掉、卸掉或用不了时，这个 bot 会自动用总管的，并在它的回复卡片上说一句。")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .onAppear {
+            rt = AssistRuntimes.get(key)
+            if let b = rt.ai.flatMap({ AssistBackend(rawValue: $0) }) {
+                cat.ensure(b)
+                if let m = rt.model, !cat.options(b).contains(where: { $0.id == m }) { manual = true; typed = m }
+            }
+        }
+    }
+
+    @ViewBuilder private var modelControl: some View {
+        if let b = rt.ai.flatMap({ AssistBackend(rawValue: $0) }) {
+            let opts = cat.options(b)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Picker("", selection: Binding(get: { manual ? Self.manualTag : (rt.model ?? Self.defaultTag) }, set: { v in
+                        if v == Self.manualTag { manual = true; typed = rt.model ?? ""; return }
+                        manual = false; typed = ""
+                        rt.model = v == Self.defaultTag ? nil : v
+                        save()
+                    })) {
+                        Text(cat.defaultLabel(b)).tag(Self.defaultTag)
+                        ForEach(opts, id: \.id) { o in Text(o.name == o.id ? o.id : "\(o.name)（\(o.id)）").tag(o.id) }
+                        Text("手填…").tag(Self.manualTag)
+                    }.labelsHidden().pickerStyle(.menu).frame(maxWidth: 360, alignment: .leading)
+                    if cat.isLoading(b) { ProgressView().controlSize(.small); Text("正在取模型列表…").font(.caption).foregroundStyle(.secondary) }
+                }
+                if manual {
+                    TextField("模型名，比如 \(opts.first?.id ?? "工具里显示的模型编号")", text: Binding(get: { typed }, set: { typed = $0; rt.model = $0; save() }))
+                        .textFieldStyle(.roundedBorder).frame(maxWidth: 360)
+                }
+                if !cat.isLoading(b) && opts.isEmpty {
+                    Text("没取到 \(b.label) 的模型列表" + (cat.error(b).map { "（\($0)）" } ?? "") + "，可以选「手填…」")
+                        .font(.caption).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        } else if rt.ai == nil {
+            Text("跟随总管").foregroundStyle(.secondary)
+        } else {
+            Text("跟随总管（选的 AI 桌宠已经不支持了）").foregroundStyle(.secondary)
+        }
+    }
+
+    private func save() { AssistRuntimes.set(key, rt) }
+}
+
+/// 总管详情里写一句它现在用哪个 AI、哪个模型（在弹窗里切）
+struct BossRuntimeLine: View {
+    @ObservedObject var a = AssistantStore.shared
+    @ObservedObject var cat = ModelCatalog.shared
+    var body: some View {
+        Text("总管现在用 \(a.backend.label) · \(cat.name(a.backend, a.model))，在弹窗「助手」页签顶上的小胶囊里切换；每个 bot 默认跟着总管，也可以在左边选中它单独选。")
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }

@@ -10,7 +10,7 @@ func asstMarkdown(_ s: String) -> AttributedString {
     (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
 }
 
-// MARK: - 「助手」页签：顶上切换底层，中间是对话，底下是输入框
+// MARK: - 「助手」页签：顶上一个小胶囊选总管用哪个 AI、哪个模型，中间是对话，底下是输入框
 
 struct AssistantTab: View {
     @ObservedObject var model: NotchModel
@@ -23,23 +23,14 @@ struct AssistantTab: View {
         return AssistBackend.available
     }
     @State private var confirmClear = false
+    @State private var picking = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 if !shown.isEmpty {
-                HStack(spacing: 0) {
-                    ForEach(shown, id: \.self) { b in
-                        Button { a.backend = b } label: {
-                            Text(b.shortLabel).font(.system(size: FS.small, weight: a.backend == b ? .semibold : .regular))
-                                .padding(.horizontal, 14).padding(.vertical, 4)
-                                .foregroundStyle(a.backend == b ? Color.black : Color(white: 0.65))
-                                .background(a.backend == b ? Color.white : Color.clear, in: Capsule())
-                        }.buttonStyle(.plain)
-                    }
-                }.padding(2).background(Color(white: 0.12), in: Capsule())
-                .disabled(a.busy).opacity(a.busy ? 0.5 : 1)
-                .help(a.busy ? "这一轮跑完才能切换" : "选这个页签用哪个 AI；会记住。只列本机装好、开着的，要装别的或打开开关到设置里")
+                    RuntimePill(open: $picking).disabled(a.busy).opacity(a.busy ? 0.5 : 1)
+                        .help(a.busy ? "这一轮跑完才能换" : "总管用哪个 AI、哪个模型；会记住。bot 默认跟着总管，也能在客户端「助手」里给每个 bot 单独选")
                 }
                 if a.busy || !a.statusText.isEmpty {
                     HStack(spacing: 6) {
@@ -85,6 +76,16 @@ struct AssistantTab: View {
             }
             composer
         }
+        .overlay(alignment: .topLeading) {
+            if picking && !shown.isEmpty {
+                ZStack(alignment: .topLeading) {
+                    // 点空白处收起
+                    Color.black.opacity(0.001).onTapGesture { picking = false }
+                    RuntimeMenu(shown: shown) { picking = false }.padding(.top, 34)
+                }
+            }
+        }
+        .onChange(of: a.busy) { _, b in if b { picking = false } }
         .onAppear { pickInstalled() }
         .onChange(of: tools.tick) { _, _ in pickInstalled() }
     }
@@ -151,6 +152,11 @@ struct FlowChips: View {
 
 struct AsstRow: View {
     var m: AsstMsg
+    /// 总管 · Kiro · 模型（选了模型才写模型）
+    static func bossTitle(_ m: AsstMsg) -> String {
+        guard let b = m.backend.flatMap({ AssistBackend(rawValue: $0) }) else { return "总管" }
+        return "总管 · " + b.label + (m.model.map { " · " + ModelCatalog.shared.name(b, $0) } ?? "")
+    }
     var body: some View {
         switch m.role {
         case .user:
@@ -169,7 +175,7 @@ struct AsstRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Image(systemName: "sparkles").font(.system(size: FS.iconSmall)).foregroundStyle(asstPurple)
-                    Text("总管" + (m.backend.flatMap { AssistBackend(rawValue: $0) }.map { " · " + $0.label } ?? ""))
+                    Text(Self.bossTitle(m))
                         .font(.system(size: FS.small, weight: .semibold)).foregroundStyle(Color(white: 0.6))
                 }
                 Text(m.text.isEmpty ? "…" : asstMarkdown(m.text))
@@ -203,6 +209,10 @@ struct AsstHelperCard: View {
                 if let c = m.caller {
                     Text("被 \(AssistFiles.name(c)) 叫来").font(.system(size: FS.small)).foregroundStyle(Color(white: 0.5)).lineLimit(1)
                 }
+                // 用的是它自己选的 AI / 模型时写出来（跟随总管的不写）
+                if m.own == true, let b = m.backend.flatMap({ AssistBackend(rawValue: $0) }) {
+                    Text(b.shortLabel + " · " + ModelCatalog.shared.name(b, m.model)).font(.system(size: FS.small)).foregroundStyle(Color(white: 0.5)).lineLimit(1)
+                }
                 statusBadge
                 Spacer(minLength: 4)
                 if !calls.isEmpty {
@@ -213,6 +223,10 @@ struct AsstHelperCard: View {
                         }.font(.system(size: FS.small)).foregroundStyle(Color(red: 0.62, green: 0.54, blue: 1))
                     }.buttonStyle(.plain)
                 }
+            }
+            if let n = m.note, !n.isEmpty {
+                Label(n, systemImage: "arrow.uturn.backward.circle").font(.system(size: FS.small)).foregroundStyle(asstOrange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let t = m.task, !t.isEmpty {
                 Text("任务：" + t).font(.system(size: FS.small)).foregroundStyle(Color(white: 0.55)).fixedSize(horizontal: false, vertical: true)
@@ -315,5 +329,104 @@ struct AsstPermCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(asstOrange.opacity(0.35), lineWidth: 1))
+    }
+}
+
+// MARK: - 总管用哪个 AI、哪个模型：顶上的小胶囊，点开是下拉
+
+struct RuntimePill: View {
+    @Binding var open: Bool
+    @ObservedObject var a = AssistantStore.shared
+    @ObservedObject var cat = ModelCatalog.shared
+    var body: some View {
+        Button { open.toggle(); if open { cat.ensure(a.backend) } } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "sparkles").font(.system(size: 11, weight: .semibold)).foregroundStyle(asstPurple)
+                Text(a.backend.shortLabel).font(.system(size: FS.small, weight: .semibold)).foregroundStyle(Color(white: 0.92))
+                Text("·").foregroundStyle(Color(white: 0.4))
+                Text(cat.name(a.backend, a.model)).font(.system(size: FS.small)).foregroundStyle(Color(white: 0.7)).lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: 170, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Color(white: 0.55))
+                    .rotationEffect(.degrees(open ? 180 : 0))
+            }
+            .padding(.horizontal, 11).padding(.vertical, 5)
+            .background(Color(white: open ? 0.18 : 0.13), in: Capsule())
+            .overlay(Capsule().stroke(Color(white: 0.25), lineWidth: 0.5))
+            .contentShape(Capsule())
+        }.buttonStyle(.plain)
+    }
+}
+
+struct RuntimeMenu: View {
+    var shown: [AssistBackend]
+    var close: () -> Void
+    @ObservedObject var a = AssistantStore.shared
+    @ObservedObject var cat = ModelCatalog.shared
+    @State private var typed = ""
+
+    var body: some View {
+        let b = a.backend
+        let opts = cat.options(b)
+        VStack(alignment: .leading, spacing: 10) {
+            if shown.count > 1 {
+                HStack(spacing: 6) {
+                    ForEach(shown, id: \.self) { x in
+                        Button { a.backend = x; cat.ensure(x); typed = "" } label: {
+                            Text(x.shortLabel).font(.system(size: FS.small, weight: x == b ? .semibold : .regular))
+                                .padding(.horizontal, 12).padding(.vertical, 4)
+                                .foregroundStyle(x == b ? Color.white : Color(white: 0.7))
+                                .background(x == b ? asstPurple : Color(white: 0.17), in: Capsule())
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 1) {
+                    row(cat.defaultLabel(b), on: a.model == nil) { a.model = nil; close() }
+                    ForEach(opts, id: \.id) { o in
+                        row(o.name, sub: o.name == o.id ? nil : o.id, on: a.model == o.id) { a.model = o.id; close() }
+                    }
+                    // 手填的、列表里没有的也列出来，看得到现在用的是它
+                    if let m = a.model, !opts.contains(where: { $0.id == m }) {
+                        row(m, sub: "手填的", on: true) { close() }
+                    }
+                }
+            }.frame(maxHeight: 250).fixedSize(horizontal: false, vertical: opts.count < 8)
+            if cat.isLoading(b) {
+                HStack(spacing: 6) { ProgressView().controlSize(.small); Text("正在向 \(b.label) 要模型列表…") }
+                    .font(.system(size: FS.small)).foregroundStyle(Color(white: 0.55))
+            } else if opts.isEmpty {
+                Text("没取到 \(b.label) 的模型列表" + (cat.error(b).map { "（\($0)）" } ?? "") + "，可以在下面手填")
+                    .font(.system(size: FS.small)).foregroundStyle(asstOrange).fixedSize(horizontal: false, vertical: true)
+            }
+            TextField("手填模型名，回车用上", text: $typed)
+                .textFieldStyle(.plain).font(.system(size: FS.small))
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(Color(white: 0.09), in: RoundedRectangle(cornerRadius: 6))
+                .onSubmit {
+                    let t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !t.isEmpty else { return }
+                    a.model = t; typed = ""; close()
+                }
+        }
+        .padding(10)
+        .frame(width: 300, alignment: .leading)
+        .background(Color(red: 0.12, green: 0.12, blue: 0.14), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(white: 0.24), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.5), radius: 12, y: 4)
+    }
+
+    func row(_ title: String, sub: String? = nil, on: Bool, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(asstPurple).opacity(on ? 1 : 0)
+                Text(title).font(.system(size: FS.small, weight: on ? .semibold : .regular)).foregroundStyle(Color(white: 0.9)).lineLimit(1)
+                if let sub { Text(sub).font(.system(size: 11)).foregroundStyle(Color(white: 0.45)).lineLimit(1) }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 6).padding(.vertical, 5)
+            .background(on ? Color(white: 0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 }

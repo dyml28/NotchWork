@@ -203,6 +203,7 @@ enum BotAdmin {
         guard fm.fileExists(atPath: basePath(key)) else { throw Failure.reason("这个 bot 已经不在了") }
         try fm.removeItem(atPath: basePath(key))
         try? fm.removeItem(atPath: overridePath(key))
+        AssistRuntimes.remove(key)
     }
 
     /// 内置 bot / 总管回到内置那份

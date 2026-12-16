@@ -9,6 +9,7 @@
       python3 tests/test_hub.py --keep     跑完不删临时目录
       python3 tests/test_hub.py --e2e kiro|lingee   再用真实底层跑「助手」页签的两句话（只读一句、写一句）
       python3 tests/test_hub.py --chain kiro|lingee 用真实底层跑一次 bot 叫 bot（对话 bot 叫备忘 bot）
+      python3 tests/test_hub.py --runtime kiro|lingee  总管和 bot 各用各的 AI / 模型：总管用这个底层的指定模型，对话 bot 单独用另一个 AI，备忘 bot 选了用不了的退回总管
       python3 tests/test_hub.py --yzj kiro|lingee   假的云之家 + 真实总管：自己发给自己的一句话交给总管、结果发回、不把发回的当指令
 跑命令行测试时也会跑「助手」的无 AI 检查（NOTCH_ASSIST_TEST=unit：bot 名单读取、调用链、授权），
 和「工作项」页签的无 AI 检查（NOTCH_WORKITEMS_TEST=unit，演示数据，不连 Linky），
@@ -345,6 +346,32 @@ def chain(backend):
     return home
 
 
+def runtime(backend):
+    """真实底层：总管用 backend 的一个指定模型；对话 bot 单独选另一个 AI 的指定模型；备忘 bot 选了用不了的 AI，退回总管并在卡片上说一句"""
+    other = "lingee" if backend == "kiro" else "kiro"
+    boss_model = {"kiro": "claude-haiku-4.5", "lingee": "fast"}[backend]
+    bot_model = {"kiro": "claude-haiku-4.5", "lingee": "fast"}[other]
+    home, cl = make_home()
+    e = env_for(home, cl)
+    e["NOTCH_ASSIST_TEST"] = backend
+    e["NOTCH_ASSIST_MODEL"] = boss_model
+    e["NOTCH_ASSIST_BOTRT"] = "conv=%s:%s,note=gemini" % (other, bot_model)
+    e["NOTCH_ASSIST_PROMPTS"] = "我有几条待测？||记一条备忘：nw165 选模型测试，然后把这条备忘删掉"
+    print("\n[助手 · %s · 各用各的 AI 和模型] 测试目录 %s" % (backend, home))
+    r = subprocess.run([EXE], env=e, capture_output=True, text=True, timeout=1800)
+    print(r.stdout[-8000:])
+    out = r.stdout
+    check(backend + "：总管用指定模型回答", "〔%s · %s〕" % (backend, boss_model) in out, out[-500:])
+    check(backend + "：对话 bot 用它自己选的 AI 和模型", "bot[conv] done 用 %s · %s（它自己选的）" % (other, bot_model) in out, out[-800:])
+    check(backend + "：对话 bot 调到了 conv tests", "notchctl conv tests" in out)
+    check(backend + "：备忘 bot 选的用不了，退回总管的 AI 和模型", "bot[note] done 用 %s · %s（跟随总管）" % (backend, boss_model) in out, out[-800:])
+    check(backend + "：退回时卡片上有提示", "卡片提示：选的 gemini 现在用不了" in out)
+    check(backend + "：没有换不成模型的提示", "换不成模型" not in out)
+    d = json.load(open(os.path.join(home, "data.json")))
+    check(backend + "：测试备忘最后已删掉", not any("nw165" in n["text"] for n in d.get("notes", [])))
+    return home
+
+
 def main():
     keep = "--keep" in sys.argv
     if "--e2e" in sys.argv:
@@ -352,6 +379,8 @@ def main():
         e2e(b)
     elif "--chain" in sys.argv:
         chain(sys.argv[sys.argv.index("--chain") + 1])
+    elif "--runtime" in sys.argv:
+        runtime(sys.argv[sys.argv.index("--runtime") + 1])
     elif "--yzj" in sys.argv:
         yzj(sys.argv[sys.argv.index("--yzj") + 1])
     else:

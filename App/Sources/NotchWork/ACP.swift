@@ -8,6 +8,11 @@ import Foundation
 //   灵基 0.2.5：命令默认在沙盒里跑（只能写工作目录），沙盒内的命令不问授权；要出沙盒（写工作目录外的文件等）才发授权请求，
 //              请求里没有命令原文，要按 toolCallId 去对之前的 tool_call；选项只有 allow_once / reject_once。
 //              session/new 收 systemPrompt：{"mode":"append","content":[{"type":"text","text":"…"}]}。
+// 换模型（2026-12 实测）：模型列表都从 session/new 的回应里取，不写死——
+//   Kiro 3.11：回 models {currentModelId, availableModels[{modelId,name,description}]}，用 session/set_model {sessionId, modelId} 切；
+//              切成不存在的模型时 set_model 也回成功，下一句话才报「The model 'x' is not available」。
+//   灵基 0.2.5：回 configOptions 里 category 是 model 的那项 {id, currentValue, options[{value,name}]}，用 session/set_config_option {sessionId, configId, value} 切。
+//   两种都认，以后接进来的 ACP 工具只要按标准给了其中一种，就能选模型。
 
 /// 「助手」页签能切换的底层：只放原生支持 ACP 的运行环境（不支持的只用于一次性问答，不硬接适配层）。
 /// 现在只有 Kiro、灵基（都实测过），授权请求按 ACP 标准格式处理。
@@ -199,7 +204,10 @@ final class ACPConn: @unchecked Sendable {
         let label = backend.label
         DispatchQueue.main.async {
             if let e = box.v["error"] as? [String: Any] {
-                w?.resume(throwing: ACPError(message: (e["message"] as? String) ?? "\(label) 返回错误"))
+                // 具体原因（比如「模型 xx 用不了」）常放在 data 里，message 只写 Internal error
+                let msg = (e["message"] as? String) ?? "\(label) 返回错误"
+                let data = (e["data"] as? String) ?? ((e["data"] as? [String: Any])?["message"] as? String) ?? ""
+                w?.resume(throwing: ACPError(message: data.isEmpty ? msg : (msg == "Internal error" ? data : msg + "：" + data)))
             } else {
                 w?.resume(returning: (box.v["result"] as? [String: Any]) ?? [:])
             }
@@ -223,7 +231,35 @@ final class ACPConn: @unchecked Sendable {
         }
         let r = try await request("session/new", p, timeout: 120)
         guard let sid = r["sessionId"] as? String else { throw ACPError(message: "\(backend.label) 没给会话编号") }
+        let ms = ACPModels.parse(r)
+        if let ms { lock.lock(); sessionModels[sid] = ms; lock.unlock() }
+        // 工具自己给的模型列表记下来，界面上选模型用（不写死）
+        if let ms { let b = backend; Task { @MainActor in ModelCatalog.store(b, ms) } }
         return sid
+    }
+
+    /// 每个会话开的时候工具给的模型信息（列表、怎么切、它自己的默认）
+    private var sessionModels: [String: ACPModels] = [:]
+    func models(_ sid: String) -> ACPModels? { lock.lock(); defer { lock.unlock() }; return sessionModels[sid] }
+
+    /// 给会话换模型。model 为 nil = 回到这个工具自己的默认。返回实际用的模型（nil = 工具没给模型信息，没法切）
+    /// 列表里没有、又不是手填能认的：工具会在切或下一句话时报错，原样交回
+    @discardableResult
+    func setModel(_ sid: String, _ model: String?) async throws -> String? {
+        guard let ms = models(sid) else {
+            if model == nil { return nil }
+            throw ACPError(message: "\(backend.label) 没告诉桌宠怎么换模型，这次用了它自己的默认模型")
+        }
+        let want = model ?? ms.defaultId
+        if want == ms.current { return want }
+        switch ms.via {
+        case .setModel:
+            _ = try await request("session/set_model", ["sessionId": sid, "modelId": want], timeout: 30)
+        case .config(let cid):
+            _ = try await request("session/set_config_option", ["sessionId": sid, "configId": cid, "value": want], timeout: 30)
+        }
+        lock.lock(); sessionModels[sid]?.current = want; lock.unlock()
+        return want
     }
 
     /// 发一句话，等这一轮结束；返回结束原因（end_turn / cancelled …）
@@ -236,6 +272,7 @@ final class ACPConn: @unchecked Sendable {
 
     /// 用完的会话关掉（lingee-cli 支持；别的不支持就算了）
     func close(_ sid: String) {
+        lock.lock(); sessionModels[sid] = nil; lock.unlock()
         guard closable else { return }
         Task { _ = try? await self.request("session/close", ["sessionId": sid], timeout: 10) }
     }

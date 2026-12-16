@@ -14,6 +14,8 @@ import SwiftUI
 //   4. bot 的结果（含它叫过的 bot 的结果）交回总管会话，总管用中文向主人汇报（这一段边写边显示）
 // 授权：底层要跑命令时问我们——bot 跑自己能力里的命令、以及 bot 组（叫别的 bot）自动允许；worktrack 自动拒绝；其它在聊天里出确认卡。
 // 记录存在 <数据目录>/assistant/chat.json，重启后还在；总管会话重启后新开，会把最近几轮对话带给它。
+// 用哪个 AI、哪个模型：总管在页签顶上选，每个 bot 在客户端里各自选（默认跟随总管），见 AssistRuntime.swift。
+// 每个 AI 一条连接，总管和 bot 用不同 AI 时同时开着；模型按会话切（同一条连接里各会话可以用不同模型）。
 
 struct AsstCall: Codable, Hashable, Identifiable {
     var id: String
@@ -44,8 +46,12 @@ struct AsstMsg: Codable, Identifiable, Hashable {
     /// 确认卡：要跑的命令和原因
     var command: String? = nil
     var reason: String? = nil
-    /// 这一轮用的底层
+    /// 这一轮用的底层和模型（模型空着 = 那个 AI 自己的默认）
     var backend: String? = nil
+    var model: String? = nil
+    /// bot：用的是它自己选的 AI / 模型（不是跟随总管）；选的用不了、退回总管时的那句提示
+    var own: Bool? = nil
+    var note: String? = nil
     /// 主人的话从哪来的：yzj = 云之家里发给自己的（空 = 在桌宠里说的）
     var source: String? = nil
     /// 属于哪个对话：云之家里每个新任务一个对话（引用回复的接着那个对话聊）；空 = 页签里那条主对话
@@ -358,7 +364,16 @@ final class AssistantStore: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var phase = ""
     @Published var backend: AssistBackend {
-        didSet { if backend != oldValue { UserDefaults.standard.set(backend.rawValue, forKey: Self.backendKey); dropBoss() } }
+        didSet { if backend != oldValue { UserDefaults.standard.set(backend.rawValue, forKey: Self.backendKey); model = Self.savedModel(backend); dropBoss() } }
+    }
+    /// 总管用的模型：nil = 这个 AI 自己的默认。每个 AI 各记一个，切回来还是上次选的
+    @Published var model: String? {
+        didSet { if model != oldValue { UserDefaults.standard.set(model ?? "", forKey: Self.modelKey(backend)) } }
+    }
+    static func modelKey(_ b: AssistBackend) -> String { "assistantModel." + b.rawValue }
+    static func savedModel(_ b: AssistBackend) -> String? {
+        let m = (UserDefaults.standard.string(forKey: modelKey(b)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return m.isEmpty ? nil : m
     }
     /// 测试用：确认卡自动按这个回答（nil = 等主人点）
     var autoAnswer: Bool? = nil
@@ -378,7 +393,8 @@ final class AssistantStore: ObservableObject {
     private var helperText: [String: String] = [:]
     private var callMsg: [String: String] = [:]
     private var permWait: [String: CheckedContinuation<Bool, Never>] = [:]
-    private var active: Set<String> = []
+    /// 正在跑的会话 → 它在哪条连接上（停止时逐个叫停）
+    private var active: [String: ACPConn] = [:]
     private var stopped = false
     /// 调用链：每个 bot 会话一个令牌（写进它的说明，bot ask 时用 --from 带回来），记着它是谁、链上有谁、卡片是哪张
     struct ChainNode { var session: String; var key: String; var chain: [String]; var msg: String }
@@ -391,7 +407,9 @@ final class AssistantStore: ObservableObject {
 
     init() {
         let saved = UserDefaults.standard.string(forKey: Self.backendKey) ?? ""
-        backend = AssistBackend(rawValue: saved) ?? AssistBackend.available.first ?? .kiro
+        let b = AssistBackend(rawValue: saved) ?? AssistBackend.available.first ?? .kiro
+        backend = b
+        model = Self.savedModel(b)
         // 以前选的是已经不支持的（Gemini、OpenCode 这类）：换成剩下能用的第一个，并记下来
         if !saved.isEmpty, AssistBackend(rawValue: saved) == nil { UserDefaults.standard.set(backend.rawValue, forKey: Self.backendKey) }
         load()
@@ -507,15 +525,14 @@ final class AssistantStore: ObservableObject {
         guard busy else { return }
         stopped = true
         phase = "正在停止…"
-        if let c = conns[backend] { for s in active { c.cancel(s) } }
+        for (s, c) in active { c.cancel(s) }
         for (id, w) in permWait { w.resume(returning: false); edit(id) { $0.status = "rejected" } }
         permWait = [:]
     }
 
-    private func connection() async throws -> ACPConn {
-        if let c = conns[backend], c.alive { return c }
-        let c = ACPConn(backend)
-        let b = backend
+    private func connection(_ b: AssistBackend) async throws -> ACPConn {
+        if let c = conns[b], c.alive { return c }
+        let c = ACPConn(b)
         c.onUpdate = { [weak self] sid, u in self?.update(sid, u) }
         c.onPermission = { [weak self] req in await self?.permission(req) }
         c.onExit = { [weak self] _ in
@@ -536,7 +553,7 @@ final class AssistantStore: ObservableObject {
         do {
             guard let sys = AssistFiles.coordinator() else { throw ACPError(message: "缺少总管说明文件 assistant/helpers/coordinator.md，重新跑一次 install.sh") }
             phase = "正在连 \(b.label)…"
-            let c = try await connection()
+            let c = try await connection(b)
             // 主人在客户端改了总管的说明：总管换个新会话，用上新说明
             let raw = (try? BotAdmin.coordinatorText()) ?? ""
             if boss != nil || !threadBoss.isEmpty, raw != bossRaw { boss = nil; threadBoss = [:]; threadOrder = [] }
@@ -565,6 +582,9 @@ final class AssistantStore: ObservableObject {
                 bs = x
                 boss?.primed = true
             }
+            // 总管的模型：主人在胶囊里换了，就在这个会话上切（不用重开）
+            let bm = model
+            if let warn = await applyModel(c, bs.session, bm) { append(AsstMsg(role: .error, text: "总管" + warn + "，这次用了 \(b.label) 自己的默认模型")) }
             var prompt = ""
             let roster = AssistFiles.roster()
             if !bs.primed { prompt += sys + "\n\n" }
@@ -578,21 +598,21 @@ final class AssistantStore: ObservableObject {
             prompt += note + "主人说：" + text
             phase = "总管在判断归谁…"
             bossCapture = ""; bossVisible = nil
-            active.insert(bs.session)
-            defer { active.remove(bs.session) }
+            active[bs.session] = c
+            defer { active[bs.session] = nil }
             _ = try await c.prompt(bs.session, prompt, timeout: 240)
             if stopped { append(AsstMsg(role: .error, text: "已停止")); return }
             switch Self.parsePlan(bossCapture) {
-            case .reply(let r): append(AsstMsg(role: .boss, text: r, backend: b.rawValue))
-            case .ask(let q): append(AsstMsg(role: .boss, text: q, backend: b.rawValue))
+            case .reply(let r): append(AsstMsg(role: .boss, text: r, backend: b.rawValue, model: bm))
+            case .ask(let q): append(AsstMsg(role: .boss, text: q, backend: b.rawValue, model: bm))
             case .tasks(let ts):
                 phase = "总管把活分给了 " + ts.map { AssistFiles.name($0.helper) }.joined(separator: "、")
-                let results = await runHelpers(c, ts)
+                let results = await runHelpers(ts)
                 // bot 叫出去还没做完的（叫了没等），等它们做完再汇报
                 await Hub.wait(AssistChain.timeout) { !self.messages.contains { $0.role == .helper && $0.status == "running" } }
                 if stopped { append(AsstMsg(role: .error, text: "已停止")); return }
                 phase = "总管在汇报…"
-                let mid = append(AsstMsg(role: .boss, text: "", backend: b.rawValue))
+                let mid = append(AsstMsg(role: .boss, text: "", backend: b.rawValue, model: bm))
                 bossVisible = mid
                 var p2 = "【bot 结果】\n"
                 for r in results {
@@ -656,15 +676,26 @@ final class AssistantStore: ObservableObject {
 
     struct HelperResult { var name: String; var task: String; var text: String; var ok: Bool; var msg: String = "" }
 
-    private func runHelpers(_ c: ACPConn, _ ts: [PlanTask]) async -> [HelperResult] {
+    /// 给会话切到要的模型；切不了返回一句原因，切好了返回 nil
+    private func applyModel(_ c: ACPConn, _ sid: String, _ m: String?) async -> String? {
+        do { try await c.setModel(sid, m); return nil }
+        catch { return "换不成模型 \(m ?? "默认")：" + ((error as? ACPError)?.message ?? error.localizedDescription) }
+    }
+
+    /// 这个 bot 这次用哪个 AI、哪个模型（被别的 bot 叫来时也一样按它自己的配置）
+    func pick(_ key: String) -> AssistRuntimes.Pick {
+        AssistRuntimes.resolve(key, boss: backend, bossModel: model) { ModelCatalog.shared.name($0, $1) }
+    }
+
+    private func runHelpers(_ ts: [PlanTask]) async -> [HelperResult] {
         var ids: [String] = []
         for t in ts {
-            ids.append(append(AsstMsg(role: .helper, helper: t.helper, task: t.task, status: "running", calls: [], backend: backend.rawValue)))
+            ids.append(append(AsstMsg(role: .helper, helper: t.helper, task: t.task, status: "running", calls: [], backend: backend.rawValue, model: model)))
         }
         return await withTaskGroup(of: (Int, HelperResult).self) { g in
             for (i, t) in ts.enumerated() {
                 let mid = ids[i]
-                g.addTask { @MainActor in (i, await self.runHelper(c, t, mid, chain: [t.helper])) }
+                g.addTask { @MainActor in (i, await self.runHelper(t, mid, chain: [t.helper])) }
             }
             var out: [(Int, HelperResult)] = []
             for await r in g { out.append(r) }
@@ -673,12 +704,34 @@ final class AssistantStore: ObservableObject {
     }
 
     /// 跑一个 bot。chain 是调用链（最后一个就是它自己）；第一层由总管分派，后面的是被别的 bot 叫来的
-    private func runHelper(_ c: ACPConn, _ t: PlanTask, _ mid: String, chain: [String]) async -> HelperResult {
+    private func runHelper(_ t: PlanTask, _ mid: String, chain: [String]) async -> HelperResult {
         let name = AssistFiles.name(t.helper)
         guard let spec = AssistFiles.load(t.helper) else {
             edit(mid) { $0.status = "failed"; $0.text = "缺少说明文件 assistant/helpers/\(t.helper).md" }
             return HelperResult(name: name, task: t.task, text: "缺少说明文件", ok: false, msg: mid)
         }
+        // 用它自己选的 AI 和模型；选的用不了（关掉、没装、检测出不可用、连不上）就退回总管用的，卡片上说一句
+        var p = pick(t.helper)
+        let c: ACPConn
+        do {
+            c = try await connection(p.backend)
+        } catch where p.own && p.backend != backend {
+            let why = (error as? ACPError)?.message ?? error.localizedDescription
+            p = AssistRuntimes.Pick(backend: backend, model: model, own: false,
+                                    note: AssistRuntimes.fallbackNote(p.backend.label, why: why, boss: backend, bossModel: model) { ModelCatalog.shared.name($0, $1) })
+            do { c = try await connection(backend) } catch {
+                let m = (error as? ACPError)?.message ?? error.localizedDescription
+                let note = p.note
+                edit(mid) { $0.status = "failed"; $0.text = m; $0.note = note }
+                return HelperResult(name: name, task: t.task, text: m, ok: false, msg: mid)
+            }
+        } catch {
+            let m = (error as? ACPError)?.message ?? error.localizedDescription
+            edit(mid) { $0.status = "failed"; $0.text = m }
+            return HelperResult(name: name, task: t.task, text: m, ok: false, msg: mid)
+        }
+        let used = p
+        edit(mid) { $0.backend = used.backend.rawValue; $0.model = used.model; $0.own = used.own ? true : nil; $0.note = used.note }
         let token = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16)).lowercased()
         let sys = AssistFiles.helperSystem(spec, token: token, chain: chain)
         let limit: TimeInterval = chain.count > 1 ? AssistChain.timeout : 900
@@ -688,9 +741,13 @@ final class AssistantStore: ObservableObject {
             roles[sid] = .helper(msg: mid, key: t.helper)
             nodes[token] = ChainNode(session: sid, key: t.helper, chain: chain, msg: mid)
             helperText[sid] = ""
-            active.insert(sid)
-            defer { active.remove(sid); nodes[token] = nil; c.close(sid) }
+            active[sid] = c
+            defer { active[sid] = nil; nodes[token] = nil; c.close(sid) }
             if stopped { throw ACPError(message: "已停止") }
+            if let warn = await applyModel(c, sid, used.model) {
+                let w = warn + "，这次用了 \(used.backend.label) 自己的默认模型"
+                edit(mid) { $0.note = [$0.note, w].compactMap { $0 }.joined(separator: "；") }
+            }
             let p = (c.systemPromptInSession ? "" : sys + "\n\n") + "任务：" + t.task
             let stop = try await c.prompt(sid, p, timeout: limit)
             let text = (helperText[sid] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -717,14 +774,13 @@ final class AssistantStore: ObservableObject {
         if let why = AssistChain.check(chain: node.chain, to: to, known: AssistFiles.keys) { throw HubError(message: why) }
         let t = task.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { throw HubError(message: "缺少 --task（交给它的任务）") }
-        guard let c = conns[backend], c.alive else { throw HubError(message: "底层连接断了") }
-        let mid = append(AsstMsg(role: .helper, helper: to, task: t, status: "running", calls: [], parent: node.msg, caller: node.key, backend: backend.rawValue))
+        let mid = append(AsstMsg(role: .helper, helper: to, task: t, status: "running", calls: [], parent: node.msg, caller: node.key, backend: backend.rawValue, model: model))
         let jid = String(UUID().uuidString.prefix(8)).lowercased()
         jobs[jid] = .some(nil)
         jobOwner[jid] = (from, to)
         let chain = node.chain + [to]
         Task { @MainActor in
-            let r = await self.runHelper(c, PlanTask(helper: to, task: t), mid, chain: chain)
+            let r = await self.runHelper(PlanTask(helper: to, task: t), mid, chain: chain)
             self.jobs[jid] = .some(r)
         }
         return try await botWait(from: from, id: jid, wait: wait)
