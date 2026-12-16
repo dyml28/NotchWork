@@ -35,6 +35,11 @@ struct TodoDetail {
     var conclusionError: String?
     /// 「在 Orca 里打开」要用的目标；拿不到就是 nil
     var openTarget: String?
+    /// 事项所在的对话、所属 bot、工作区名：bot 主目录（文件夹工作区）里的对话靠它们定位
+    var chat: String = ""
+    var bot: String = ""
+    var workspace: String = ""
+    var chatTitle: String = ""
 }
 
 struct TodoItem: Identifiable, Hashable {
@@ -81,13 +86,13 @@ protocol TodoSource: Sendable {
     func reply(to item: TodoItem, answers: [(question: String, answer: String)]) async throws
     /// 取详情（来龙去脉、最后回复）。不实现就只显示基本字段
     func detail(for item: TodoItem) async throws -> TodoDetail?
-    /// 在来源的软件里打开这件事
-    func open(_ detail: TodoDetail) async throws
+    /// 在来源的软件里打开这件事。返回给主人看的一句提示（可能为空）
+    func open(_ detail: TodoDetail) async throws -> String
 }
 
 extension TodoSource {
     func detail(for item: TodoItem) async throws -> TodoDetail? { nil }
-    func open(_ detail: TodoDetail) async throws {}
+    func open(_ detail: TodoDetail) async throws -> String { "" }
 }
 
 struct TodoError: LocalizedError {
@@ -294,6 +299,7 @@ struct OrcaSource: TodoSource {
 
     func detail(for item: TodoItem) async throws -> TodoDetail? {
         var d = TodoDetail()
+        d.chat = item.replyTarget; d.bot = item.owner; d.chatTitle = item.chatTitle
         guard !item.replyTarget.isEmpty else { return d }
         let chat = item.replyTarget
         async let rd: Result<Data, Error> = { do { return .success(try await CLI.run(Self.exe, ["agent", "read", chat, "--limit", "40", "--json"])) } catch { return .failure(error) } }()
@@ -306,13 +312,37 @@ struct OrcaSource: TodoSource {
         case .failure(let e): d.conclusionError = (e as? TodoError)?.message ?? e.localizedDescription
         }
         if let showData, let r = try? CLI.result(showData), let p = (r["places"] as? [[String: Any]])?.first,
-           let w = p["worktreeId"] as? String, !w.isEmpty { d.openTarget = w }
+           let w = p["worktreeId"] as? String, !w.isEmpty {
+            d.openTarget = w
+            d.workspace = (p["workspace"] as? String) ?? ""
+        }
         return d
     }
 
-    func open(_ detail: TodoDetail) async throws {
+    func open(_ detail: TodoDetail) async throws -> String {
         guard let w = detail.openTarget else { throw TodoError(message: "没有可打开的位置") }
-        _ = try CLI.result(try await CLI.run(Self.exe, ["worktree", "activate", "--worktree", w, "--json"]))
+        if !w.hasPrefix("folder:") {
+            _ = try CLI.result(try await CLI.run(Self.exe, ["worktree", "activate", "--worktree", w, "--json"]))
+            return ""
+        }
+        return await Self.openBotChat(chat: detail.chat, bot: detail.bot, workspace: detail.workspace, title: detail.chatTitle)
+    }
+
+    /// bot 主目录是文件夹工作区，Orca 命令行不能 activate 它：改用「打开 bot 的某个对话」并设为当前标签，再把 Orca 叫到前面。
+    /// 定位不到对话时只把 Orca 叫到前面，返回一句告诉主人去哪找；不把命令行的英文报错原样给主人
+    static func openBotChat(chat: String, bot: String, workspace: String, title: String) async -> String {
+        var opened = false
+        if !chat.isEmpty, !bot.isEmpty {
+            let id = chat.hasPrefix("chat:") ? chat : "chat:" + chat
+            opened = (try? CLI.result(try await CLI.run(exe, ["bot", "chats", "open", id, "--bot", bot, "--focus", "--json"]))) != nil
+        }
+        await MainActor.run {
+            NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: OrcaApp.app), configuration: .init())
+        }
+        if opened { return "" }
+        let place = workspace.isEmpty ? bot : workspace
+        let t = title.isEmpty ? "" : "里的「\(OrcaLookup.short(title, 16))」"
+        return place.isEmpty ? "已打开 Orca，请在左侧找到这个事项所在的对话" : "已打开 Orca，请在左侧找到「\(place)」\(t)"
     }
 
     /// 合成发给事项所在对话的那一句。一个问题：沿用原来的写法；多个问题：开头相同，后面按问题顺序逐条写「问题原文：所选答案」
@@ -368,6 +398,8 @@ final class AITodoStore: ObservableObject {
     @Published private(set) var details: [String: TodoDetail] = [:]
     @Published private(set) var detailLoading: Set<String> = []
     @Published private(set) var openError: String?
+    /// 打开成功但没能直接定位时，告诉主人去哪找的一句话
+    @Published private(set) var openNote: String?
 
     private static let defaultsKey = "aiTodoReplied"
     private var panelOpen = false
@@ -522,7 +554,7 @@ final class AITodoStore: ObservableObject {
             return
         }
         guard !detailLoading.contains(it.id), let src = sources.first(where: { $0.name == it.source }) else { return }
-        detailLoading.insert(it.id); openError = nil
+        detailLoading.insert(it.id); openError = nil; openNote = nil
         Task {
             self.details[it.id] = (try? await src.detail(for: it)) ?? TodoDetail()
             self.detailLoading.remove(it.id)
@@ -530,9 +562,9 @@ final class AITodoStore: ObservableObject {
     }
     func openInSource(_ it: TodoItem) {
         guard let d = details[it.id], let src = sources.first(where: { $0.name == it.source }) else { return }
-        openError = nil
+        openError = nil; openNote = nil
         Task {
-            do { try await src.open(d) }
+            do { let h = try await src.open(d); self.openNote = h.isEmpty ? nil : h }
             catch { self.openError = "打开失败：" + ((error as? TodoError)?.message ?? error.localizedDescription) }
         }
     }

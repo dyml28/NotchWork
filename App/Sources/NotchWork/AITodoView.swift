@@ -445,6 +445,7 @@ struct TodoDetailView: View {
                 }.buttonStyle(.plain)
             }
             if let e = todo.openError { Text(e).font(.system(size: FS.small)).foregroundStyle(warnRed).lineLimit(2) }
+            else if let n = todo.openNote { Text(n).font(.system(size: FS.small)).foregroundStyle(Color(white: 0.7)).lineLimit(2) }
             Spacer()
         }
     }

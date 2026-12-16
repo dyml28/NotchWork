@@ -150,10 +150,7 @@ enum OrcaLookup {
             _ = try CLI.result(try await CLI.run(OrcaSource.exe, ["worktree", "activate", "--worktree", w, "--json"]))
             return ""
         }
-        // bot 的聊天在文件夹工作区里，Orca 的命令行还不能直接打开：把 Orca 叫到前面，告诉主人去哪找
-        await MainActor.run {
-            NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: OrcaApp.app), configuration: .init())
-        }
-        return ws.isEmpty ? "已切到 Orca，在左侧找「\(short(name, 16))」这个对话" : "已切到 Orca，在左侧「\(ws)」里找「\(short(name, 16))」这个对话"
+        // bot 的聊天在文件夹工作区（bot 主目录）里，worktree activate 不支持：按对话打开，打不开就把 Orca 叫到前面并说去哪找
+        return await OrcaSource.openBotChat(chat: chat, bot: ws, workspace: ws, title: name)
     }
 }
