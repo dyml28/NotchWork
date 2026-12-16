@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-// MARK: - 设置页：默认 AI、外部工具（一键安装/更新）
+// MARK: - 设置页：默认 AI、外部工具（启用开关、一键安装/更新、登记规则）
 
-/// 默认 AI：一键动作、生成动作、找可固化流程、每晚整合、主题卡片都用它
+/// 默认 AI：一键动作、生成动作、找可固化流程、每晚整合、主题卡片都用它。只列开着的外部工具
 struct DefaultAISection: View {
     @ObservedObject var tools = ToolsStore.shared
     @State private var pick = AIPrefs.chosen?.rawValue ?? ""
@@ -13,19 +13,21 @@ struct DefaultAISection: View {
         let auto = inst.first { !HealthCache.unusable($0) } ?? inst.first
         Section("默认 AI（后台问答用哪个）") {
             Picker("用哪个", selection: $pick) {
-                Text("自动：" + (auto.map { "本机第一个能用的（现在是 \($0.label)）" } ?? "本机还没有")).tag("")
+                Text("自动：" + (auto.map { "开着的第一个能用的（现在是 \($0.label)）" } ?? "现在没有能用的")).tag("")
                 ForEach(AIRuntime.allCases) { rt in
                     if inst.contains(rt) || pick == rt.rawValue {
-                        Text(rt.label + (!inst.contains(rt) ? "（没装）" : HealthCache.unusable(rt) ? "（已装，不可用）" : "")).tag(rt.rawValue)
+                        Text(rt.label + (rt.switchedOff ? "（已关）" : !inst.contains(rt) ? "（没装）" : HealthCache.unusable(rt) ? "（已装，不可用）" : "")).tag(rt.rawValue)
                     }
                 }
             }
             .onChange(of: pick) { _, v in AIPrefs.chosen = AIRuntime(rawValue: v); tools.tick += 1 }
+            .onChange(of: tools.tick) { _, _ in let c = AIPrefs.chosen?.rawValue ?? ""; if c != pick { pick = c } }
             if inst.isEmpty {
-                Text("本机一个 AI 命令行都没找到。下面「外部工具」里选一个一键安装，装好登录后就能用。")
+                Text(ToolSwitch.allOffButInstalled ? "外部工具里的 AI 都关掉了，这里没得选。在下面「外部工具」里打开一个。"
+                                                   : "本机一个 AI 命令行都没找到。下面「外部工具」里选一个一键安装，装好登录后就能用。")
                     .font(.caption).foregroundStyle(Pal.orange)
             } else if let c = AIRuntime(rawValue: pick), !c.installed {
-                Text("选的 \(c.label) 没装，暂时用 \(auto?.label ?? "")。").font(.caption).foregroundStyle(Pal.orange)
+                Text("选的 \(c.label) " + (c.switchedOff ? "关掉了" : "没装") + "，暂时用 \(auto?.label ?? "")。").font(.caption).foregroundStyle(Pal.orange)
             } else if let c = AIRuntime(rawValue: pick), let h = HealthCache.get(c), h.state == .unusable {
                 Text("选的 \(c.label) 现在不可用：\(h.reason)").font(.caption).foregroundStyle(Pal.orange)
             } else {
@@ -36,30 +38,101 @@ struct DefaultAISection: View {
     }
 }
 
-/// 外部工具：逐个列出，没装的一键安装，装了的可更新
+/// 外部工具：一个工具一行。装没装、能不能用、版本和位置、启用开关、操作按钮，登记规则也并在对应工具那一行
 struct ExternalToolsSection: View {
     @ObservedObject var store = ToolsStore.shared
+    /// 测试用：不跑 worktrack，直接给登记规则的样子
+    var rulesOverride: [Actions.RuleTarget]? = nil
+    @State private var rules: [Actions.RuleTarget] = []
+    @State private var ruleMsg: [String: String] = [:]
     var body: some View {
+        let groups = ToolRules.group(rules)
         Section {
+            Text("桌宠用到的 AI 命令行和 Orca 都在这里：开着的才会被用到（默认 AI、助手页签、后台功能），关掉的哪里都选不到；开关改了马上生效。")
+                .font(.caption).foregroundStyle(.secondary)
             if store.status.isEmpty && store.checking {
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text("正在检测本机装了哪些…").font(.caption).foregroundStyle(.secondary) }
             }
             if ToolFinder.find("npm") == nil {
                 NodeHintRow()
             }
-            ForEach(ExtTool.all) { t in ToolRow(tool: t) }
+            if !store.status.isEmpty && ToolSwitch.allOffButInstalled {
+                Text("AI 都关掉了：默认 AI 和助手页签现在没得用，打开下面任意一个就行。").font(.caption).foregroundStyle(Pal.orange)
+            }
+            ForEach(ExtTool.all) { t in
+                ToolRow(tool: t, rules: groups[t.id] ?? [], ruleMsg: ruleMsg[t.id] ?? "", installRule: { r in installRule(r, t.id) })
+            }
+            ForEach(groups[""] ?? []) { r in
+                RuleRow(rule: r, title: r.name, install: { installRule(r, "") })
+            }
+            if let m = ruleMsg[""], !m.isEmpty { Text(m).font(.caption).foregroundStyle(.secondary) }
         } header: {
             HStack {
-                Text("外部工具（命令行）")
+                Text("外部工具（桌宠用哪些 AI、规则装没装）")
                 Spacer()
                 if store.checking && !store.status.isEmpty { ProgressView().controlSize(.mini) }
-                Button("重新检测") { store.check(refreshShell: true) }.buttonStyle(.link).font(.caption).disabled(store.checking)
+                Button("重新检测") { store.check(refreshShell: true); reloadRules() }.buttonStyle(.link).font(.caption).disabled(store.checking)
             }
         } footer: {
-            Text("npm 包按本机 npm 自己的设置装（下载源、全局目录都不改），已经装过的照原来的位置更新；官方脚本装在各家默认位置。多数工具装好后要先在终端登录一次。")
+            Text("「登记规则」是写进各工具全局规则里的对话跟进说明，工具按它把对话登记到桌宠。npm 包按本机 npm 自己的设置装（下载源、全局目录都不改），已经装过的照原来的位置更新；官方脚本装在各家默认位置。多数工具装好后要先在终端登录一次。")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .onAppear { if store.status.isEmpty { store.check() } }
+        .onAppear { if store.status.isEmpty { store.check() }; reloadRules() }
+    }
+    func reloadRules() { rules = rulesOverride ?? Actions.ruleStatus() }
+    func installRule(_ r: Actions.RuleTarget, _ id: String) {
+        guard rulesOverride == nil else { return }
+        ruleMsg[id] = Actions.installRule(r.name).trimmingCharacters(in: .whitespacesAndNewlines)
+        reloadRules()
+    }
+}
+
+/// 登记规则归到哪个工具那一行（按名字认：Kiro…、灵基…；认不出的单独列在最后，键是空串）
+enum ToolRules {
+    static func toolId(_ name: String) -> String {
+        let n = name.lowercased()
+        if n.hasPrefix("kiro") { return "kiro-cli" }
+        if name.hasPrefix("灵基") || n.hasPrefix("lingee") { return "lingee-cli" }
+        if n.hasPrefix("claude") { return "claude" }
+        if n.hasPrefix("codex") { return "codex" }
+        if n.hasPrefix("zcode") { return "zcode" }
+        if n.hasPrefix("orca") { return "orca" }
+        return ""
+    }
+    static func group(_ rules: [Actions.RuleTarget]) -> [String: [Actions.RuleTarget]] {
+        Dictionary(grouping: rules, by: { toolId($0.name) })
+    }
+    /// 子行上的名字：同一个工具只有一份规则时就叫「登记规则」；灵基这种多份的写出是哪一份（正式版、Beta、DevOps）
+    static func title(_ r: Actions.RuleTarget, among: [Actions.RuleTarget], tool: ExtTool) -> String {
+        guard among.count > 1 else { return "登记规则" }
+        var rest = r.name
+        for p in ["灵基", "Kiro", "kiro"] where rest.hasPrefix(p) { rest = String(rest.dropFirst(p.count)) }
+        rest = rest.trimmingCharacters(in: .whitespaces)
+        return "登记规则 · " + (rest.isEmpty ? r.name : rest)
+    }
+}
+
+/// 登记规则子行：规则文件位置、装没装、更新规则
+struct RuleRow: View {
+    var rule: Actions.RuleTarget
+    var title: String
+    var install: () -> Void
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "doc.text").font(.caption).foregroundStyle(.secondary)
+            Text(title).font(.caption)
+            Text(rule.path).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+            Spacer()
+            if !rule.parentExists { Text("本机没装这个客户端").font(.caption).foregroundStyle(.secondary) }
+            else if rule.installed {
+                Badge(text: "规则已装", fg: Pal.green, bg: Pal.green.opacity(0.12))
+                Button("更新规则", action: install).controlSize(.small)
+            } else {
+                Badge(text: "规则没装", fg: Pal.orange, bg: Pal.orange.opacity(0.12))
+                Button("装上规则", action: install).controlSize(.small).buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(.leading, 14)
     }
 }
 
@@ -94,6 +167,9 @@ struct CopyCommand: View {
 
 struct ToolRow: View {
     var tool: ExtTool
+    var rules: [Actions.RuleTarget] = []
+    var ruleMsg: String = ""
+    var installRule: (Actions.RuleTarget) -> Void = { _ in }
     @ObservedObject var store = ToolsStore.shared
     @State private var tryMsg = ""
     @State private var trying = false
@@ -102,14 +178,16 @@ struct ToolRow: View {
         let st = store.status[tool.id]
         let job = store.jobs[tool.id]
         let _ = store.tick
+        let inst = st?.installed == true
+        let on = inst && ToolSwitch.allowed(tool.id)
         let health = tool.runtime.flatMap { HealthCache.get($0) }
-        let unusable = st?.installed == true && health?.state == .unusable
+        let unusable = on && health?.state == .unusable
         let checkingHealth = tool.runtime.map { store.healthChecking.contains($0) } ?? false
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text(tool.name)
+                        Text(tool.name).foregroundStyle(inst && !on ? .secondary : .primary)
                         Text(tool.cli).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
                         if let rt = tool.runtime { Text(rt.acpArgs != nil ? "问答 · 助手" : "问答").font(.caption2).foregroundStyle(.secondary)
                             .padding(.horizontal, 5).padding(.vertical, 1).background(Color.gray.opacity(0.12), in: Capsule()) }
@@ -117,38 +195,51 @@ struct ToolRow: View {
                     Text(tool.what).font(.caption).foregroundStyle(.secondary)
                     if let st, st.installed {
                         Text((st.version.map { "版本 \($0) · " } ?? "") + (st.path ?? "")).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(2)
-                        if !st.note.isEmpty { Text(st.note).font(.caption).foregroundStyle(Pal.orange) }
+                        if !st.note.isEmpty && on { Text(st.note).font(.caption).foregroundStyle(Pal.orange) }
+                        if !on { Text("关着：桌宠不用它，默认 AI、助手页签里都选不到").font(.caption).foregroundStyle(.secondary) }
                         if unusable, let h = health {
                             Text("不可用：" + h.reason).font(.caption).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                         }
-                        if checkingHealth { Text("正在检测能不能用…").font(.caption).foregroundStyle(.secondary) }
+                        if checkingHealth && on { Text("正在检测能不能用…").font(.caption).foregroundStyle(.secondary) }
+                    } else if st != nil {
+                        Text("没装，先装好才能打开开关").font(.caption).foregroundStyle(.secondary)
                     }
                     if !tryMsg.isEmpty { Text(tryMsg).font(.caption).foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled) }
                 }
                 Spacer()
                 if st == nil {
                     EmptyView()
-                } else if st!.installed && unusable {
+                } else if inst && !on {
+                    Badge(text: "已装，已关", fg: .secondary, bg: Color.gray.opacity(0.12))
+                } else if inst && unusable {
                     Badge(text: "已装，不可用", fg: Pal.orange, bg: Pal.orange.opacity(0.12))
                     if let rt = tool.runtime {
                         Button("重新检测") { store.checkHealth(force: true, only: [rt]) }.disabled(checkingHealth)
                     }
-                } else if st!.installed {
+                } else if inst {
                     Badge(text: "已装", fg: Pal.green, bg: Pal.green.opacity(0.12))
                 } else {
                     Badge(text: "没装", fg: Pal.orange, bg: Pal.orange.opacity(0.12))
                 }
-                buttons(st, job)
+                buttons(st, job, on)
+                if st != nil {
+                    Toggle("启用", isOn: Binding(get: { on }, set: { store.setEnabled(tool, $0) }))
+                        .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                        .disabled(!inst)
+                        .help(inst ? (on ? "开着：桌宠会用它。关掉后哪里都选不到" : "关着：打开后桌宠才会用它") : "没装，先装好才能打开")
+                }
             }
             if let job { JobView(tool: tool, job: job) }
+            ForEach(rules) { r in RuleRow(rule: r, title: ToolRules.title(r, among: rules, tool: tool), install: { installRule(r) }) }
+            if !ruleMsg.isEmpty { Text(ruleMsg).font(.caption).foregroundStyle(.secondary).padding(.leading, 14).lineLimit(3) }
         }
         .padding(.vertical, 2)
     }
 
     @ViewBuilder
-    func buttons(_ st: ToolStatus?, _ job: InstallJob?) -> some View {
+    func buttons(_ st: ToolStatus?, _ job: InstallJob?, _ on: Bool) -> some View {
         let running = job?.phase == .running
-        if let rt = tool.runtime, st?.installed == true {
+        if let rt = tool.runtime, st?.installed == true, on {
             Button(trying ? "在跑…" : "试一下") {
                 trying = true; tryMsg = ""
                 let start = Date()
@@ -164,7 +255,7 @@ struct ToolRow: View {
             }.disabled(trying || running)
         }
         if case .app(let u) = tool.how {
-            if st?.installed != true { Link("去官网下载", destination: URL(string: u)!) }
+            if st != nil, st?.installed != true { Link("去官网下载", destination: URL(string: u)!) }
         } else if let st {
             if running {
                 Button("停止") { store.stop(tool.id) }

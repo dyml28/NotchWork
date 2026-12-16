@@ -17,7 +17,7 @@ struct AssistantTab: View {
     @ObservedObject var a = AssistantStore.shared
     @ObservedObject var tools = ToolsStore.shared
     @State private var text = ""
-    /// 页签上只显示本机装好的（完整列表和安装在客户端「设置 → 外部工具」里）
+    /// 页签上只显示本机装好、开关开着、能用的（完整列表、开关和安装在客户端「设置 → 外部工具」里）
     var shown: [AssistBackend] {
         _ = tools.tick
         return AssistBackend.available
@@ -39,7 +39,7 @@ struct AssistantTab: View {
                     }
                 }.padding(2).background(Color(white: 0.12), in: Capsule())
                 .disabled(a.busy).opacity(a.busy ? 0.5 : 1)
-                .help(a.busy ? "这一轮跑完才能切换" : "选这个页签用哪个 AI；会记住。只列本机装好的，要装别的到设置里")
+                .help(a.busy ? "这一轮跑完才能切换" : "选这个页签用哪个 AI；会记住。只列本机装好、开着的，要装别的或打开开关到设置里")
                 }
                 if a.busy || !a.statusText.isEmpty {
                     HStack(spacing: 6) {
@@ -59,7 +59,9 @@ struct AssistantTab: View {
             }
             if shown.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("本机还没有能用在这里的 AI（没装，或装了但没登录、模型不可用）。到设置里一键安装或看原因，弄好后这里马上就能用。")
+                    Text(AssistBackend.allCases.contains { $0.runtime.switchedOff }
+                         ? "能用在这里的 AI（Kiro、灵基）在设置里关掉了。到设置 → 外部工具打开开关，这里马上就能用。"
+                         : "本机还没有能用在这里的 AI（没装，或装了但没登录、模型不可用）。到设置里一键安装或看原因，弄好后这里马上就能用。")
                         .font(.system(size: FS.body)).foregroundStyle(asstOrange).fixedSize(horizontal: false, vertical: true)
                     Button { model.set(false); OpenSettings.post() } label: {
                         Text("打开设置 → 外部工具").font(.system(size: FS.small, weight: .semibold))

@@ -217,8 +217,14 @@ enum AIRuntime: String, CaseIterable, Codable, Identifiable, Sendable {
         var fallback = false
     }
 
-    /// 找到本机的命令；没装返回 nil。不做耗时的事（ZCode 的准备放在真正跑的时候）
+    /// 桌宠要用它时找命令：没装、或在设置里关掉了都返回 nil（关掉的桌宠完全不用）
     func resolve() -> Resolved? {
+        guard let r = resolveRaw(), ToolSwitch.allowed(toolId) else { return nil }
+        return r
+    }
+
+    /// 找到本机的命令，不看开关（设置页显示装没装、检测结果对位置用）；没装返回 nil。不做耗时的事（ZCode 的准备放在真正跑的时候）
+    func resolveRaw() -> Resolved? {
         switch self {
         case .lingee:
             if let p = ToolFinder.find("lingee-cli") { return Resolved(exe: p, shown: p) }
@@ -236,6 +242,7 @@ enum AIRuntime: String, CaseIterable, Codable, Identifiable, Sendable {
         }
     }
 
+    /// 能用：装好了、而且开关开着（各处挑 AI 都看这个）
     var installed: Bool { resolve() != nil }
 
     static func zcodeNode() -> String? {
@@ -332,7 +339,11 @@ enum AIPrefs {
         let inst = AIRuntime.allCases.filter { $0.installed }
         return inst.first { !HealthCache.unusable($0) } ?? inst.first
     }
-    static let noneMsg = "本机还没装能用的 AI 命令行：到「设置 → 外部工具」装一个（Kiro、灵基、Claude Code、Codex、ZCode 都可以）"
+    static var noneMsg: String {
+        ToolSwitch.allOffButInstalled
+            ? "外部工具里的 AI 都关掉了：到「设置 → 外部工具」打开一个"
+            : "本机还没装能用的 AI 命令行：到「设置 → 外部工具」装一个（Kiro、灵基、Claude Code、Codex、ZCode 都可以）"
+    }
 }
 
 // MARK: - 一次性问答
@@ -347,7 +358,7 @@ enum AIRunner {
 
     static func run(_ rt: AIRuntime, _ prompt: String, tools: [String], cwd: String, timeout: TimeInterval,
                     resume: String? = nil, register: @escaping @Sendable (Process) -> Void = { _ in }) async -> AIOut {
-        guard let r = rt.resolve() else { return AIOut(runtime: rt, error: "本机没找到 \(rt.cli)，可以到「设置 → 外部工具」安装") }
+        guard let r = rt.resolve() else { return AIOut(runtime: rt, error: rt.missingMsg) }
         var pre = r.pre
         if rt == .zcode {
             guard let entry = ZCodeRuntime.prepare() else { return AIOut(runtime: rt, error: "ZCode.app 里没有命令行") }

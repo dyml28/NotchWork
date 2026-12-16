@@ -506,28 +506,10 @@ struct SettingsView: View {
     @AppStorage("showPet") private var showPet = true
     @AppStorage("replyAllowWrite") private var replyWrite = false
     @AppStorage(CrewStore.trustKey) private var crewTrust = true
-    @State private var rules: [Actions.RuleTarget] = []
     @State private var boot = Actions.launchAtLogin
     @State private var msg = ""
     var body: some View {
         Form {
-            Section("接入的工具（登记规则写在各工具的全局规则里）") {
-                ForEach(rules) { r in
-                    HStack {
-                        VStack(alignment: .leading) { Text(r.name); Text(r.path).font(.caption).foregroundStyle(.secondary) }
-                        Spacer()
-                        if !r.parentExists { Text("本机没装这个工具").font(.caption).foregroundStyle(.secondary) }
-                        else if r.installed {
-                            Badge(text: "已装好", fg: Pal.green, bg: Pal.green.opacity(0.12))
-                            Button("更新规则") { msg = Actions.installRule(r.name); reload() }
-                        } else {
-                            Badge(text: "没装", fg: Pal.orange, bg: Pal.orange.opacity(0.12))
-                            Button("装上") { msg = Actions.installRule(r.name); reload() }.buttonStyle(.borderedProminent)
-                        }
-                    }
-                }
-                if !msg.isEmpty { Text(msg.trimmingCharacters(in: .whitespacesAndNewlines)).font(.caption).foregroundStyle(.secondary) }
-            }
             Section("桌面小龙") {
                 Picker("多久没动算「很久没动」", selection: $store.staleHours) {
                     Text("2 小时").tag(2); Text("4 小时").tag(4); Text("8 小时").tag(8); Text("1 天").tag(24)
@@ -539,6 +521,7 @@ struct SettingsView: View {
                     if let err = Actions.setLaunchAtLogin(v) { msg = "开机启动没设成：" + err }
                     boot = Actions.launchAtLogin
                 }))
+                if !msg.isEmpty { Text(msg).font(.caption).foregroundStyle(Pal.orange) }
             }
             Section("对话回复") {
                 Toggle("后台回复允许改文件和跑命令", isOn: $replyWrite)
@@ -569,9 +552,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { reload() }
     }
-    func reload() { rules = Actions.ruleStatus() }
 }
 
 /// 表格里的「回复」：点开一个小窗口，里面就是卡片上的回复区

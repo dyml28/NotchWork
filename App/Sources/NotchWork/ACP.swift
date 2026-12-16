@@ -68,7 +68,7 @@ final class ACPConn: @unchecked Sendable {
     init(_ b: AssistBackend) { backend = b }
 
     func start(cwd: String) throws {
-        guard let c = backend.command else { throw ACPError(message: "本机没找到 \(backend.runtime.cli)：到「设置 → 外部工具」安装，或在上面换一个") }
+        guard let c = backend.command else { throw ACPError(message: backend.runtime.switchedOff ? ToolSwitch.offMsg(backend.label) + "，或在上面换一个" : "本机没找到 \(backend.runtime.cli)：到「设置 → 外部工具」安装，或在上面换一个") }
         systemPromptInSession = backend == .lingee && !c.fallback
         closable = backend == .lingee && !c.fallback
         proc.executableURL = URL(fileURLWithPath: c.exe)

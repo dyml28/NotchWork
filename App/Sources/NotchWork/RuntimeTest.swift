@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// 测试用：NOTCH_RUNTIME_TEST=unit|install|real|acp|snap（必须配合 NOTCH_HOME 指到临时目录）
-///   unit：不联网、不调 AI。用临时目录里的假命令核对：统一查找、各运行环境的参数、默认 AI 怎么选、助手能切哪些、
+///   unit：不联网、不调 AI。用临时目录里的假命令核对：统一查找、各运行环境的参数、默认 AI 怎么选、助手能切哪些、启用开关、
 ///         安装命令怎么拼、失败原因、输出怎么判断（没登录、退出码不为 0）、动作追问。
 ///   install：真的用本机 npm 把 lingee-cli 装到临时目录（npm --prefix），走一遍设置页的安装流程，不动本机全局；
 ///            另外只看官方安装脚本的地址能不能打开（不执行）。
@@ -10,7 +10,7 @@ import SwiftUI
 ///   acp：本机装了的、支持 ACP 的每个底层只做握手（initialize + session/new），不发问题。
 ///   popup：弹窗的助手页签只列本机装好的：先一个都没装（提示 + 打开设置的入口），再假装在设置里装好两个，看列表马上出现它们；
 ///          设了 NOTCH_RUNTIME_SNAP=目录 时把两种样子渲染成图。
-///   snap：把设置页的「默认 AI」「外部工具」渲染成图（NOTCH_RUNTIME_SNAP=目录），含安装中、失败的样子。
+///   snap：把设置页的「默认 AI」「外部工具」渲染成图（NOTCH_RUNTIME_SNAP=目录），含安装中、失败、关掉的样子和登记规则子行。
 @MainActor
 enum RuntimeTest {
     static var fails = 0
@@ -27,7 +27,7 @@ enum RuntimeTest {
         ActionStore.shared.quiet = true
         Task {
             switch mode {
-            case "unit": unit(home)
+            case "unit": unit(home); await switches(home)
             case "install": await install(home)
             case "real": await real(home)
             case "acp": await acp(home)
@@ -66,6 +66,7 @@ enum RuntimeTest {
         AIRuntime.appsRoot = apps
         ToolFinder.setTestDirs([bin], only: true)
         UserDefaults.standard.removeObject(forKey: AIPrefs.key)
+        ToolSwitch.memory = [:]
 
         print("[runtime] 一个都没装")
         check("没有任何 AI 时默认 AI 为空", AIPrefs.current() == nil)
@@ -229,6 +230,96 @@ enum RuntimeTest {
         ToolFinder.setTestDirs([])
     }
 
+    // MARK: 启用开关
+
+    static func switches(_ home: String) async {
+        let fm = FileManager.default
+        let bin = home + "/fakebin-sw", apps = home + "/Apps-sw"
+        try? fm.createDirectory(atPath: bin, withIntermediateDirectories: true)
+        try? fm.createDirectory(atPath: apps, withIntermediateDirectories: true)
+        AIRuntime.appsRoot = apps
+        ToolFinder.setTestDirs([bin], only: true)
+        ToolSwitch.memory = [:]
+        HealthCache.memoryOnly = true; HealthCache.clear()
+        UserDefaults.standard.removeObject(forKey: AIPrefs.key)
+        for n in ["kiro-cli", "lingee-cli", "claude", "codex"] { fake(bin, n) }
+        fake(apps + "/Orca.app/Contents/Resources/bin", "orca", "echo '{\"result\":{\"bots\":[]}}'")
+        ToolFinder.clearCache()
+        let store = ToolsStore.shared
+        let tools = Dictionary(uniqueKeysWithValues: ExtTool.all.map { ($0.id, $0) })
+
+        print("[runtime] 启用开关：默认值")
+        check("装好的默认开着（Kiro、灵基、Claude、Codex、Orca）", ["kiro-cli", "lingee-cli", "claude", "codex", "orca"].allSatisfy { ToolSwitch.isOn($0) })
+        check("没装的默认关着（ZCode）", !ToolSwitch.isOn("zcode"))
+        store.setEnabled(tools["zcode"]!, true)
+        check("没装的开关打不开", !ToolSwitch.isOn("zcode") && ToolSwitch.stored("zcode") == nil)
+        HealthCache.set(.codex, AIHealth(state: .unusable, reason: "没登录", path: AIRuntime.codex.resolveRaw()?.shown ?? ""))
+        check("装了但检测出不能用的默认关着", !ToolSwitch.isOn("codex"))
+        store.setEnabled(tools["codex"]!, true)
+        check("不能用的主人手动打开就算开", ToolSwitch.isOn("codex"))
+        HealthCache.clear()
+
+        print("[runtime] 启用开关：关掉正在用的")
+        AIPrefs.chosen = .kiro
+        let a = AssistantStore.shared
+        a.backend = .kiro
+        store.setEnabled(tools["kiro-cli"]!, false)
+        check("关掉的 Kiro 默认 AI 里选不到，默认 AI 换成剩下开着的第一个（灵基）", AIPrefs.chosen == .lingee && AIPrefs.current() == .lingee, "\(String(describing: AIPrefs.chosen))")
+        check("助手页签正在用的 Kiro 关掉：换成灵基，切换里也没有 Kiro", a.backend == .lingee && AssistBackend.available == [.lingee], "\(a.backend) \(AssistBackend.available)")
+        check("关掉的 Kiro 桌宠找不到（不跑它），设置页照样显示装着", AIRuntime.kiro.resolve() == nil && !AIRuntime.kiro.installed && Installer.status(tools["kiro-cli"]!).installed)
+        check("Kiro 对话的后台回复也不用它", ActionProc.kiroPath() == nil)
+        check("关掉的提示说去设置打开，不说没装", AIRuntime.kiro.missingMsg.contains("关掉了") && !AIRuntime.kiro.missingMsg.contains("没找到"), AIRuntime.kiro.missingMsg)
+        let ro = await AIRunner.run(.kiro, "x", tools: ["fs_read"], cwd: home, timeout: 5)
+        check("硬要用关掉的 Kiro 跑：不跑，直接说关掉了", ro.error?.contains("关掉了") == true, ro.error ?? "nil")
+        check("没装的提示照旧", AIRuntime.zcode.missingMsg.contains("没找到"))
+
+        print("[runtime] 启用开关：全关")
+        for id in ["lingee-cli", "claude", "codex"] { store.setEnabled(tools[id]!, false) }
+        check("全关了：没有默认 AI，回到自动", AIPrefs.current() == nil && AIPrefs.chosen == nil)
+        check("全关了：提示写明是关掉了，去设置打开", ToolSwitch.allOffButInstalled && AIPrefs.noneMsg.contains("都关掉了"), AIPrefs.noneMsg)
+        check("全关了：助手页签没有可切换的", AssistBackend.available.isEmpty)
+        store.checkHealth(force: true)
+        check("关掉的不做能不能用的检测", store.healthChecking.isEmpty)
+        store.setEnabled(tools["claude"]!, true)
+        check("重新打开 Claude：自动就用它", AIPrefs.current() == .claude && !ToolSwitch.allOffButInstalled)
+
+        print("[runtime] 启用开关：Orca")
+        check("Orca 开着能用", OrcaApp.installed)
+        store.setEnabled(tools["orca"]!, false)
+        check("Orca 关掉按没装处理，提示说去设置打开", !OrcaApp.installed && OrcaApp.detected && OrcaApp.missing.contains("关掉了"), OrcaApp.missing)
+        do {
+            _ = try await OrcaSource().fetch()
+            check("Orca 关掉：AI 待办不去读", false, "居然读了")
+        } catch {
+            let e = error as? TodoError
+            check("Orca 关掉：AI 待办不去读，给关掉的提示", e?.notInstalled == true && e?.message == OrcaApp.missing, e?.message ?? "\(error)")
+        }
+        do {
+            _ = try await CLI.run(OrcaSource.exe, ["agent", "send", "x", "y"])
+            check("Orca 关掉：回复 Orca 对话不发", false)
+        } catch { check("Orca 关掉：回复 Orca 对话不发", (error as? TodoError)?.notInstalled == true) }
+        store.setEnabled(tools["orca"]!, true)
+        check("Orca 再打开就能用", OrcaApp.installed)
+
+        print("[runtime] 登记规则并到工具那一行")
+        let rs = [Actions.RuleTarget(name: "Kiro", path: "~/.kiro/steering/rules.md", installed: true, parentExists: true),
+                  Actions.RuleTarget(name: "灵基 正式版", path: "a", installed: true, parentExists: true),
+                  Actions.RuleTarget(name: "灵基 Beta", path: "b", installed: false, parentExists: true),
+                  Actions.RuleTarget(name: "灵基 DevOps", path: "c", installed: true, parentExists: false),
+                  Actions.RuleTarget(name: "别的工具", path: "d", installed: false, parentExists: true)]
+        let g = ToolRules.group(rs)
+        check("Kiro 的规则在 Kiro 那一行", g["kiro-cli"]?.map(\.name) == ["Kiro"])
+        check("灵基三份规则都在灵基那一行", g["lingee-cli"]?.map(\.name) == ["灵基 正式版", "灵基 Beta", "灵基 DevOps"])
+        check("认不出的单独列", g[""]?.map(\.name) == ["别的工具"])
+        check("只有一份叫「登记规则」，多份写出是哪份", ToolRules.title(rs[0], among: g["kiro-cli"]!, tool: tools["kiro-cli"]!) == "登记规则"
+              && ToolRules.title(rs[2], among: g["lingee-cli"]!, tool: tools["lingee-cli"]!) == "登记规则 · Beta")
+
+        ToolSwitch.memory = [:]
+        UserDefaults.standard.removeObject(forKey: AIPrefs.key)
+        AIRuntime.appsRoot = "/Applications"
+        ToolFinder.setTestDirs([])
+    }
+
     // MARK: install（npm --prefix 临时目录）
 
     static func install(_ home: String) async {
@@ -350,6 +441,7 @@ enum RuntimeTest {
         try? FileManager.default.createDirectory(atPath: apps, withIntermediateDirectories: true)
         AIRuntime.appsRoot = apps
         ToolFinder.setTestDirs([bin], only: true)
+        ToolSwitch.memory = [:]
         let a = AssistantStore.shared
         a.backend = .kiro
         print("[runtime] 一个都没装")
@@ -370,6 +462,7 @@ enum RuntimeTest {
     static func snap(_ dir: String) async {
         let s = ToolsStore.shared
         HealthCache.memoryOnly = true
+        ToolSwitch.memory = ["claude": false]   // 看关掉的样子
         s.check()
         _ = await Hub.wait(60) { !s.checking }
         s.checkHealth(force: true)
@@ -382,7 +475,11 @@ enum RuntimeTest {
         s.jobs["lingee-cli"] = InstallJob(phase: .failed, command: "npm install -g @lingee-ai/lingee-cli@latest",
                                     output: "npm error code EACCES\nnpm error syscall mkdir\n",
                                     error: ToolsStore.reason(243, false, "EACCES", installedButMissing: false))
-        let view = Form { DefaultAISection(); ExternalToolsSection() }.formStyle(.grouped).frame(width: 760, height: 1500)
+        let rules = [Actions.RuleTarget(name: "Kiro", path: "~/.kiro/steering/rules.md", installed: true, parentExists: true),
+                     Actions.RuleTarget(name: "灵基 正式版", path: "~/.lingeebuild/config/AGENTS.md", installed: true, parentExists: true),
+                     Actions.RuleTarget(name: "灵基 Beta", path: "~/.lingeebuild-beta/config/AGENTS.md", installed: true, parentExists: true),
+                     Actions.RuleTarget(name: "灵基 DevOps", path: "~/.lingeebuild-devops/config/AGENTS.md", installed: false, parentExists: true)]
+        let view = Form { DefaultAISection(); ExternalToolsSection(rulesOverride: rules) }.formStyle(.grouped).frame(width: 760, height: 1500)
         let win = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: 760, height: 1500), styleMask: [.borderless], backing: .buffered, defer: false)
         win.appearance = NSAppearance(named: .aqua)
         let host = NSHostingView(rootView: view)

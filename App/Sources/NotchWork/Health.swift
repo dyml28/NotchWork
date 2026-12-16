@@ -29,7 +29,7 @@ enum HealthCache {
     /// 有效的检测结果（过期或位置变了返回 nil）
     static func get(_ rt: AIRuntime, now: Date = Date()) -> AIHealth? {
         lock.lock(); let h = map[rt.rawValue]; lock.unlock()
-        guard let h, now.timeIntervalSince(h.at) < AIHealth.ttl, h.path == (rt.resolve()?.shown ?? "") else { return nil }
+        guard let h, now.timeIntervalSince(h.at) < AIHealth.ttl, h.path == (rt.resolveRaw()?.shown ?? "") else { return nil }
         return h
     }
     static func set(_ rt: AIRuntime, _ h: AIHealth) {

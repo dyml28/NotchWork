@@ -444,7 +444,7 @@ final class ReplyStore: ObservableObject {
     }
 
     private func sendKiro(_ c: Conv, _ sid: String, _ cwd: String, _ t: String, shown: String) {
-        guard let kiro = ActionProc.kiroPath() else { set(c.id, ReplyState(phase: .failed, sent: shown, error: "回复 Kiro 对话要用 kiro-cli，本机没找到：可以到「设置 → 外部工具」安装")); return }
+        guard let kiro = ActionProc.kiroPath() else { set(c.id, ReplyState(phase: .failed, sent: shown, error: AIRuntime.kiro.switchedOff ? "回复 Kiro 对话要用 Kiro，" + ToolSwitch.offMsg("Kiro") : "回复 Kiro 对话要用 kiro-cli，本机没找到：可以到「设置 → 外部工具」安装")); return }
         let write = allowWrite
         if !write && sid.hasPrefix("sess_") && !ConvReplyRouter.ensureReadonlyAgent() {
             set(c.id, ReplyState(phase: .failed, sent: shown, error: "没能写入只读配置 ~/.kiro/agents/\(ConvReplyRouter.readonlyAgent).json")); return

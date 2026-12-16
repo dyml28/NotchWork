@@ -63,9 +63,9 @@ enum Installer {
 
     /// 检测一个工具（会跑 --version，别在主线程调）
     static func status(_ t: ExtTool) -> ToolStatus {
-        if t.id == "orca" { return OrcaApp.installed ? ToolStatus(path: OrcaApp.exe, version: OrcaApp.version) : ToolStatus() }
+        if t.id == "orca" { return OrcaApp.detected ? ToolStatus(path: OrcaApp.exe, version: OrcaApp.version) : ToolStatus() }
         if let rt = t.runtime {
-            guard let r = rt.resolve() else { return ToolStatus() }
+            guard let r = rt.resolveRaw() else { return ToolStatus() }
             if rt == .zcode { return ToolStatus(path: r.shown, version: ZCodeRuntime.version) }
             var s = ToolStatus(path: r.shown, version: ToolFinder.version(r.exe))
             if r.fallback { s.note = "没找到 lingee-cli，用的是灵基客户端自带的命令行" }
@@ -159,10 +159,30 @@ final class ToolsStore: ObservableObject {
         }
     }
 
+    /// 设置页的开关：改了马上生效、自动记下。没装的打不开。
+    /// 关掉的是默认 AI 或助手页签正在用的：换成剩下开着的第一个（能用的优先）；一个都不剩就回到自动，各处会提示去打开
+    func setEnabled(_ t: ExtTool, _ on: Bool) {
+        if on && !ToolSwitch.detected(t.id) { return }
+        ToolSwitch.set(t.id, on)
+        if let rt = t.runtime {
+            if on {
+                checkHealth(only: [rt])
+            } else {
+                if AIPrefs.chosen == rt {
+                    let left = AIRuntime.allCases.filter { $0.installed }
+                    AIPrefs.chosen = left.first { !HealthCache.unusable($0) } ?? left.first
+                }
+                let a = AssistantStore.shared
+                if a.backend.runtime == rt, !a.busy, let f = AssistBackend.available.first { a.backend = f }
+            }
+        }
+        tick += 1
+    }
+
     /// 「试一下」的结果也记下来
     func record(_ rt: AIRuntime, _ o: AIOut) {
         var h = HealthCheck.fromAnswer(o)
-        h.path = rt.resolve()?.shown ?? ""
+        h.path = rt.resolveRaw()?.shown ?? ""
         HealthCache.set(rt, h)
         tick += 1
     }

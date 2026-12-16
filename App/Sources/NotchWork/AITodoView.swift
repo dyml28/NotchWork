@@ -61,7 +61,7 @@ struct AITodoTab: View {
                 Image(systemName: "exclamationmark.triangle").font(.system(size: FS.button))
                 Text(msg == "Orca 未运行" || msg == OrcaApp.missing ? msg : "\(src) 读取失败：\(msg)").lineLimit(2)
                 Spacer(minLength: 4)
-                if msg == OrcaApp.missing { Link("去官网下载", destination: URL(string: OrcaApp.site)!).foregroundStyle(.secondary) }
+                if msg == OrcaApp.missing, !OrcaApp.detected { Link("去官网下载", destination: URL(string: OrcaApp.site)!).foregroundStyle(.secondary) }
                 Button("重试") { todo.refresh() }.buttonStyle(.plain).foregroundStyle(.secondary)
             }.font(.system(size: FS.button)).foregroundStyle(warnRed)
         } else {

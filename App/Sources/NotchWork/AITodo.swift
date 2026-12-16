@@ -118,6 +118,7 @@ enum CLI {
     }
 
     private static func runSync(_ exe: String, _ args: [String], timeout: TimeInterval) throws -> Data {
+        if exe == OrcaApp.exe, !OrcaApp.installed { throw TodoError(message: OrcaApp.missing, notInstalled: true) }
         guard FileManager.default.isExecutableFile(atPath: exe) else {
             throw exe == OrcaApp.exe ? TodoError(message: OrcaApp.missing, notInstalled: true) : TodoError(message: "没找到命令 \(exe)")
         }
@@ -179,10 +180,13 @@ enum CLI {
 enum OrcaApp {
     static var app: String { AIRuntime.appsRoot + "/Orca.app" }
     static var exe: String { app + "/Contents/Resources/bin/orca" }
-    static var installed: Bool { FileManager.default.isExecutableFile(atPath: exe) }
+    /// 本机装没装（不看开关）
+    static var detected: Bool { FileManager.default.isExecutableFile(atPath: exe) }
+    /// 能用：装了、设置里也开着（关掉时按没装处理）
+    static var installed: Bool { detected && ToolSwitch.allowed("orca") }
     static var version: String? { NSDictionary(contentsOfFile: app + "/Contents/Info.plist")?["CFBundleShortVersionString"] as? String }
     static let site = "https://onorca.dev"
-    static let missing = "本机没装 Orca（没找到 Orca.app 里的 orca 命令）：到 \(site) 下载安装"
+    static var missing: String { detected ? ToolSwitch.offMsg("Orca") : "本机没装 Orca（没找到 Orca.app 里的 orca 命令）：到 \(site) 下载安装" }
 }
 
 // MARK: - 来源：Orca

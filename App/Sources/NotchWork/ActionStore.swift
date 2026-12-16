@@ -580,7 +580,7 @@ final class ActionStore: ObservableObject {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, !chatBusy.contains(rid), let r = run(byId: rid), r.hasChat else { return }
         let rt = r.runtime
-        guard rt.installed else { chatError[rid] = "本机没找到 \(rt.cli)（这次是用 \(rt.label) 跑的），可以到「设置 → 外部工具」安装"; return }
+        guard rt.installed else { chatError[rid] = rt.switchedOff ? "这次是用 \(rt.label) 跑的，" + ToolSwitch.offMsg(rt.label) : "本机没找到 \(rt.cli)（这次是用 \(rt.label) 跑的），可以到「设置 → 外部工具」安装"; return }
         let tools = cards.first(where: { $0.id == r.cardId })?.tools ?? ["fs_read", "grep", "glob"]
         chatBusy.insert(rid); chatPending[rid] = t; chatError[rid] = nil
         let prompt = rt == .kiro ? Self.followWrapper + t : Self.followWrapper + AIRunner.replayPrompt(r.turns ?? [], t)
