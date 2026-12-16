@@ -731,9 +731,8 @@ struct ReplyArea: View {
                     if isCrew, let sl = st.slot ?? (crewSlot.isEmpty ? nil : crewSlot), !sl.isEmpty { btn("在 Kiro Crew 打开") { CrewCLI.open(sl) } }
                     btn("收起回答") { rs.dismiss(c.id) }
                 }
-                let long = st.answer.count > 260 || st.answer.split(separator: "\n").count > 6
-                Text(st.answer).font(.system(size: body_fs)).foregroundStyle(fg)
-                    .lineLimit(long && !expanded ? 6 : nil).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                let (pv, long) = MD.preview(st.answer, lines: 6, chars: 260)
+                MarkdownView(text: long && !expanded ? pv : st.answer, size: body_fs, color: fg, dark: dark)
                 if long { btn(expanded ? "折叠" : "展开全部") { withAnimation(.easeOut(duration: 0.12)) { expanded.toggle() } } }
             }
             .padding(8).frame(maxWidth: .infinity, alignment: .leading)

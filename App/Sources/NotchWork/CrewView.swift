@@ -211,9 +211,8 @@ struct CrewRunCard: View {
     }
 
     @ViewBuilder func answerText(_ a: String, latest: Bool) -> some View {
-        let long = a.count > 260 || a.split(separator: "\n").count > 6
-        Text(asstMarkdown(a)).font(.system(size: FS.body)).foregroundStyle(Color(white: 0.88))
-            .lineLimit(long && !(expanded && latest) ? 6 : nil).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        let (pv, long) = MD.preview(a, lines: 6, chars: 260)
+        MarkdownView(text: long && !(expanded && latest) ? pv : a, size: FS.body, color: Color(white: 0.88))
             .padding(8).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(white: 0.09), in: RoundedRectangle(cornerRadius: 6))
         if long && latest {

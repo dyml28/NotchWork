@@ -5,11 +5,6 @@ private let asstGreen = Color(red: 0.45, green: 0.85, blue: 0.62)
 private let asstOrange = Color(red: 1, green: 0.75, blue: 0.4)
 private let asstRed = Color(red: 1, green: 0.5, blue: 0.45)
 
-/// AI 写的加粗、行内代码按样式显示，换行原样保留
-func asstMarkdown(_ s: String) -> AttributedString {
-    (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
-}
-
 // MARK: - 「助手」页签：顶上一个小胶囊选总管用哪个 AI、哪个模型，中间是对话，底下是输入框
 
 struct AssistantTab: View {
@@ -179,9 +174,11 @@ struct AsstRow: View {
                         .font(.system(size: FS.small, weight: .semibold)).foregroundStyle(Color(white: 0.6))
                         .lineLimit(1).truncationMode(.tail).help(Self.bossTitle(m))
                 }
-                Text(m.text.isEmpty ? "…" : asstMarkdown(m.text))
-                    .font(.system(size: FS.body)).foregroundStyle(Color(white: 0.92)).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                if m.text.isEmpty {
+                    Text("…").font(.system(size: FS.body)).foregroundStyle(Color(white: 0.92))
+                } else {
+                    MarkdownView(text: m.text, size: FS.body, color: Color(white: 0.92))
+                }
             }
             .padding(.vertical, 8).padding(.horizontal, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -201,6 +198,7 @@ struct AsstHelperCard: View {
     var m: AsstMsg
     @ObservedObject var a = AssistantStore.shared
     @State private var open = false
+    @State private var full = false
     var body: some View {
         let calls = m.calls ?? []
         let kids = a.messages.filter { $0.role == .helper && $0.parent == m.id }
@@ -254,8 +252,14 @@ struct AsstHelperCard: View {
                 }.padding(.leading, 10)
             }
             if !m.text.isEmpty && m.status != "running" {
-                Text(asstMarkdown(m.text)).font(.system(size: FS.body)).foregroundStyle(Color(white: m.status == "failed" ? 0.7 : 0.85))
-                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled).lineLimit(open ? nil : 6)
+                // 交回的结果按 Markdown 显示；长的先显示前几行，点「展开全文」看全部
+                let (pv, cut) = MD.preview(m.text)
+                MarkdownView(text: open || full || !cut ? m.text : pv, size: FS.body, color: Color(white: m.status == "failed" ? 0.7 : 0.85))
+                if cut && !open {
+                    Button { withAnimation(.easeOut(duration: 0.12)) { full.toggle() } } label: {
+                        Text(full ? "收起" : "展开全文").font(.system(size: FS.small)).foregroundStyle(Color(red: 0.62, green: 0.54, blue: 1))
+                    }.buttonStyle(.plain)
+                }
             }
         }
         .padding(.vertical, 8).padding(.horizontal, 12)
