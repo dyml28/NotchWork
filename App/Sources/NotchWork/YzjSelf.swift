@@ -2,7 +2,10 @@ import Foundation
 
 // MARK: - 云之家「自己发给自己」：总管的一个入口
 // 主人在云之家（手机）里给自己发文字消息 → 桌宠每 10 秒查一次这一个对话 → 新的文字消息交给「助手」页签的总管，
-// 和主人在助手页签里直接说话一样（总管照常分派给别的 bot）→ 先回一句「收到，处理中」，做完把结果发回这个对话。
+// 和主人在助手页签里直接说话一样（总管照常分派给别的 bot）→ 做完把结果发回这个对话。
+// - 要不要先回一句「收到，处理中」由总管判断：打招呼、一句话能答的、查一下马上有结果的，只发一条结果；
+//   要转交 bot 做多步、耗时的事（总管分派时没标 quick），先回「收到，处理中」（不贴原话），做完再发结果。
+//   总管 60 秒还没做完（判断成简单的却慢了，或迟迟没给出判断），也补发一句「收到，处理中」兜底。
 // - 只盯这一个对话：从最近会话里认出「两段一样的私聊」（groupId 形如 X-X），认出来后记下，不再每次刷新会话列表。
 // - 平时每次只发一个轻量请求：拿上次读到的最后一条往后读（--type new）；两次检查之间发了不止一页（10 条）就一直往后翻到没有更多。第一次打开时以当时的最后一条为起点，不处理历史消息。
 // - 读到的消息先排队，同一时间只交给总管一条，按顺序做。处理完（或跳过）才推进记下的游标，桌宠重启后从游标接着读，
@@ -72,11 +75,15 @@ final class YzjSelfChat: ObservableObject {
     /// 读最多等多久、发最多等多久
     static let readTimeout: TimeInterval = 10
     static let sendTimeout: TimeInterval = 20
+    /// 先回的那句确认
+    static let ackText = "收到，处理中"
     /// 一次检查最多往后翻几页（每页 10 条）
     static let maxPages = 30
 
     /// 测试用：不读写本机设置
     static var memoryEnabled: Bool? = nil
+    /// 总管多久还没做完就补发「收到，处理中」（测试时调短）
+    var ackDelay: TimeInterval = 60
 
     struct State: Codable, Equatable {
         var groupId: String?
@@ -129,9 +136,10 @@ final class YzjSelfChat: ObservableObject {
         return await ActionProc.run(exe, args, cwd: NSHomeDirectory(), env: ActionProc.env(forExe: exe), timeout: timeout)
     }
     /// 交给总管（测试时换成假的）：返回做没做成和要发回去的话
-    /// thread：这句属于哪个对话；background：引用了桌宠没处理过的旧消息时，被引用的摘要
-    var handler: (_ text: String, _ thread: String, _ background: String?) async -> (ok: Bool, text: String) = { text, thread, bg in
-        await AssistantStore.shared.runExternal(text, source: "yzj", thread: thread, background: bg)
+    /// thread：这句属于哪个对话；background：引用了桌宠没处理过的旧消息时，被引用的摘要；
+    /// long：总管判断要转交、得等一会儿时叫一下（桌宠先回「收到，处理中」）
+    var handler: (_ text: String, _ thread: String, _ background: String?, _ long: @escaping @MainActor () -> Void) async -> (ok: Bool, text: String) = { text, thread, bg, long in
+        await AssistantStore.shared.runExternal(text, source: "yzj", thread: thread, background: bg, onLong: long)
     }
 
     static var file: String { (Paths.home as NSString).appendingPathComponent("yzj-self.json") }
@@ -457,8 +465,22 @@ final class YzjSelfChat: ObservableObject {
         let (th, bg) = resolve(e)
         link(e.id, th); save()
         Task {
-            _ = await self.send("收到，处理中：" + Self.clip(text, 30), replyTo: e.id, thread: th)
-            let r = await self.handler(text, th, bg)
+            // 「收到，处理中」最多发一次：总管判断要转交耗时的，或兜底时间到了还没做完
+            let ack = AckOnce()
+            let fire: @MainActor (String) -> Void = { why in
+                guard !ack.fired, !self.halted else { return }
+                ack.fired = true
+                YzjLog.write("先回处理中 原因=\(why)")
+                ack.task = Task { _ = await self.send(Self.ackText, replyTo: e.id, thread: th) }
+            }
+            let delay = self.ackDelay
+            let timer = Task {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                if !Task.isCancelled { fire("超过\(Int(delay))秒") }
+            }
+            let r = await self.handler(text, th, bg) { fire("总管判断要转交") }
+            timer.cancel()
+            await ack.task?.value
             if self.halted { return }
             let body = r.ok ? r.text : "没做成：" + r.text
             _ = await self.send(Self.fit(body), md: Self.looksMarkdown(body), replyTo: e.id, thread: th)
@@ -470,10 +492,7 @@ final class YzjSelfChat: ObservableObject {
         }
     }
 
-    static func clip(_ s: String, _ n: Int) -> String {
-        let one = s.replacingOccurrences(of: "\n", with: " ")
-        return one.count > n ? String(one.prefix(n)) + "…" : one
-    }
+    @MainActor final class AckOnce { var fired = false; var task: Task<Void, Never>? = nil }
 
     /// 太长就截断，提示去桌宠里看全文
     static func fit(_ s: String) -> String {

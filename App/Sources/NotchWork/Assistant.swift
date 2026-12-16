@@ -389,6 +389,8 @@ final class AssistantStore: ObservableObject {
     private var threadOrder: [String] = []
     /// 这一轮属于哪个对话（这一轮里新加的消息都记上）
     private var curThread: String? = nil
+    /// 外部入口（云之家）这一轮：总管判断要转交、得等一会儿时叫一次（发「收到，处理中」），叫过就清掉
+    private var externalLong: (@MainActor () -> Void)? = nil
     private enum Role { case boss, helper(msg: String, key: String) }
     private var roles: [String: Role] = [:]
     /// 总管这一轮的回答：hidden 时收进 capture（分派用的 JSON，不显示），visible 时写进这条消息
@@ -502,7 +504,9 @@ final class AssistantStore: ObservableObject {
     /// 外部入口（云之家里发给自己的话）：等手上这一轮做完，当作主人的一句话跑一轮，返回总管最后说的话。
     /// 在页签里照常显示，主人的话上标着从哪来的
     /// thread：这句属于哪个对话（同一个对话接着同一个总管会话聊）；background：引用了桌宠没处理过的旧消息时，被引用的内容摘要
-    func runExternal(_ text: String, source: String, thread: String? = nil, background: String? = nil) async -> (ok: Bool, text: String) {
+    /// onLong：总管判断这件事要转交 bot、得等一会儿时叫一次（简单的、马上有结果的不叫）
+    func runExternal(_ text: String, source: String, thread: String? = nil, background: String? = nil,
+                     onLong: (@MainActor () -> Void)? = nil) async -> (ok: Bool, text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return (false, "是空的") }
         while busy { try? await Task.sleep(nanoseconds: 500_000_000) }
@@ -510,11 +514,13 @@ final class AssistantStore: ObservableObject {
         let uid = append(AsstMsg(role: .user, text: t, backend: backend.rawValue, source: source, thread: thread, followUp: follow ? true : nil))
         busy = true; stopped = false
         curThread = thread
-        var note = source == "yzj" ? "（这句是主人在云之家里发给自己的，你最后的汇报会原样发回云之家，写短一点）\n" : ""
+        var note = source == "yzj" ? Self.yzjNote : ""
         if let bg = background?.trimmingCharacters(in: .whitespacesAndNewlines), !bg.isEmpty {
             note += "（主人引用了之前的一条消息，内容摘要：「\(bg.prefix(500))」，作为背景参考）\n"
         }
+        externalLong = onLong
         await turn(t, note: note, thread: thread)
+        externalLong = nil
         curThread = nil
         busy = false; phase = ""
         saveNow()
@@ -523,6 +529,27 @@ final class AssistantStore: ObservableObject {
         if let b = after.last(where: { $0.role == .boss && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { return (true, b.text) }
         if let e = after.last(where: { $0.role == .error }) { return (false, e.text) }
         return (false, "\(bossName)没有回答")
+    }
+
+    /// 云之家来的话：回答会原样发回去；要不要先回「收到，处理中」由总管在 JSON 里判断（quick）
+    static let yzjNote = "（这句是主人在云之家里发给自己的，你最后的回答会原样发回云之家，写短一点。"
+        + "打招呼、闲聊、一句话能答的，照常用 reply 直接答。"
+        + "要交给 bot 时：查一下马上就有结果的（一个 bot 一步就完，比如查个数、查条记录），在 JSON 里加 \"quick\":true，桌宠就只发一条结果；"
+        + "要多步、耗时、改很多东西、或要叫好几个 bot 的，不加 quick，桌宠会先回一句「收到，处理中」，做完再发结果）\n"
+
+    /// 总管的分派里写了 "quick":true（查一下马上就有结果）
+    static func isQuick(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let a = t.firstIndex(of: "{"), let z = t.lastIndex(of: "}"), a < z,
+              let j = try? JSONSerialization.jsonObject(with: Data(t[a...z].utf8)) as? [String: Any] else { return false }
+        return (j["quick"] as? Bool) == true || (j["quick"] as? String) == "true"
+    }
+
+    /// 总管给出判断后：要转交、又不是马上有结果的，告诉外部入口先回一句「处理中」
+    private func noteIntent(_ plan: Plan, raw: String) {
+        guard let f = externalLong else { return }
+        externalLong = nil
+        if case .tasks = plan, !Self.isQuick(raw) { f() }
     }
 
     func stop() {
@@ -608,7 +635,9 @@ final class AssistantStore: ObservableObject {
             defer { active[bs.session] = nil }
             _ = try await c.prompt(bs.session, prompt, timeout: 240)
             if stopped { append(AsstMsg(role: .error, text: "已停止")); return }
-            try await handlePlan(Self.parsePlan(bossCapture), b, bm) { p2, mid in
+            let plan = Self.parsePlan(bossCapture)
+            noteIntent(plan, raw: bossCapture)
+            try await handlePlan(plan, b, bm) { p2, mid in
                 self.bossVisible = mid
                 _ = try await c.prompt(bs.session, p2, timeout: 240)
                 self.bossVisible = nil
@@ -700,7 +729,9 @@ final class AssistantStore: ObservableObject {
             if stopped { append(AsstMsg(role: .error, text: "已停止")); return }
             let first: BuildRuntime.Reply
             switch r1 { case .success(let r): first = r; case .failure(let f): throw ACPError(message: "灵基 Build：" + f.message) }
-            try await handlePlan(Self.parsePlan(first.text), b, bm, agent: ag.name) { p2, mid in
+            let plan = Self.parsePlan(first.text)
+            noteIntent(plan, raw: first.text)
+            try await handlePlan(plan, b, bm, agent: ag.name) { p2, mid in
                 let ctx2 = ctx + "\n\n（这一轮主人说：「\(text)」。你已经按上面的规则把活分给了 bot，下面是它们交回的结果）"
                 let r2 = await self.buildChat(p2, context: ctx2, agent: ag.id, model: bm, timeout: 300)
                 switch r2 {

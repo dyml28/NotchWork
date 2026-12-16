@@ -3,7 +3,7 @@ import Foundation
 /// 测试用：NOTCH_YZJ_TEST=unit|kiro|lingee，必须配合 NOTCH_HOME 指到临时目录。不连真实云之家：
 /// 在测试目录里放一个假的 yzj-cli（Python 脚本，消息存在 fake-yzj.json 里，记下每次调用），桌宠只找得到它。
 ///   unit：总管换成假的，检查认出自聊对话（会话列表翻页）、第一次以最后一条为起点、只收文字、跳过自己发的（按编号，没拿到编号按原文；以前带【桌宠】开头的旧消息也跳过），发回的不带固定开头、
-///         排队按顺序、先回「收到」再发结果、长结果截断并用 Markdown、失败发原因、限流按 15/30/60 秒拉长等待、成功就恢复、且不漏消息、
+///         排队按顺序、简单的只发一条结果、总管判断要转交的先回「收到，处理中」（不贴原话）再发结果、总管迟迟没做完时兜底补发「收到」、长结果截断并用 Markdown、失败发原因、限流按 15/30/60 秒拉长等待、成功就恢复、且不漏消息、
 ///         读超时 10 秒且下一轮照常查、发消息占着锁时检查不被跳过、日志记用时/结果/延迟/等待且不记内容、「上次查询」状态、
 ///         登录过期停下给提示、重启后接着游标读（没做完的再做、做完的不重做）、开关关掉不查。
 ///   kiro / lingee：总管用真的（这个底层），跑通「读到新消息 → 交给总管 → 结果发回 → 下一轮跳过自己发的」。
@@ -149,6 +149,9 @@ enum YzjSelfTest {
         check("群不是", !YzjSelfChat.isSelfChat(["groupId": "ab-ab", "groupType": 2]))
         let long = YzjSelfChat.fit(String(repeating: "长", count: 3000))
         check("太长的截断并提示去应用里看", long.count < 1600 && long.contains(appName + "「助手」页签里看全文") && !long.contains("桌宠"))
+        check("总管分派里写了 quick 的认成马上有结果", AssistantStore.isQuick(#"{"tasks":[{"bot":"conv","task":"查待测"}],"quick":true}"#)
+              && !AssistantStore.isQuick(#"{"tasks":[{"bot":"conv","task":"改三条"}]}"#) && !AssistantStore.isQuick("随便一句"))
+        check("给总管的说明里写了怎么判断要不要先回「收到」", AssistantStore.yzjNote.contains("\"quick\":true") && AssistantStore.yzjNote.contains("收到，处理中"))
         check("多行的用 Markdown 发", YzjSelfChat.looksMarkdown("一\n二") && !YzjSelfChat.looksMarkdown("一句话"))
 
         var got: [String] = []
@@ -157,14 +160,18 @@ enum YzjSelfTest {
         var block = false
         func make() -> YzjSelfChat {
             let y = YzjSelfChat()
-            y.handler = { text, th, bg in
+            y.handler = { text, th, bg, long in
                 got.append(text); threads.append(th); bgs.append(bg)
                 if block { while block { try? await Task.sleep(nanoseconds: 100_000_000) } }
-                try? await Task.sleep(nanoseconds: 300_000_000)
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                // 「转交」：总管判断要交给 bot 做、得等一会儿；「慢」：总管没给判断但做了很久
+                if text.contains("转交") { long() }
+                try? await Task.sleep(nanoseconds: text.contains("慢") ? 1_200_000_000 : 200_000_000)
                 if text.contains("失败") { return (false, "测试用的失败原因") }
                 if text.contains("长") { return (true, "第一行\n" + String(repeating: "很长的结果", count: 600)) }
                 return (true, "做好了：" + text)
             }
+            y.ackDelay = 0.8
             return y
         }
 
@@ -186,12 +193,25 @@ enum YzjSelfTest {
         await idle(y)
         check("文字消息交给总管，文件、系统提示、以前带【桌宠】开头的旧消息跳过", got == ["帮我记一条备忘：买牛奶"], got.joined(separator: " | "))
         let s1 = sent.map { ($0["content"] as? String) ?? "" }
-        check("先回「收到，处理中」，再发结果", s1.count == 2 && s1[0].hasPrefix("收到，处理中") && s1[1] == "做好了：帮我记一条备忘：买牛奶", s1.joined(separator: " | "))
+        check("简单的只发一条，直接给结果，不先回「收到」", s1 == ["做好了：帮我记一条备忘：买牛奶"], s1.joined(separator: " | "))
         check("发回的消息不带任何固定开头，也没有「桌宠」字样", s1.allSatisfy { !$0.hasPrefix("【") && !$0.contains("桌宠") }, s1.joined(separator: " | "))
         check("发出去的编号都记下了", y.state.sent == sent.compactMap { $0["msgId"] as? String })
         await y.tick()
         await idle(y)
-        check("下一轮读到自己发的两条（没有开头，靠编号认出），跳过，不当指令", got.count == 1 && sent.count == 2, got.joined(separator: " | "))
+        check("下一轮读到自己发的那条（没有开头，靠编号认出），跳过，不当指令", got.count == 1 && sent.count == 1, got.joined(separator: " | "))
+
+        print("[yzj] 要不要先回「收到」")
+        say("转交：帮我把这三条需求都改成测试中")
+        await y.tick(); await idle(y)
+        let sa = sent.suffix(2).map { ($0["content"] as? String) ?? "" }
+        check("总管判断要转交：先回「收到，处理中」（不贴原话），再发结果", sent.count == 3 && sa == ["收到，处理中", "做好了：转交：帮我把这三条需求都改成测试中"], sa.joined(separator: " | "))
+        say("慢慢想的一句")
+        await y.tick(); await idle(y)
+        let sb = sent.suffix(2).map { ($0["content"] as? String) ?? "" }
+        check("总管没判断要转交、但超过兜底时间还没做完：补发「收到，处理中」，再发结果", sent.count == 5 && sb == ["收到，处理中", "做好了：慢慢想的一句"], sb.joined(separator: " | "))
+        await y.tick(); await idle(y)
+        check("发回的「收到」和结果都跳过，不当指令", got.count == 3 && sent.count == 5, got.joined(separator: " | "))
+        got.removeAll { $0.hasPrefix("转交：帮我把") || $0 == "慢慢想的一句" }
         check("游标推到最新一条", y.state.cursor == (read()["msgs"] as? [[String: Any]])?.last?["msgId"] as? String, y.state.cursor ?? "")
 
         print("[yzj] 发出去没拿到编号")
@@ -201,7 +221,7 @@ enum YzjSelfTest {
         set("noId", false)
         let gn = got.count, sn = sent.count
         await y.tick(); await idle(y)
-        check("发回的消息没有开头、也没拿到编号：按发过的原文认出，不当成新指令", gn == 2 && got.count == gn && sent.count == sn && sn == 4, "got=\(got.count) sent=\(sent.count)")
+        check("发回的消息没有开头、也没拿到编号：按发过的原文认出，不当成新指令", gn == 2 && got.count == gn && sent.count == sn && sn == 6, "got=\(got.count) sent=\(sent.count)")
         got.removeAll { $0 == "没拿到编号也别当指令" }
 
         print("[yzj] 排队")
@@ -242,7 +262,7 @@ enum YzjSelfTest {
         check("等完后接着翻，后面 5 条也做了，顺序不乱", Array(got[g1...]) == (1...15).map { "限流翻页第 \($0) 条" }, got[g1...].joined(separator: " | "))
 
         print("[yzj] 引用回复：接着聊还是新任务")
-        say("帮我查一下待测")
+        say("转交：帮我查一下待测")
         let a1 = lastId
         await y.tick(); await idle(y)
         let t1 = threads.last ?? ""
@@ -442,15 +462,20 @@ enum YzjSelfTest {
         await y.tick()
         _ = await Hub.wait(900) { !y.working && y.queued == 0 }
         print("[yzj] 用时 \(Int(Date().timeIntervalSince(t0))) 秒")
+        for l in (YzjLog.memory ?? []) where l.contains("先回处理中") { print("  " + l.trimmingCharacters(in: .newlines)) }
         for m in a.messages { AssistantTest.dump(m) }
         for m in sent { print("  发回云之家（\(m["msgType"] ?? "")）：\(((m["content"] as? String) ?? "").replacingOccurrences(of: "\n", with: " ⏎ ").prefix(400))") }
         check("助手页签里有这句话，标着来自云之家", a.messages.contains { $0.role == .user && $0.source == "yzj" && $0.text == ask })
         check("总管有汇报", a.messages.contains { $0.role == .boss && !$0.text.isEmpty })
         let s = sent.map { ($0["content"] as? String) ?? "" }
-        check("先回了「收到」，再发回结果", s.count == 2 && s[0].contains("收到") && !s[1].hasPrefix("【桌宠】") && !s[1].contains("没做成"), s.joined(separator: " | "))
+        let quick = a.messages.contains { $0.role == .boss } && !a.messages.contains { $0.role == .helper }
+        print("[yzj] 发回 \(s.count) 条（\(quick ? "总管直接答" : "转交了 bot")）")
+        check("发回结果：只有一条结果，或先回一句不贴原话的「收到，处理中」再发结果",
+              !s.isEmpty && !s.last!.contains("没做成") && (s.count == 1 || (s.count == 2 && s[0] == YzjSelfChat.ackText)), s.joined(separator: " | "))
         let users = a.messages.filter { $0.role == .user }.count
+        let n1 = sent.count
         await y.tick(); await idle(y)
-        check("下一轮读到自己发回的，不当指令", a.messages.filter { $0.role == .user }.count == users && sent.count == 2)
+        check("下一轮读到自己发回的，不当指令", a.messages.filter { $0.role == .user }.count == users && sent.count == n1)
         // 引用桌宠的结果接着问：同一个总管对话，能接上上一轮
         let res = (sent.last?["msgId"] as? String) ?? ""
         let follow = env("NOTCH_YZJ_FOLLOW") ?? "刚才说的那个数，再加 100 是多少？只回数字"
@@ -462,7 +487,7 @@ enum YzjSelfTest {
         print("[yzj] 接着问：")
         for m in sent.suffix(2) { print("  发回云之家：\(((m["content"] as? String) ?? "").replacingOccurrences(of: "\n", with: " ⏎ ").prefix(300))") }
         check("引用回复的一句接在同一个对话里", th != nil && f?.thread == th && f?.followUp == true)
-        check("接着问也有结果发回", sent.count == 4 && !((sent.last?["content"] as? String) ?? "").contains("没做成"))
+        check("接着问也有结果发回", sent.count > n1 && !((sent.last?["content"] as? String) ?? "").contains("没做成"))
     }
 
     static func env(_ k: String) -> String? { ProcessInfo.processInfo.environment[k].flatMap { $0.isEmpty ? nil : $0 } }
