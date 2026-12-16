@@ -13,11 +13,46 @@ import Foundation
 // - 多轮对话按引用回复分：主人引用回复某条（自己以前的指令，或桌宠发回的「收到」、结果），就接着那条所属的总管对话聊；
 //   不是引用回复的一律开新对话。引用的是桌宠没处理过的旧消息，也开新对话，把被引用内容的摘要带上作背景。
 //   每条消息属于哪个对话记在 threads 里（按 replyMsgId 找，找不到再按 replyRootMsgId 找）；桌宠发回的都引用主人那条指令。
-// - 限流（10000429 / rate_limit / 请求过于频繁）：下一次延后 1 分钟；读失败不推进游标，不漏消息。
+// - 限流（10000429 / rate_limit / 请求过于频繁）：先等 15 秒，再限流等 30 秒，再往后每次 60 秒；一成功就恢复每 10 秒。
+//   同一个云之家账号 FRIDAY 也在用，它一阵阵地发很多请求，限流多半是它那阵引起的，所以第一次只短等一下。读失败不推进游标，不漏消息。
+// - 读请求最多等 10 秒（平时 0.3 秒就回），没回就算这次没查到，下一轮照常 10 秒后再试，不额外等。
 // - 登录过期、本机没有 yzj-cli：停下不再每 10 秒试，设置里那一项上显示一句原因；之后每 5 分钟悄悄再试一次，或主人重开开关时马上试。
+// - 日志 yzj-self.log：每次调 yzj-cli 的用时和结果、读到新消息比发送时晚了多少秒、每次等待的原因和时长。不记消息内容和凭证；
+//   超过 1 MB 换成 yzj-self.log.1（只留这一份旧的），合起来大约最近三四天。
 
 enum YzjFail: Error, Equatable {
-    case auth, rateLimit, missing, other(String)
+    case auth, rateLimit, missing, timeout, other(String)
+}
+
+/// 云之家自聊的轻量日志：一行一件事，不记消息内容和凭证
+enum YzjLog {
+    static var file: String { (Paths.home as NSString).appendingPathComponent("yzj-self.log") }
+    static var maxBytes = 1_000_000
+    /// 测试用：不写文件，记在这里
+    nonisolated(unsafe) static var memory: [String]? = nil
+    private static let fmt: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"; return f
+    }()
+    static func time(_ d: Date) -> String { fmt.string(from: d) }
+    /// 云之家的发送时间（2026-12-16 13:57:12.072，本地时间）
+    static func parse(_ s: String) -> Date? {
+        if let d = fmt.date(from: s) { return d }
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return f.date(from: s)
+    }
+    static func write(_ s: String) {
+        let line = time(Date()) + " " + s + "\n"
+        if memory != nil { memory?.append(line); return }
+        let fm = FileManager.default
+        if let a = try? fm.attributesOfItem(atPath: file), ((a[.size] as? NSNumber)?.intValue ?? 0) > maxBytes {
+            let old = file + ".1"
+            try? fm.removeItem(atPath: old)
+            try? fm.moveItem(atPath: file, toPath: old)
+        }
+        if !fm.fileExists(atPath: file) { fm.createFile(atPath: file, contents: nil) }
+        guard let h = FileHandle(forWritingAtPath: file) else { return }
+        h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
+    }
 }
 
 @MainActor
@@ -29,8 +64,13 @@ final class YzjSelfChat: ObservableObject {
     /// 结果最多发多少字，再长就截断、提示去桌宠里看全文
     static let maxLen = 1500
     static let interval: TimeInterval = 10
+    /// 限流后一次次拉长的等待：15、30，之后每次 60 秒；一成功就从头来
+    static let rateDelays: [TimeInterval] = [15, 30, 60]
     static let rateDelay: TimeInterval = 60
     static let pauseDelay: TimeInterval = 300
+    /// 读最多等多久、发最多等多久
+    static let readTimeout: TimeInterval = 10
+    static let sendTimeout: TimeInterval = 20
     /// 一次检查最多往后翻几页（每页 10 条）
     static let maxPages = 30
 
@@ -66,19 +106,26 @@ final class YzjSelfChat: ObservableObject {
     @Published private(set) var problem = false
     @Published private(set) var working = false
     @Published private(set) var queued = 0
+    /// 上次成功查到云之家的时间（设置里显示「上次查询：x 秒前」）
+    @Published private(set) var lastOK: Date?
+    /// 在等限流时，等到什么时候
+    @Published private(set) var rateUntil: Date?
 
     private(set) var state = State()
     private var pending: [Entry] = []
     /// 这次运行里已经读到哪一条（只在内存里，读失败不推进）
     private var fetchCursor: String?
     private var loop: Task<Void, Never>?
-    private var notBefore = Date.distantPast
+    private(set) var notBefore = Date.distantPast
     private var gateBusy = false
+    /// 连着限流了几次（一成功就清零）
+    private(set) var rateStep = 0
+    private var lastTick: Date?
 
     /// 跑 yzj-cli（测试时换成假的）：返回 nil 表示本机没有 yzj-cli
-    var exec: ([String]) async -> ActionProc.Out? = { args in
+    var exec: (_ args: [String], _ timeout: TimeInterval) async -> ActionProc.Out? = { args, timeout in
         guard let exe = ToolFinder.find("yzj-cli") else { return nil }
-        return await ActionProc.run(exe, args, cwd: NSHomeDirectory(), env: ActionProc.env(forExe: exe), timeout: 40)
+        return await ActionProc.run(exe, args, cwd: NSHomeDirectory(), env: ActionProc.env(forExe: exe), timeout: timeout)
     }
     /// 交给总管（测试时换成假的）：返回做没做成和要发回去的话
     /// thread：这句属于哪个对话；background：引用了桌宠没处理过的旧消息时，被引用的摘要
@@ -110,14 +157,21 @@ final class YzjSelfChat: ObservableObject {
             if loop == nil {
                 notBefore = .distantPast
                 problem = false; status = "开着：正在连云之家…"
+                YzjLog.write("开始：每 \(Int(Self.interval)) 秒查一次")
                 loop = Task { [weak self] in
                     while !Task.isCancelled {
                         await self?.tick()
-                        try? await Task.sleep(nanoseconds: UInt64(Self.interval * 1_000_000_000))
+                        // 下一次：10 秒后；在等限流、登录的，等到那个时候（不再按 10 秒取整，等 15 秒就是 15 秒）
+                        guard let nb = self?.notBefore else { return }
+                        let next = max(Date().addingTimeInterval(Self.interval), nb)
+                        while !Task.isCancelled, Date() < next {
+                            try? await Task.sleep(nanoseconds: UInt64(min(1, max(0.05, next.timeIntervalSinceNow)) * 1_000_000_000))
+                        }
                     }
                 }
             }
         } else {
+            if loop != nil { YzjLog.write("停下：开关关了") }
             loop?.cancel(); loop = nil
             problem = false
             status = switchOn ? "yzj-cli 在上面关掉了，打开它才能用" : ""
@@ -140,7 +194,7 @@ final class YzjSelfChat: ObservableObject {
         if let b = try? enc.encode(state) { try? b.write(to: URL(fileURLWithPath: Self.file), options: .atomic) }
     }
     /// 测试用：不等限流、登录过期的延后
-    func clearWait() { notBefore = .distantPast }
+    func clearWait() { notBefore = .distantPast; rateUntil = nil }
     /// 测试用：当作桌宠退出了，这个实例之后什么都不做、不写文件
     private var halted = false
     func resetMemoryOnly() { halted = true; loop?.cancel(); loop = nil }
@@ -149,7 +203,7 @@ final class YzjSelfChat: ObservableObject {
 
     /// 解析 yzj-cli 的输出：登录过期、限流、成功、别的失败
     static func classify(code: Int32, out: Data, err: Data, timedOut: Bool = false) -> Result<[String: Any], YzjFail> {
-        if timedOut { return .failure(.other("云之家 40 秒没响应")) }
+        if timedOut { return .failure(.timeout) }
         let outJ = try? JSONSerialization.jsonObject(with: out) as? [String: Any]
         let errJ = try? JSONSerialization.jsonObject(with: err) as? [String: Any]
         let e = (errJ?["error"] ?? outJ?["error"]) as? [String: Any]
@@ -172,9 +226,33 @@ final class YzjSelfChat: ObservableObject {
     }
 
     private func call(_ args: [String]) async -> Result<[String: Any], YzjFail> {
-        guard let o = await exec(args) else { return .failure(.missing) }
-        let r = Self.classify(code: o.code, out: o.out, err: o.err, timedOut: o.timedOut)
-        if case .failure(.rateLimit) = r { notBefore = Date().addingTimeInterval(Self.rateDelay) }
+        let send = args.starts(with: ["im", "message", "send"])
+        let what = send ? "发" : args.starts(with: ["im", "message", "list"]) ? "读" : "找对话"
+        let t0 = Date()
+        let o = await exec(args, send ? Self.sendTimeout : Self.readTimeout)
+        let r: Result<[String: Any], YzjFail> = o.map { Self.classify(code: $0.code, out: $0.out, err: $0.err, timedOut: $0.timedOut) } ?? .failure(.missing)
+        let ms = Int(Date().timeIntervalSince(t0) * 1000)
+        let res: String
+        switch r {
+        case .success: res = "成功"
+        case .failure(.rateLimit): res = "限流"
+        case .failure(.timeout): res = "超时"
+        case .failure(.auth): res = "登录过期"
+        case .failure(.missing): res = "没有 yzj-cli"
+        case .failure(.other(let m)): res = "其他失败：" + m.replacingOccurrences(of: "\n", with: " ")
+        }
+        YzjLog.write("调用 \(what) \(ms)ms \(res)")
+        switch r {
+        case .success:
+            rateStep = 0; rateUntil = nil
+            if !send { lastOK = Date() }
+        case .failure(.rateLimit):
+            let d = Self.rateDelays[min(rateStep, Self.rateDelays.count - 1)]
+            rateStep += 1
+            notBefore = Date().addingTimeInterval(d); rateUntil = notBefore
+            YzjLog.write("等待 \(Int(d))s 原因=限流（连续第 \(rateStep) 次）")
+        default: break
+        }
         return r
     }
 
@@ -203,7 +281,12 @@ final class YzjSelfChat: ObservableObject {
 
     /// 一次查询。外面每 10 秒调一次
     func tick() async {
-        guard active, !halted, !gateBusy, Date() >= notBefore else { return }
+        guard active, !halted, Date() >= notBefore else { return }
+        // 两次检查隔得太久（又不是在等），记一笔：能看出检查循环有没有被耽误
+        let now = Date()
+        if let l = lastTick, now.timeIntervalSince(l) > Self.interval * 2.5 { YzjLog.write("检查间隔偏长：距上次 \(Int(now.timeIntervalSince(l)))s") }
+        lastTick = now
+        // 发消息正在用锁时等它发完（最多几秒），不跳过这一轮
         await gated { await poll() }
     }
 
@@ -211,20 +294,38 @@ final class YzjSelfChat: ObservableObject {
         switch f {
         case .rateLimit:
             problem = false
-            status = "云之家说请求太频繁，1 分钟后再查"
+            status = "云之家说请求太频繁，先等一会儿再查"
+        case .timeout:
+            problem = false
+            status = "云之家这次 \(Int(Self.readTimeout)) 秒没响应，下一轮接着查"
+            YzjLog.write("等待 \(Int(Self.interval))s 原因=超时，下一轮照常")
         case .auth:
             problem = true
             status = "云之家登录已过期，请在终端运行 yzj-cli auth login，登录好后会自动接着查"
             notBefore = Date().addingTimeInterval(Self.pauseDelay)
+            YzjLog.write("等待 \(Int(Self.pauseDelay))s 原因=登录过期")
         case .missing:
             problem = true
             status = "本机没找到 yzj-cli：先在上面装好它"
             notBefore = Date().addingTimeInterval(Self.pauseDelay)
+            YzjLog.write("等待 \(Int(Self.pauseDelay))s 原因=没有 yzj-cli")
         case .other(let m):
             problem = true
             status = "这次没查到云之家：\(m)，稍后再试"
             notBefore = Date().addingTimeInterval(30)
+            YzjLog.write("等待 30s 原因=其他失败")
         }
+    }
+
+    /// 设置里那一项上的一句状态：上次查询是多久以前，在等限流时还要等多久
+    func pulse(_ now: Date = Date()) -> String {
+        var parts: [String] = []
+        if let t = lastOK {
+            let s = max(0, Int(now.timeIntervalSince(t)))
+            parts.append("上次查询：" + (s < 60 ? "\(s) 秒前" : s < 3600 ? "\(s / 60) 分钟前" : "\(s / 3600) 小时前"))
+        }
+        if let r = rateUntil, r > now { parts.append("云之家限流，\(Int(r.timeIntervalSince(now).rounded(.up))) 秒后再查") }
+        return parts.joined(separator: " · ")
     }
 
     private func listening() {
@@ -248,6 +349,7 @@ final class YzjSelfChat: ObservableObject {
                 problem = true
                 status = "云之家最近的会话里没找到你和自己的对话：先在手机上给自己发一条消息"
                 notBefore = Date().addingTimeInterval(Self.rateDelay)
+                YzjLog.write("等待 \(Int(Self.rateDelay))s 原因=没找到自聊对话")
                 return
             }
             state.groupId = gid; save()
@@ -282,6 +384,9 @@ final class YzjSelfChat: ObservableObject {
                     let t = pick(m)
                     let r = Self.reply(m)
                     pending.append(Entry(id: id, text: t, finished: t == nil, replyTo: r.to, replyRoot: r.root, summary: r.summary))
+                    let st = (m["sendTime"] as? String) ?? ""
+                    let lag = YzjLog.parse(st).map { "，晚了 \(Int(Date().timeIntervalSince($0).rounded()))s" } ?? ""
+                    YzjLog.write("新消息 \(id) 发送于 \(st)\(lag) \(t == nil ? "跳过" : "交给总管")")
                 }
                 let more = ((j["data"] as? [String: Any])?["more"] as? Bool) == true
                 if !more || !moved { break pages }
@@ -381,12 +486,13 @@ final class YzjSelfChat: ObservableObject {
         s.contains("\n") || s.contains("**") || s.contains("`") || s.contains("# ") || s.contains("](")
     }
 
-    /// 发一条到自聊对话，记下编号。限流时等 1 分钟重试，最多 3 次
+    /// 发一条到自聊对话，记下编号。限流时按 15、30、60 秒拉长等待后重试，最多 4 次
     @discardableResult
     /// replyTo：引用回复主人的哪条指令；thread：发出去的这条记到哪个对话
     func send(_ text: String, md: Bool = false, replyTo: String? = nil, thread: String? = nil) async -> Bool {
         guard let gid = state.groupId else { return false }
-        for _ in 0..<3 {
+        for _ in 0..<4 {
+            // 在锁外面等限流：等的时候不占锁
             let wait = notBefore.timeIntervalSinceNow
             if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
             let r: Result<[String: Any], YzjFail> = await gated {

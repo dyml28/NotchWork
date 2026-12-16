@@ -3,7 +3,8 @@ import Foundation
 /// 测试用：NOTCH_YZJ_TEST=unit|kiro|lingee，必须配合 NOTCH_HOME 指到临时目录。不连真实云之家：
 /// 在测试目录里放一个假的 yzj-cli（Python 脚本，消息存在 fake-yzj.json 里，记下每次调用），桌宠只找得到它。
 ///   unit：总管换成假的，检查认出自聊对话（会话列表翻页）、第一次以最后一条为起点、只收文字、跳过自己发的（按编号和开头）、
-///         排队按顺序、先回「收到」再发结果、长结果截断并用 Markdown、失败发原因、限流延后 1 分钟且不漏消息、
+///         排队按顺序、先回「收到」再发结果、长结果截断并用 Markdown、失败发原因、限流按 15/30/60 秒拉长等待、成功就恢复、且不漏消息、
+///         读超时 10 秒且下一轮照常查、发消息占着锁时检查不被跳过、日志记用时/结果/延迟/等待且不记内容、「上次查询」状态、
 ///         登录过期停下给提示、重启后接着游标读（没做完的再做、做完的不重做）、开关关掉不查。
 ///   kiro / lingee：总管用真的（这个底层），跑通「读到新消息 → 交给总管 → 结果发回 → 下一轮跳过自己发的」。
 @MainActor
@@ -125,6 +126,7 @@ enum YzjSelfTest {
             print("[yzj] 要把 NOTCH_HOME 指到临时目录再跑"); done(2); return
         }
         home = h
+        YzjLog.memory = []
         ActionStore.shared.quiet = true
         TopicStore.shared.paused = true
         setup(only: mode == "unit")
@@ -221,12 +223,12 @@ enum YzjSelfTest {
         set("rateAfter", 1)
         await y.tick()
         let w = y.working, q = y.queued
-        check("第 2 页限流：第 1 页的照常排队", q + (w ? 1 : 0) == 10 && y.status.contains("1 分钟"), "queued=\(q) working=\(w) \(y.status)")
-        y.clearWait()   // 不真等 1 分钟
+        check("第 2 页限流：第 1 页的照常排队", q + (w ? 1 : 0) == 10 && y.status.contains("请求太频繁"), "queued=\(q) working=\(w) \(y.status)")
+        y.clearWait()   // 不真等
         await idle(y, 60)
         check("限流前读到的 10 条照常做完", got.count == g1 + 10, "\(got.count - g1)")
         await y.tick(); await idle(y, 60)
-        check("1 分钟后接着翻，后面 5 条也做了，顺序不乱", Array(got[g1...]) == (1...15).map { "限流翻页第 \($0) 条" }, got[g1...].joined(separator: " | "))
+        check("等完后接着翻，后面 5 条也做了，顺序不乱", Array(got[g1...]) == (1...15).map { "限流翻页第 \($0) 条" }, got[g1...].joined(separator: " | "))
 
         print("[yzj] 引用回复：接着聊还是新任务")
         say("帮我查一下待测")
@@ -282,13 +284,89 @@ enum YzjSelfTest {
         set("rate", 1)
         let before = got.count
         await y.tick()
-        check("遇到限流：提示 1 分钟后再查", y.status.contains("1 分钟"), y.status)
+        check("遇到限流：提示请求太频繁、先等一会儿", y.status.contains("请求太频繁") && y.rateStep == 1, y.status)
         let nc = calls.count
         await y.tick()
-        check("限流后 1 分钟内不再发请求", calls.count == nc)
+        check("限流后等待期间不再发请求", calls.count == nc)
         y.clearWait()
         await y.tick(); await idle(y)
-        check("1 分钟后接着读，限流时发的没漏", got.count == before + 1 && got.last == "限流时发的", got.joined(separator: " | "))
+        check("等完后接着读，限流时发的没漏", got.count == before + 1 && got.last == "限流时发的", got.joined(separator: " | "))
+
+        print("[yzj] 限流后逐步拉长等待，成功就恢复")
+        YzjLog.memory = []
+        var waits: [Int] = []
+        for _ in 0..<4 {
+            set("rate", 1)
+            let t0 = Date()
+            await y.tick()
+            waits.append(Int(y.notBefore.timeIntervalSince(t0).rounded()))
+            y.clearWait()
+        }
+        check("连续限流：等 15、30、60、60 秒", waits == [15, 30, 60, 60], "\(waits)")
+        set("rate", 1)
+        await y.tick()
+        check("限流时状态写着还要等几秒", y.pulse().contains("云之家限流，") && y.pulse().contains("秒后再查"), y.pulse())
+        y.clearWait()
+        await y.tick(); await idle(y)
+        check("一成功就清零，下次限流又从 15 秒起", y.rateStep == 0 && y.rateUntil == nil)
+        check("上次查询：刚查过", y.pulse().hasPrefix("上次查询：0 秒前") || y.pulse().hasPrefix("上次查询：1 秒前"), y.pulse())
+        check("几分钟前的写成分钟", y.pulse(Date().addingTimeInterval(130)).hasPrefix("上次查询：2 分钟前"), y.pulse(Date().addingTimeInterval(130)))
+        let logRate = (YzjLog.memory ?? []).joined()
+        check("日志记了每次调用的用时和结果、限流等多久", logRate.contains("调用 读 ") && logRate.contains("ms 限流") && logRate.contains("等待 15s 原因=限流") && logRate.contains("等待 30s 原因=限流"), logRate.suffix(400).description)
+
+        print("[yzj] 读超时、发消息占着锁")
+        let orig = y.exec
+        var timeouts: [String: TimeInterval] = [:]
+        var hang = false
+        var slowSend = false
+        y.exec = { a, t in
+            let k = a.starts(with: ["im", "message", "send"]) ? "发" : "读"
+            timeouts[k] = t
+            if hang && k == "读" { return ActionProc.Out(code: 15, out: Data(), err: Data(), timedOut: true, cancelled: false) }
+            if slowSend && k == "发" { try? await Task.sleep(nanoseconds: 1_500_000_000) }
+            return await orig(a, t)
+        }
+        hang = true
+        await y.tick()
+        check("读请求最多等 10 秒", timeouts["读"] == 10, "\(timeouts)")
+        check("读超时：不额外等 30 秒，下一轮照常查", y.notBefore <= Date() && !y.problem && y.status.contains("没响应"), "\(y.status) \(y.notBefore)")
+        hang = false
+        say("超时后发的")
+        let gt = got.count
+        await y.tick(); await idle(y)
+        check("超时后下一轮就读到，不漏", got.count == gt + 1 && got.last == "超时后发的", got.last ?? "")
+        check("发消息最多等 20 秒", timeouts["发"] == 20, "\(timeouts)")
+        await y.tick(); await idle(y)
+        slowSend = true
+        let ns = calls.count
+        let sending = Task { await y.send(YzjSelfChat.mark + "测试：慢慢发的一条") }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        await y.tick()
+        _ = await sending.value
+        slowSend = false
+        let after = Array(calls[ns...])
+        check("发消息占着锁时，这轮检查等它发完再查，不跳过", after == ["im message send", "im message list"], after.joined(separator: " | "))
+        y.exec = orig
+        await y.tick(); await idle(y)
+
+        print("[yzj] 日志")
+        YzjLog.memory = []
+        say("日志里不该出现的一句话")
+        await y.tick(); await idle(y)
+        let lg = (YzjLog.memory ?? []).joined()
+        check("读到新消息记下发送时间和晚了几秒", lg.contains("新消息 ") && lg.contains("发送于 2026-12-16") && lg.contains("晚了 ") && lg.contains("交给总管"), lg)
+        check("记了发消息的调用", lg.contains("调用 发 ") && lg.contains("ms 成功"))
+        check("日志不记消息内容", !lg.contains("日志里不该出现") && !lg.contains("收到，处理中"))
+        YzjLog.memory = nil
+        let lf = (home as NSString).appendingPathComponent("yzj-self.log")
+        try? FileManager.default.removeItem(atPath: lf); try? FileManager.default.removeItem(atPath: lf + ".1")
+        let keep = YzjLog.maxBytes
+        YzjLog.maxBytes = 300
+        for i in 0..<40 { YzjLog.write("测试行 \(i) 凑长度凑长度") }
+        YzjLog.maxBytes = keep
+        let sz = ((try? FileManager.default.attributesOfItem(atPath: lf))?[.size] as? NSNumber)?.intValue ?? -1
+        check("日志超过上限换成 .1，只留一份旧的", FileManager.default.fileExists(atPath: lf + ".1") && sz >= 0 && sz < 600, "size=\(sz)")
+        YzjLog.memory = []
 
         print("[yzj] 登录过期")
         set("auth", true)

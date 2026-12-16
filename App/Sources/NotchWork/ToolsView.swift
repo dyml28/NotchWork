@@ -231,6 +231,7 @@ struct ToolRow: View {
             }
             if let job { JobView(tool: tool, job: job) }
             if tool.id == "yzj-cli", st != nil { YzjSelfRow(toolOn: on) }
+            if tool.id == BuildRuntime.toolId, st != nil { BuildStatusRow(installed: inst, on: on) }
             ForEach(rules) { r in RuleRow(rule: r, title: ToolRules.title(r, among: rules, tool: tool), install: { installRule(r) }) }
             if !ruleMsg.isEmpty { Text(ruleMsg).font(.caption).foregroundStyle(.secondary).padding(.leading, 14).lineLimit(3) }
         }
@@ -255,7 +256,9 @@ struct ToolRow: View {
                 }
             }.disabled(trying || running)
         }
-        if case .app(let u) = tool.how {
+        if case .manual = tool.how, st?.installed != true {
+            EmptyView()
+        } else if case .app(let u) = tool.how {
             if st != nil, st?.installed != true { Link("去官网下载", destination: URL(string: u)!) }
         } else if let st {
             if running {
@@ -310,7 +313,7 @@ struct JobView: View {
                 HStack(spacing: 8) {
                     Text("手动安装：").font(.caption).foregroundStyle(.secondary)
                     CopyCommand(text: tool.manualCommand)
-                    Link("官网说明", destination: URL(string: tool.site)!).font(.caption)
+                    if !tool.site.isEmpty, let u = URL(string: tool.site) { Link("官网说明", destination: u).font(.caption) }
                 }
             }
         }
@@ -339,6 +342,11 @@ struct YzjSelfRow: View {
             if on && toolOn && !yzj.status.isEmpty {
                 Text(yzj.status).font(.caption).foregroundStyle(yzj.problem ? Pal.orange : .secondary)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
+            if on && toolOn && (yzj.lastOK != nil || yzj.rateUntil != nil) {
+                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    Text(yzj.pulse(ctx.date)).font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
         .padding(.leading, 14)
