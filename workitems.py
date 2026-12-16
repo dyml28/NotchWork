@@ -3,6 +3,8 @@
 
 用法：
   workitems.py collect --out <目录> [--linky <linky 路径>] [--fake]
+  workitems.py launch --code <编号> [--ws <工作区 id>] [--out <目录>] [--dry-run]
+  workitems.py progress --task <任务 id> [--code <编号>]
 
 做的事（全部用本机 linky 命令行，只读）：
   1. 查两遍：处理人是我的、创建人是我的（所有能看到的工作区，含个人工作区），按工作项去重，标「我处理」「我提的」。
@@ -10,6 +12,12 @@
   3. 每条再查：详情（字段里的各个时间、描述摘要、关联、产物）、流转记录、评论、关联的 Build 任务。
   4. 压成一份「事实」写进 <目录>/facts.json，交给工作项 bot 判断进度。进展写在 <目录>/progress.txt。
 --fake：不连 Linky，写一份演示用的通用示例（测试和截图用）。
+
+launch 是「一键执行」：给这条工作项建 Build 任务（已经挂着没做完的任务就直接用它），再让本机 Build 执行，
+  这是唯一会写 Linky 的命令。第一次执行要指定智能体团队：先看 linky build options，没有就用主人以前跑过的
+  Build 任务用的团队（从 <目录>/facts.json 里找）。--dry-run 只做只读的查询，把要跑的写命令列出来，不真建不真跑。
+progress 查一个 Build 任务现在到哪个阶段了（只读）。
+launch / progress 的 stdout 是一行 JSON。
 
 退出码：0 成功；4 Linky 没登录；1 其它错误。失败时 stdout 是 {"error": "原因"}。
 """
@@ -76,8 +84,8 @@ def login_problem(code, msg, rc):
     return rc == 4 or "login" in (code or "").lower() or "unauthor" in (code or "").lower() or "登录" in (msg or "")
 
 
-def run_json(linky, args, timeout=CALL_TIMEOUT):
-    r = subprocess.run([linky] + args + ["--user-prompt", "桌宠工作项页签同步（只读）"], capture_output=True, text=True, timeout=timeout)
+def run_json(linky, args, timeout=CALL_TIMEOUT, why="桌宠工作项页签同步（只读）"):
+    r = subprocess.run([linky] + args + ["--user-prompt", why], capture_output=True, text=True, timeout=timeout)
     if r.returncode not in (0, 3):
         code, msg = last_error(r.stderr)
         if login_problem(code, msg, r.returncode):
@@ -148,7 +156,7 @@ def details(linky, row):
     try:
         s = run_json(linky, ["issue", "show", row["id"], "--workspace-id", row["workspace"]["id"], "--output", "json"])
         f["typeName"] = s.get("type_name") or ""
-        f["desc"] = clip((s.get("description") or {}).get("excerpt", ""), 240)
+        f["desc"] = clip((s.get("description") or {}).get("excerpt", ""), 600)
         dates = []
         for x in s.get("fields") or []:
             if x.get("field_type") in ("date", "datetime") and x.get("value") and x.get("key") not in SKIP_DATES:
@@ -292,7 +300,151 @@ def fake():
     ]}
 
 
+# ---------- 一键执行：建 Build 任务并让本机 Build 执行 ----------
+STAGE_NAMES = {"requirements": "需求", "design": "设计", "test-design": "测试设计", "implementation": "开发",
+               "deployment": "部署", "test-execution": "测试", "knowledge-archive": "归档"}
+STAGE_STATES = {"completed": "已完成", "running": "进行中", "in_progress": "进行中", "executing": "进行中", "started": "进行中",
+                "pending": "待开始", "ready": "待开始", "created": "待开始", "blocked": "卡住了", "failed": "失败",
+                "cancelled": "已取消", "waiting_review": "等审核", "reviewing": "审核中", "submitted": "已提交"}
+LAUNCH_WHY = "桌宠工作项页签：主人点了一键执行"
+
+
+def open_task(linky, code):
+    """这条工作项挂着的、还没结束的 Build 任务（没有就 None）"""
+    b = run_json(linky, ["build", "task", "list", "--issue", code, "--json"], why=LAUNCH_WHY)
+    live = [t for t in (b.get("tasks") or []) if not t.get("ended_at")]
+    cur = b.get("active_build_issue_id") or b.get("current_build_issue_id")
+    for t in live:
+        if t.get("build_issue_id") == cur or t.get("task_id") == cur:
+            return t
+    return live[0] if live else None
+
+
+def progress_of(linky, task, code=None):
+    args = ["build", "task", "progress", task, "--json"] + (["--issue", code] if code else [])
+    return run_json(linky, args, why=LAUNCH_WHY)
+
+
+def summarize(p):
+    """进度压成一句：现在在哪个阶段、什么状态"""
+    t = p.get("task") or {}
+    stages = ((p.get("plan") or {}).get("stages") or [])
+    if not stages:
+        return {"text": "还没开始执行（%s）" % STAGE_STATES.get(t.get("status", ""), t.get("status", "") or "未知"), "plan": False, "team": (p.get("team") or {}).get("teamId", "")}
+    names = ["、".join(STAGE_NAMES.get(x, x) for x in (s.get("stageIds") or [])) for s in stages]
+    sts = [s.get("status", "") for s in stages]
+    i = next((k for k, v in enumerate(sts) if v != "completed"), None)
+    if i is None:
+        text = "全部 %d 个阶段已完成" % len(stages)
+    else:
+        text = "第 %d/%d 阶段「%s」%s" % (i + 1, len(stages), names[i], STAGE_STATES.get(sts[i], sts[i] or "未知"))
+    if t.get("status") == "blocked" and "卡住" not in text:
+        text += "（任务卡住了，到 Linky 里看原因）"
+    return {"text": text, "plan": True, "team": (p.get("team") or {}).get("teamId", "")}
+
+
+def find_team(linky, ws, out):
+    """第一次执行要指定智能体团队：先看 Build 能选的，再看主人以前跑过的任务用的哪个"""
+    args = ["build", "options", "--json"] + (["--workspace-id", ws] if ws else [])
+    try:
+        o = run_json(linky, args, why=LAUNCH_WHY)
+        teams = ((o.get("task") or {}).get("expert_teams") or {}).get("items") or []
+        for x in teams:
+            tid = x.get("id") or x.get("team_id") or x.get("teamId") or x.get("expert_team_id")
+            if tid:
+                return tid, "Build 能选的智能体团队"
+    except Fail as e:
+        if e.code == 4:
+            raise
+    try:
+        facts = json.load(open(os.path.join(out, "facts.json")))
+    except (OSError, ValueError):
+        facts = {}
+    tried = 0
+    for it in facts.get("items") or []:
+        for b in it.get("build") or []:
+            m = re.match(r"(T\d+)", b or "")
+            if not m or tried >= 4:
+                continue
+            tried += 1
+            try:
+                tid = (progress_of(linky, m.group(1), it["code"]).get("team") or {}).get("teamId")
+            except Fail as e:
+                if e.code == 4:
+                    raise
+                continue
+            if tid:
+                return tid, "以前跑过的 Build 任务用的团队"
+    return None, ""
+
+
+def launch(code, ws, out, dry):
+    linky = find_linky(None)
+    plan = []
+    t = open_task(linky, code)
+    if t:
+        task = t.get("build_issue_code") or t.get("task_id")
+        plan.append("用这条工作项上还没做完的 Build 任务 %s" % (t.get("build_issue_code") or task))
+    else:
+        args = ["build", "task", "create", "--issue", code, "--json"]
+        plan.append("linky " + " ".join(args))
+        if dry:
+            task = None
+        else:
+            run_json(linky, args, timeout=120, why=LAUNCH_WHY)
+            t = open_task(linky, code)
+            if not t:
+                raise Fail("Build 任务建了，但没查到新任务，到 Linky 里看一下")
+            task = t.get("build_issue_code") or t.get("task_id")
+    has_plan = False
+    if task:
+        has_plan = summarize(progress_of(linky, task, code))["plan"]
+    team, src = (None, "")
+    if not has_plan:
+        team, src = find_team(linky, ws, out)
+    run = ["build", "task", "run", task or "<新建的任务>", "--issue", code, "--wait", "--timeout", "90s", "--json"] + (["--team", team] if team else [])
+    plan.append("linky " + " ".join(run))
+    if dry:
+        return {"ok": True, "dryRun": True, "commands": plan, "task": (t or {}).get("build_issue_code", ""), "team": team or "", "teamFrom": src}
+    if not has_plan and not team:
+        raise Fail("第一次执行要选智能体团队，但 Build 里没有能选的团队，也没找到以前用过的：先在 Linky 网页里给这条建一次任务")
+    r = run_json(linky, run, timeout=150, why=LAUNCH_WHY)
+    started = (r.get("status") or r.get("state") or "") if isinstance(r, dict) else ""
+    try:
+        prog = summarize(progress_of(linky, task, code))["text"]
+    except Fail:
+        prog = ""
+    return {"ok": True, "task": task, "started": started, "progress": prog, "commands": plan}
+
+
+def progress_cmd(task, code):
+    linky = find_linky(None)
+    return {"ok": True, "progress": summarize(progress_of(linky, task, code))["text"]}
+
+
+def opt(argv, k):
+    return argv[argv.index(k) + 1] if k in argv and argv.index(k) + 1 < len(argv) else None
+
+
 def main(argv):
+    if len(argv) >= 2 and argv[1] in ("launch", "progress"):
+        try:
+            if argv[1] == "launch":
+                if not opt(argv, "--code"):
+                    print(__doc__); return 2
+                o = launch(opt(argv, "--code"), opt(argv, "--ws"), opt(argv, "--out") or ".", "--dry-run" in argv)
+            else:
+                if not opt(argv, "--task"):
+                    print(__doc__); return 2
+                o = progress_cmd(opt(argv, "--task"), opt(argv, "--code"))
+        except Fail as e:
+            print(json.dumps({"error": str(e)}, ensure_ascii=False)); return e.code
+        except subprocess.TimeoutExpired:
+            print(json.dumps({"error": "linky 命令超时没回应，稍后再试"}, ensure_ascii=False)); return 1
+        except Exception as e:
+            print(json.dumps({"error": "脚本出错：%s" % e}, ensure_ascii=False)); return 1
+        print(json.dumps(o, ensure_ascii=False))
+        return 0
     if len(argv) < 2 or argv[1] != "collect" or "--out" not in argv:
         print(__doc__)
         return 2

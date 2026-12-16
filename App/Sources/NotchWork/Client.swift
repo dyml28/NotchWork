@@ -507,6 +507,7 @@ struct SettingsView: View {
     @AppStorage("showPet") private var showPet = true
     @AppStorage("replyAllowWrite") private var replyWrite = false
     @AppStorage(CrewStore.trustKey) private var crewTrust = true
+    @AppStorage(WorkItemJudge.thresholdKey) private var workThreshold = 80
     @State private var boot = Actions.launchAtLogin
     @State private var msg = ""
     var body: some View {
@@ -538,6 +539,11 @@ struct SettingsView: View {
                 Text("接着已有会话说话时，沿用那个会话自己在 Kiro Crew 里的审批设置，不受这个开关影响。")
                     .font(.caption).foregroundStyle(.secondary)
                 if !CrewCLI.installed { Text(CrewCLI.notInstalled).font(.caption).foregroundStyle(Pal.orange) }
+            }
+            Section("工作项") {
+                Stepper("一键执行阈值：\(workThreshold) 分", value: $workThreshold, in: 0...100, step: 5)
+                Text("工作项 bot 给每条没做完的工作项打信心分（AI 能不能直接做完并验证通过，满分 100）。达到这个分数的，在小龙面板「工作项」里点开就能一键执行；没达到的显示要补哪些信息。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             DefaultAISection()
             ExternalToolsSection()
