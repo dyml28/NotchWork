@@ -8,7 +8,8 @@ import Foundation
 // - 读到的消息先排队，同一时间只交给总管一条，按顺序做。处理完（或跳过）才推进记下的游标，桌宠重启后从游标接着读，
 //   重启期间发的、上次没做完的都会再做；已经做完的记在 done 里，不会做第二遍。
 // - 防死循环：桌宠自己发出去的每条消息记下 msgId（和发送放在同一把锁里，读不到「刚发出、还没记上」的那条），读到就跳过；
-//   另外自己发的都带「【桌宠】」开头、最近发过的原文也记着，作为后备。
+//   另外最近发过的原文也记着，作为后备（发出去了但没拿到编号时靠它认）。发出去的消息不加任何固定开头；
+//   以前版本发的带「【桌宠】」开头的旧消息照样跳过，不当成新指令。
 // - 只收文字（text / md）；文件、图片、系统提示跳过。
 // - 多轮对话按引用回复分：主人引用回复某条（自己以前的指令，或桌宠发回的「收到」、结果），就接着那条所属的总管对话聊；
 //   不是引用回复的一律开新对话。引用的是桌宠没处理过的旧消息，也开新对话，把被引用内容的摘要带上作背景。
@@ -59,8 +60,8 @@ enum YzjLog {
 final class YzjSelfChat: ObservableObject {
     static let shared = YzjSelfChat()
     static let enabledKey = "yzjSelfChat"
-    /// 桌宠自己发的消息都带这个开头
-    static let mark = "【桌宠】"
+    /// 以前版本发回的消息带这个开头；现在不再加，只用来认出旧消息、跳过它们
+    static let legacyMark = "【桌宠】"
     /// 结果最多发多少字，再长就截断、提示去桌宠里看全文
     static let maxLen = 1500
     static let interval: TimeInterval = 10
@@ -426,7 +427,7 @@ final class YzjSelfChat: ObservableObject {
         if state.sent.contains(id) { return nil }
         guard Self.isText(m) else { return nil }
         let t = ((m["content"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty || t.hasPrefix(Self.mark) || state.sentText.contains(t) { return nil }
+        if t.isEmpty || t.hasPrefix(Self.legacyMark) || state.sentText.contains(t) { return nil }
         return t
     }
 
@@ -456,11 +457,11 @@ final class YzjSelfChat: ObservableObject {
         let (th, bg) = resolve(e)
         link(e.id, th); save()
         Task {
-            _ = await self.send(Self.mark + "收到，处理中：" + Self.clip(text, 30), replyTo: e.id, thread: th)
+            _ = await self.send("收到，处理中：" + Self.clip(text, 30), replyTo: e.id, thread: th)
             let r = await self.handler(text, th, bg)
             if self.halted { return }
             let body = r.ok ? r.text : "没做成：" + r.text
-            _ = await self.send(Self.mark + Self.fit(body), md: Self.looksMarkdown(body), replyTo: e.id, thread: th)
+            _ = await self.send(Self.fit(body), md: Self.looksMarkdown(body), replyTo: e.id, thread: th)
             if let i = self.pending.firstIndex(where: { $0.id == e.id }) { self.pending[i].finished = true }
             self.working = false
             self.advance()
@@ -478,7 +479,7 @@ final class YzjSelfChat: ObservableObject {
     static func fit(_ s: String) -> String {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t.count > maxLen else { return t.isEmpty ? "（\(bossName)没有回答）" : t }
-        return String(t.prefix(maxLen)) + "\n\n……（太长了，后面的到桌宠「助手」页签里看全文）"
+        return String(t.prefix(maxLen)) + "\n\n……（太长了，后面的到\(appName)「助手」页签里看全文）"
     }
 
     /// 带换行、列表、加粗、标题这类格式的，用 Markdown 发
