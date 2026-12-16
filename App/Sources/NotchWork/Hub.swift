@@ -166,14 +166,30 @@ enum Hub {
             case "conv": r = try await conv(cmd, a)
             case "run": r = try await running(cmd, a)
             case "action": r = try await action(cmd, a)
+            case "bot": r = try await bot(cmd, a)
             case "ping": r = ["pong": true, "home": Paths.home]
-            default: throw HubError(message: "没有「\(group)」这组命令，可用：todo note conv run action")
+            default: throw HubError(message: "没有「\(group)」这组命令，可用：todo note conv run action bot")
             }
             return ["ok": true, "result": r]
         } catch let e as HubError {
             return HubServer.fail(e.message)
         } catch {
             return HubServer.fail(error.localizedDescription)
+        }
+    }
+
+    /// bot：看名单、叫别的 bot（只有「助手」页签里正在干活的 bot 能叫，--from 是它说明里给的令牌）
+    static func bot(_ cmd: String, _ a: [String: Any]) async throws -> Any {
+        let s = AssistantStore.shared
+        let wait = TimeInterval(int(a, "wait", Int(AssistChain.waitSlice)))
+        switch cmd {
+        case "list": return ["bots": AssistantStore.rosterJSON()]
+        case "ask":
+            return try await s.botAsk(from: need(a, "from", "你的令牌，见你的说明"), to: need(a, "to", "要叫的 bot 的键"),
+                                      task: need(a, "task", "交给它的任务"), wait: wait)
+        case "wait":
+            return try await s.botWait(from: need(a, "from", "你的令牌"), id: need(a, "id", "bot ask 返回的调用编号"), wait: wait)
+        default: throw unknown("bot", cmd, "list ask wait")
         }
     }
 

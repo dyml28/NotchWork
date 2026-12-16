@@ -72,7 +72,8 @@ struct AssistantTab: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         if a.messages.isEmpty { AsstEmpty { text = $0 } }
-                        ForEach(a.messages) { m in AsstRow(m: m).id(m.id) }
+                        // 被别的 bot 叫来的卡片嵌在叫它的那张卡里，这里只列第一层
+                        ForEach(a.messages.filter { $0.parent == nil }) { m in AsstRow(m: m).id(m.id) }
                         Color.clear.frame(height: 1).id("bottom")
                     }.padding(.trailing, 4)
                 }
@@ -118,7 +119,7 @@ struct AsstEmpty: View {
     let samples = ["我有几条待测？", "记一条备忘：周五前交周报", "哪些对话在等我？", "现在有哪些 AI 在跑？", "有哪些动作可以用？"]
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("在这里一句话交代事情：总管判断归哪个功能，交给对应的小助手去做，做完在这里汇报。改东西不用你确认，判断不了才会问你。")
+            Text("在这里一句话交代事情：总管判断归谁，交给负责的 bot 去做；bot 之间也能互相叫，做完在这里汇报。改东西不用你确认，判断不了才会问你。")
                 .font(.system(size: FS.body)).foregroundStyle(Color(white: 0.7)).fixedSize(horizontal: false, vertical: true)
             FlowChips(items: samples, pick: pick)
         }.padding(12).background(Color(red: 0.10, green: 0.10, blue: 0.11), in: RoundedRectangle(cornerRadius: 10))
@@ -180,16 +181,21 @@ struct AsstRow: View {
     }
 }
 
-/// 小助手：名字 + 状态 + 任务；调了哪些命令可以展开看；下面是交回的结果
+/// bot：名字 + 状态 + 任务；调了哪些命令可以展开看；它叫过的 bot 嵌在下面；最后是交回的结果
 struct AsstHelperCard: View {
     var m: AsstMsg
+    @ObservedObject var a = AssistantStore.shared
     @State private var open = false
     var body: some View {
         let calls = m.calls ?? []
+        let kids = a.messages.filter { $0.role == .helper && $0.parent == m.id }
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Image(systemName: "person.crop.circle.badge.checkmark").font(.system(size: FS.iconSmall)).foregroundStyle(asstGreen)
-                Text(AssistFiles.names[m.helper ?? ""] ?? (m.helper ?? "小助手")).font(.system(size: FS.small, weight: .semibold)).foregroundStyle(Color(white: 0.85))
+                Image(systemName: m.parent == nil ? "person.crop.circle.badge.checkmark" : "arrow.turn.down.right").font(.system(size: FS.iconSmall)).foregroundStyle(asstGreen)
+                Text(AssistFiles.name(m.helper ?? "bot")).font(.system(size: FS.small, weight: .semibold)).foregroundStyle(Color(white: 0.85))
+                if let c = m.caller {
+                    Text("被 \(AssistFiles.name(c)) 叫来").font(.system(size: FS.small)).foregroundStyle(Color(white: 0.5)).lineLimit(1)
+                }
                 statusBadge
                 Spacer(minLength: 4)
                 if !calls.isEmpty {
@@ -210,6 +216,11 @@ struct AsstHelperCard: View {
                 }.padding(8).background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: 8))
             } else if m.status == "running", let last = calls.last {
                 Text("正在跑：" + Self.short(last.command)).font(.system(size: FS.small, design: .monospaced)).foregroundStyle(Color(white: 0.5)).lineLimit(1)
+            }
+            if !kids.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(kids) { k in AsstHelperCard(m: k) }
+                }.padding(.leading, 10)
             }
             if !m.text.isEmpty && m.status != "running" {
                 Text(asstMarkdown(m.text)).font(.system(size: FS.body)).foregroundStyle(Color(white: m.status == "failed" ? 0.7 : 0.85))

@@ -61,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // 找命令用的登录 shell PATH：后台问一次，问到了再刷新一遍工具状态
         // 问到了再检测装了的 AI 能不能用（后台、有缓存，弹窗只读结果）
         ToolFinder.warmUp { Task { @MainActor in ToolsStore.shared.tick += 1; ToolsStore.shared.checkHealth() } }
-        // 后台入口：命令行 notchctl 和「助手」页签的小助手都通过它读写桌宠里的数据
+        // 后台入口：命令行 notchctl 和「助手」页签的 bot 都通过它读写桌宠里的数据
         if let e = HubServer.shared.start() { NSLog("后台入口没起来：%@", e) }
         NotificationCenter.default.addObserver(forName: .openSettings, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { guard let self else { return }; self.nav.page = .settings; self.openClient(work: nil) }

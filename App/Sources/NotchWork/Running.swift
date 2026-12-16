@@ -144,7 +144,7 @@ enum RunningReader {
     }
 
     /// 子代理会话的标题是这两种开头（AI 自己派出去干活的，不单独列）
-    /// 「助手」页签自己开的会话（总管和小助手）不算在「进行中」里
+    /// 「助手」页签自己开的会话（总管和各个 bot）不算在「进行中」里
     static func isAssistant(_ dir: String) -> Bool {
         let w = AssistFiles.work
         return !dir.isEmpty && (dir == w || dir.hasPrefix(w + "/") || ("/private" + dir) == w || dir == "/private" + w)

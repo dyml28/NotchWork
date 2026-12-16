@@ -8,6 +8,8 @@
 用法：python3 tests/test_hub.py            跑命令行测试
       python3 tests/test_hub.py --keep     跑完不删临时目录
       python3 tests/test_hub.py --e2e kiro|lingee   再用真实底层跑「助手」页签的两句话（只读一句、写一句）
+      python3 tests/test_hub.py --chain kiro|lingee 用真实底层跑一次 bot 叫 bot（对话 bot 叫备忘 bot）
+跑命令行测试时也会跑「助手」的无 AI 检查（NOTCH_ASSIST_TEST=unit：bot 名单读取、调用链、授权）。
 """
 import hashlib, json, os, shutil, subprocess, sys, tempfile, time
 
@@ -262,13 +264,46 @@ def e2e(backend):
     r = subprocess.run([EXE], env=e, capture_output=True, text=True, timeout=1800)
     print(r.stdout[-8000:])
     out = r.stdout
-    check(backend + "：第一句分派给对话小助手", "小助手[conv]" in out, out[-500:])
+    check(backend + "：第一句分派给对话 bot", "bot[conv]" in out, out[-500:])
     check(backend + "：第一句调到了 conv tests", "notchctl conv tests" in out)
-    check(backend + "：第二句分派给备忘小助手", "小助手[note]" in out)
+    check(backend + "：第二句分派给备忘 bot", "bot[note]" in out)
     check(backend + "：调了 note add 和 note delete", "notchctl note add" in out and "notchctl note delete" in out)
     d = json.load(open(os.path.join(home, "data.json")))
     check(backend + "：测试备忘最后已删掉", not any("nw146 端到端" in n["text"] for n in d.get("notes", [])))
     check(backend + "：没有出确认卡", "确认卡" not in out)
+    check(backend + "：总管有汇报", "总管：" in out)
+    print("  截图：" + os.path.join(home, "assist-%s.png" % backend))
+    return home
+
+
+def unit():
+    """不跑 AI：bot 名单读取、调用链拒绝绕圈和超层数、授权判断、bot ask 令牌校验"""
+    home, cl = make_home()
+    e = env_for(home, cl)
+    e["NOTCH_ASSIST_TEST"] = "unit"
+    print("\n[助手 · 无 AI 检查]")
+    r = subprocess.run([EXE], env=e, capture_output=True, text=True, timeout=120)
+    print(r.stdout[-6000:])
+    check("助手 unit 全部通过", r.returncode == 0 and "全部通过" in r.stdout, r.stdout[-400:] + r.stderr[-400:])
+    shutil.rmtree(home, ignore_errors=True)
+
+
+def chain(backend):
+    """真实底层：总管交给对话 bot，对话 bot 用 bot ask 叫备忘 bot 记一条备忘（在测试数据副本上）"""
+    home, cl = make_home()
+    e = env_for(home, cl)
+    e["NOTCH_ASSIST_TEST"] = backend
+    e["NOTCH_ASSIST_PROMPTS"] = "交给对话 bot：数一下我现在有几条待测，再由它叫备忘 bot 把结果记成一条备忘，开头写「nw158 待测数」"
+    e["NOTCH_ASSIST_SNAP"] = home
+    print("\n[助手 · %s · bot 叫 bot] 测试目录 %s" % (backend, home))
+    r = subprocess.run([EXE], env=e, capture_output=True, text=True, timeout=1800)
+    print(r.stdout[-8000:])
+    out = r.stdout
+    check(backend + "：总管交给对话 bot", "bot[conv] " in out, out[-500:])
+    check(backend + "：对话 bot 用 bot ask 叫了备忘 bot", "notchctl bot ask" in out and "bot[note]（被 conv 叫来）" in out)
+    check(backend + "：bot ask 自动允许、没出确认卡", "确认卡" not in out)
+    d = json.load(open(os.path.join(home, "data.json")))
+    check(backend + "：备忘确实记上了", any("nw158" in n["text"] for n in d.get("notes", [])))
     check(backend + "：总管有汇报", "总管：" in out)
     print("  截图：" + os.path.join(home, "assist-%s.png" % backend))
     return home
@@ -279,6 +314,8 @@ def main():
     if "--e2e" in sys.argv:
         b = sys.argv[sys.argv.index("--e2e") + 1]
         e2e(b)
+    elif "--chain" in sys.argv:
+        chain(sys.argv[sys.argv.index("--chain") + 1])
     else:
         reset_debug_defaults()
         home, cl = make_home()
@@ -286,6 +323,7 @@ def main():
         p = start_hub(home, cl)
         try:
             test_cli(home, cl)
+            unit()
         finally:
             p.terminate()
             try: p.wait(5)

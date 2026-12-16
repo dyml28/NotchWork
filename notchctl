@@ -23,6 +23,9 @@
          run --id 动作 [--param 名字=值 ...] [--wait 秒]
          create --ask 一句话 | create --script 命令 [--name 名称] | create --prompt 提示词 [--name 名称]
          delete --id 动作
+  bot    list                                   「助手」页签现在有哪些 bot（名单来自说明文件，动态的）
+         ask --from 令牌 --to bot --task 任务 [--wait 秒]   bot 之间互相叫：把活交给另一个 bot，等它做完返回结果
+         wait --from 令牌 --id 调用编号                 上一条没做完（done=false）时接着等
   ping                                          看桌宠在不在
 """
 import json, os, socket, sys

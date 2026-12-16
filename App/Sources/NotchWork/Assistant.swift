@@ -1,12 +1,16 @@
 import Foundation
 import SwiftUI
 
-// MARK: - 「助手」页签：一条连续对话。总管判断主人这句话归哪个功能，交给对应的小助手；小助手干完交回总管，总管汇报。
+// MARK: - 「助手」页签：一条连续对话。两层：第一层是总管，第二层是 bot。
+// bot 和功能页签是「负责」关系，不是一一绑定：名单来自 assistant/helpers/ 里的说明文件（内置的几个 + 主人以后自己加的），
+// 每个文件写名字、一句话职责、能用的能力（notchctl 的命令组）。放一个文件就多一个 bot，不用改代码。
 // 流程：
-//   1. 总管会话（每个底层一个，一直接着用）收到主人的话 → 只回一个 JSON：要哪些小助手干什么 / 直接回答 / 要问主人
-//   2. 每个小助手开一个新会话，只拿到自己功能的说明文件和那组命令（bin/notchctl <功能> …），并行跑
-//   3. 小助手的结果交回总管会话，总管用中文向主人汇报（这一段边写边显示）
-// 授权：底层要跑命令时问我们——小助手跑自己那组命令（没有管道、分号这类拼接）自动允许；worktrack 自动拒绝；其它在聊天里出确认卡。
+//   1. 总管会话（每个底层一个，一直接着用）收到主人的话 → 只回一个 JSON：要哪些 bot 干什么 / 直接回答 / 要问主人
+//   2. 每个 bot 开一个新会话，只拿到自己的说明和能用的命令，并行跑
+//   3. bot 干活时可以用 notchctl bot ask 把一部分活交给另一个 bot：桌宠给被叫的开新会话，做完把结果作为命令输出交回，
+//      叫人的接着干。调用链最多 3 层、不能绕回链上已有的 bot、被叫的有时限、主人点「停止」整条链一起停。
+//   4. bot 的结果（含它叫过的 bot 的结果）交回总管会话，总管用中文向主人汇报（这一段边写边显示）
+// 授权：底层要跑命令时问我们——bot 跑自己能力里的命令、以及 bot 组（叫别的 bot）自动允许；worktrack 自动拒绝；其它在聊天里出确认卡。
 // 记录存在 <数据目录>/assistant/chat.json，重启后还在；总管会话重启后新开，会把最近几轮对话带给它。
 
 struct AsstCall: Codable, Hashable, Identifiable {
@@ -26,12 +30,15 @@ struct AsstMsg: Codable, Identifiable, Hashable {
     var role: Role
     var text: String = ""
     var at = Date()
-    /// 小助手：功能键（note …）和交给它的任务
+    /// bot：键（note …）和交给它的任务
     var helper: String? = nil
     var task: String? = nil
-    /// 小助手：running / done / failed / stopped；确认卡：pending / allowed / rejected / expired
+    /// bot：running / done / failed / stopped；确认卡：pending / allowed / rejected / expired
     var status: String? = nil
     var calls: [AsstCall]? = nil
+    /// bot：被别的 bot 叫来时，叫它的那张卡（消息编号）和叫它的 bot 的键；总管直接分派的为空
+    var parent: String? = nil
+    var caller: String? = nil
     /// 确认卡：要跑的命令和原因
     var command: String? = nil
     var reason: String? = nil
@@ -39,12 +46,22 @@ struct AsstMsg: Codable, Identifiable, Hashable {
     var backend: String? = nil
 }
 
-/// 一个小助手的说明（来自 assistant/helpers/<功能>.md）
-struct HelperSpec {
+/// 一个 bot 的说明（来自 assistant/helpers/<键>.md）。名单不写死：文件夹里放一个文件就多一个 bot。
+/// 文件头部：
+///   ---
+///   name: 备忘 bot
+///   brief: 一句话职责（给总管和别的 bot 看）
+///   caps: note            能用的能力（notchctl 的命令组，逗号隔开；可以不写，那就只能叫别的 bot）
+///   builtin: true         桌宠自带的（安装时会覆盖更新）
+///   ---
+/// 没有文件头的旧格式也认：第一行 # 是名字，第一行 > 是职责，能力就是和文件同名的那组命令。
+struct HelperSpec: Equatable {
     let key: String
     let name: String
-    /// 给总管看的一句话（说明文件里第一行 > 开头的）
     let brief: String
+    /// 能用的命令组（内置能力）
+    let caps: [String]
+    let builtin: Bool
     let body: String
 }
 
@@ -53,60 +70,167 @@ enum AssistFiles {
     static var helpers: String { (dir as NSString).appendingPathComponent("helpers") }
     static var work: String { (dir as NSString).appendingPathComponent("work") }
     static var chat: String { (dir as NSString).appendingPathComponent("chat.json") }
-    static let keys = ["todo", "note", "conv", "run", "action"]
-    static let names = ["todo": "AI 待办小助手", "note": "备忘小助手", "conv": "对话小助手", "run": "进行中小助手", "action": "动作小助手"]
+    /// 内置能力：notchctl 里桌宠自己的几组命令
+    static let groups = ["todo", "note", "conv", "run", "action"]
+    /// 内置 bot 的先后顺序（别的按文件名排在后面）
+    static let builtinOrder = ["todo", "note", "conv", "run", "action"]
 
     static func fill(_ s: String) -> String { s.replacingOccurrences(of: "{{CLI}}", with: HubPaths.cliCommand) }
 
+    /// 文件名能不能当 bot 的键：字母、数字、- 和 _（命令里要写它，不能有空格和引号）
+    static func validKey(_ k: String) -> Bool {
+        !k.isEmpty && k != "coordinator" && k.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" }
+    }
+
+    /// 解析一个说明文件
+    static func parse(key: String, text t: String) -> HelperSpec {
+        var meta: [String: String] = [:]
+        var body = t
+        let lines = t.components(separatedBy: "\n")
+        if lines.first?.trimmingCharacters(in: .whitespaces) == "---",
+           let end = lines.dropFirst().firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "---" }) {
+            for l in lines[1..<end] {
+                guard let c = l.firstIndex(of: ":") else { continue }
+                let k = l[..<c].trimmingCharacters(in: .whitespaces).lowercased()
+                let v = l[l.index(after: c)...].trimmingCharacters(in: .whitespaces)
+                if !k.isEmpty { meta[k] = v }
+            }
+            body = lines[(end + 1)...].joined(separator: "\n").trimmingCharacters(in: .newlines)
+        }
+        let bl = body.components(separatedBy: "\n")
+        let name = meta["name"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? bl.first(where: { $0.hasPrefix("# ") }).map { String($0.dropFirst(2)).trimmingCharacters(in: .whitespaces) } ?? key
+        let brief = meta["brief"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? bl.first(where: { $0.hasPrefix(">") }).map { String($0.dropFirst()).trimmingCharacters(in: .whitespaces) } ?? ""
+        let caps: [String]
+        if let c = meta["caps"] {
+            caps = c.split(whereSeparator: { $0 == "," || $0 == "，" || $0 == " " || $0 == "、" })
+                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { groups.contains($0) }
+        } else {
+            caps = groups.contains(key) ? [key] : []
+        }
+        let builtin = ["true", "yes", "1", "是"].contains((meta["builtin"] ?? "").lowercased())
+        return HelperSpec(key: key, name: name, brief: brief, caps: caps, builtin: builtin, body: fill(body))
+    }
+
     static func load(_ key: String) -> HelperSpec? {
+        guard validKey(key) else { return nil }
         let p = (helpers as NSString).appendingPathComponent(key + ".md")
         guard let t = try? String(contentsOfFile: p, encoding: .utf8) else { return nil }
-        let lines = t.components(separatedBy: "\n")
-        let name = lines.first(where: { $0.hasPrefix("# ") }).map { String($0.dropFirst(2)).trimmingCharacters(in: .whitespaces) } ?? names[key] ?? key
-        let brief = lines.first(where: { $0.hasPrefix(">") }).map { String($0.dropFirst()).trimmingCharacters(in: .whitespaces) } ?? ""
-        return HelperSpec(key: key, name: name, brief: brief, body: fill(t))
+        return parse(key: key, text: t)
     }
-    static var all: [HelperSpec] { keys.compactMap(load) }
+
+    /// 文件夹里现有的全部 bot（每次现读，界面上用的名字走 name() 的短缓存）
+    static var all: [HelperSpec] {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: helpers)) ?? []
+        let keys = files.filter { $0.hasSuffix(".md") && !$0.hasPrefix(".") && !$0.hasPrefix("_") }.map { String($0.dropLast(3)) }.filter(validKey)
+        let list = keys.compactMap(load)
+        return list.sorted { a, b in
+            let ia = a.builtin ? (builtinOrder.firstIndex(of: a.key) ?? 50) : 100
+            let ib = b.builtin ? (builtinOrder.firstIndex(of: b.key) ?? 50) : 100
+            return ia != ib ? ia < ib : a.key < b.key
+        }
+    }
+    static var keys: [String] { all.map(\.key) }
+
+    private static var nameCache: (at: Date, map: [String: String]) = (.distantPast, [:])
+    /// 界面上显示的名字
+    static func name(_ key: String) -> String {
+        if Date().timeIntervalSince(nameCache.at) > 3 {
+            nameCache = (Date(), Dictionary(all.map { ($0.key, $0.name) }, uniquingKeysWith: { a, _ in a }))
+        }
+        return nameCache.map[key] ?? key
+    }
+
+    /// 名单（给总管和 bot 看）。except 是不列出来的（叫它自己没意义）
+    static func roster(_ list: [HelperSpec] = all, except: String? = nil) -> String {
+        list.filter { $0.key != except }.map { h in
+            "- \(h.key)（\(h.name)\(h.builtin ? "，内置" : "")）：\(h.brief)" + (h.caps.isEmpty ? "" : "　能力：" + h.caps.joined(separator: "、"))
+        }.joined(separator: "\n")
+    }
 
     static func coordinator() -> String? {
         let p = (helpers as NSString).appendingPathComponent("coordinator.md")
         guard let t = try? String(contentsOfFile: p, encoding: .utf8) else { return nil }
-        let list = all.map { "- \($0.key)（\($0.name)）：\($0.brief)" }.joined(separator: "\n")
-        return fill(t.replacingOccurrences(of: "{{HELPERS}}", with: list))
+        return fill(t.replacingOccurrences(of: "{{HELPERS}}", with: roster()))
     }
 
-    /// 小助手的系统说明：通用规则 + 它自己的说明文件
-    static func helperSystem(_ h: HelperSpec) -> String {
-        """
-        【桌宠助手 · \(h.name)】你是桌宠「个人工作台」里的\(h.name)，只负责这一个功能。总管把主人一句话里归你的那部分交给了你。
+    /// bot 的系统说明：通用规则 + 怎么叫别的 bot + 它自己的说明文件。token 是这个会话在调用链上的令牌
+    static func helperSystem(_ h: HelperSpec, token: String, chain: [String], list: [HelperSpec] = all) -> String {
+        let cli = HubPaths.cliCommand
+        let mine = h.caps.isEmpty
+            ? "你自己没有直接改数据的命令，要数据或要改东西就叫负责它的 bot。"
+            : "你能用的命令：" + h.caps.map { "\(cli) \($0) <命令> [--参数 值]" }.joined(separator: "、") + "。"
+        let others = roster(list, except: h.key)
+        let callers = chain.dropLast().map { name($0) }
+        return """
+        【桌宠助手 · \(h.name)】你是桌宠「个人工作台」「助手」页签里的一个 bot：\(h.name)。\(callers.isEmpty ? "总管把主人一句话里归你的那部分交给了你。" : "这个任务是 \(callers.joined(separator: " → ")) 交给你的。")
         规则：
-        - 只用这组命令干活：\(HubPaths.cliCommand) \(h.key) <命令> [--参数 值]。用 shell 直接运行，一次一条，不要加 cd、管道、分号、重定向，也不要用 jq 之类处理输出（输出本来就是 JSON，自己读）。
+        - \(mine)用 shell 直接运行，一次一条，不要加 cd、管道、分号、重定向，也不要用 jq 之类处理输出（输出本来就是 JSON，自己读）。
         - 不要读写别的文件、不要跑别的命令、不要运行 worktrack、不要登记对话跟进、不要用子代理。
         - 改东西的操作（新建、修改、删除、回复、运行、标记）不用再问主人，直接执行；执行前先用列出类命令找准对象，执行后看返回结果核对。
         - 只有判断不了时（比如好几条都可能是主人说的那条、缺少必须的信息）才停下，在最后写「需要主人确认：……」并列出选项，不要猜。
-        - 干完用中文写几句话交回总管：做了什么、结果（数字、标题、编号），有没有没做成的和原因。不要贴原始 JSON。
+        - 干完用中文写几句话交回：做了什么、结果（数字、标题、编号），有没有没做成的和原因；叫过别的 bot 的，把它们的结果也写进去。不要贴原始 JSON。
 
-        以下是这个功能的说明：
+        叫别的 bot：
+        - 什么时候叫：任务里有一部分归别的 bot 负责（不在你的命令里），就把那部分交给它，不要自己绕路去做，也不要因此放弃整个任务。
+        - 怎么叫：\(cli) bot ask --from \(token) --to <bot 的键> --task '<交给它的具体任务>'
+          - task 写清关键信息（内容、编号、关键词、数量），它看不到主人的原话和你的上下文。
+          - 它做完后，结果就是这条命令的输出（result.text）。如果输出里 done 是 false，说明还在做，用 \(cli) bot wait --from \(token) --id <输出里的 id> 接着等，直到 done 是 true。
+          - 几件事互不相干时，可以先后叫几个 bot；每叫一个都要等它的结果再汇总。
+        - 限制：调用链最多 3 层；已经在这条链上的 bot（你自己、叫你的）不能再叫，会被直接拒绝；被叫的 bot 最多做 \(Int(AssistChain.timeout / 60)) 分钟。被拒绝或超时就按返回的原因如实交回，不要换个说法重试。
+        - 现在能叫的 bot（名单是动态的，以这里为准；也可以用 \(cli) bot list 查）：
+        \(others.isEmpty ? "（暂时没有别的 bot）" : others)
+
+        以下是你自己的说明：
 
         \(h.body)
         """
     }
 }
 
+/// bot 之间互相叫的规矩
+enum AssistChain {
+    /// 调用链最多几层（总管直接分派的算第 1 层）
+    static let maxDepth = 3
+    /// 被叫的 bot 最多做多久
+    static let timeout: TimeInterval = 600
+    /// 一次 bot ask 命令最多挂着等多久就先返回（底层的 shell 命令自己可能有时限），之后用 bot wait 接着等
+    static let waitSlice: TimeInterval = 90
+
+    /// 能不能叫：返回拒绝的原因，nil = 可以
+    static func check(chain: [String], to: String, known: [String]) -> String? {
+        guard known.contains(to) else { return "没有叫「\(to)」的 bot，现在有：" + known.joined(separator: "、") }
+        if chain.contains(to) {
+            return "「\(AssistFiles.name(to))」已经在这条调用链上（\((chain + [to]).map(AssistFiles.name).joined(separator: " → "))），不能再叫它，免得绕圈"
+        }
+        if chain.count >= maxDepth {
+            return "调用链已经 \(chain.count) 层（\(chain.map(AssistFiles.name).joined(separator: " → "))），最多 \(maxDepth) 层，不能再往下叫"
+        }
+        return nil
+    }
+}
+
 enum AssistPolicy: Equatable {
     case allow, reject(String), ask
 
-    /// 授权判断。helper 是发起请求的小助手（总管发起时为 nil）
+    /// 授权判断。helper 是发起请求的 bot（总管发起时为 nil）
     static func decide(_ cmd: String, helper: String?) -> AssistPolicy {
+        decide(cmd, caps: helper.map { AssistFiles.load($0)?.caps ?? [] })
+    }
+
+    /// caps：这个 bot 能用的命令组；nil = 总管
+    /// bot 组（叫别的 bot、看名单）谁都能用；自己能力里的命令组自动允许；别的要主人点头
+    static func decide(_ cmd: String, caps: [String]?) -> AssistPolicy {
         let c = cmd.trimmingCharacters(in: .whitespacesAndNewlines)
         if c.contains("worktrack") { return .reject("不登记对话跟进，自动拒绝") }
         guard let rest = stripCLI(c), !hasShellOps(c) else { return .ask }
         let group = rest.split(separator: " ").first.map(String.init) ?? ""
-        guard AssistFiles.keys.contains(group) || group == "ping" || group == "help" else { return .ask }
-        if let h = helper, group != h, group != "ping", group != "help" { return .ask }
+        if ["ping", "help", "bot"].contains(group) { return .allow }
+        guard AssistFiles.groups.contains(group) else { return .ask }
+        if let caps, !caps.contains(group) { return .ask }
         return .allow
     }
-
     /// 去掉前面的命令行路径（和 --home 参数），返回剩下的部分；不是我们的命令行就是 nil
     static func stripCLI(_ c: String) -> String? {
         let cli = HubPaths.cli
@@ -175,6 +299,14 @@ final class AssistantStore: ObservableObject {
     private var permWait: [String: CheckedContinuation<Bool, Never>] = [:]
     private var active: Set<String> = []
     private var stopped = false
+    /// 调用链：每个 bot 会话一个令牌（写进它的说明，bot ask 时用 --from 带回来），记着它是谁、链上有谁、卡片是哪张
+    struct ChainNode { var session: String; var key: String; var chain: [String]; var msg: String }
+    private var nodes: [String: ChainNode] = [:]
+    /// bot ask 叫出去的活：调用编号 → 结果（没做完是 nil）
+    private var jobs: [String: HelperResult?] = [:]
+    private var jobOwner: [String: (from: String, to: String)] = [:]
+    /// 总管上次看到的 bot 名单（有变化时下一句话前告诉它）
+    private var bossRoster = ""
 
     init() {
         backend = AssistBackend(rawValue: UserDefaults.standard.string(forKey: Self.backendKey) ?? "") ?? AssistBackend.available.first ?? .kiro
@@ -238,7 +370,7 @@ final class AssistantStore: ObservableObject {
     /// 上面一行显示的状态
     var statusText: String {
         if messages.contains(where: { $0.role == .perm && $0.status == "pending" }) { return "等你确认" }
-        let run = messages.filter { $0.role == .helper && $0.status == "running" }.compactMap { $0.helper.flatMap { AssistFiles.names[$0] } }
+        let run = messages.filter { $0.role == .helper && $0.status == "running" }.compactMap { $0.helper.map(AssistFiles.name) }
         if !run.isEmpty { return run.joined(separator: "、") + "在跑" }
         return phase
     }
@@ -297,7 +429,10 @@ final class AssistantStore: ObservableObject {
             }
             guard let bs = boss else { return }
             var prompt = ""
+            let roster = AssistFiles.roster()
             if !bs.primed { prompt += sys + "\n\n"; boss?.primed = true }
+            else if roster != bossRoster { prompt += "（bot 名单有变化，以这份为准）\n" + roster + "\n\n" }
+            bossRoster = roster
             // 新开的总管会话：带上最近几轮对话
             if freshBoss.remove(bs.session) != nil {
                 let rc = recap()
@@ -314,15 +449,20 @@ final class AssistantStore: ObservableObject {
             case .reply(let r): append(AsstMsg(role: .boss, text: r, backend: b.rawValue))
             case .ask(let q): append(AsstMsg(role: .boss, text: q, backend: b.rawValue))
             case .tasks(let ts):
-                phase = "总管把活分给了 " + ts.map { AssistFiles.names[$0.helper] ?? $0.helper }.joined(separator: "、")
+                phase = "总管把活分给了 " + ts.map { AssistFiles.name($0.helper) }.joined(separator: "、")
                 let results = await runHelpers(c, ts)
+                // bot 叫出去还没做完的（叫了没等），等它们做完再汇报
+                await Hub.wait(AssistChain.timeout) { !self.messages.contains { $0.role == .helper && $0.status == "running" } }
                 if stopped { append(AsstMsg(role: .error, text: "已停止")); return }
                 phase = "总管在汇报…"
                 let mid = append(AsstMsg(role: .boss, text: "", backend: b.rawValue))
                 bossVisible = mid
-                var p2 = "【小助手结果】\n"
-                for r in results { p2 += "- \(r.name)（任务：\(r.task)）\(r.ok ? "" : "【没跑成】")：\(r.text)\n" }
-                p2 += "\n请直接用中文向主人汇报：先说结论，几句话说清做了什么、结果如何；小助手说需要主人确认的，把问题转述给主人。不要输出 JSON，不要运行任何命令。"
+                var p2 = "【bot 结果】\n"
+                for r in results {
+                    p2 += "- \(r.name)（任务：\(r.task)）\(r.ok ? "" : "【没跑成】")：\(r.text)\n"
+                    p2 += nestedReport(r.msg, indent: "  ")
+                }
+                p2 += "\n请直接用中文向主人汇报：先说结论，几句话说清做了什么、结果如何；bot 叫过别的 bot 的，把它们做的事也一并说清；bot 说需要主人确认的，把问题转述给主人。不要输出 JSON，不要运行任何命令。"
                 _ = try await c.prompt(bs.session, p2, timeout: 240)
                 bossVisible = nil
                 if let i = idx(mid), messages[i].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -343,17 +483,27 @@ final class AssistantStore: ObservableObject {
         return l.map { ($0.role == .user ? "主人：" : "总管：") + String($0.text.prefix(300)) }.joined(separator: "\n")
     }
 
+    /// 某张 bot 卡叫过的 bot（一层层往下）写成给总管看的几行
+    private func nestedReport(_ mid: String, indent: String) -> String {
+        var out = ""
+        for m in messages where m.role == .helper && m.parent == mid {
+            out += indent + "- 其中 \(m.caller.map(AssistFiles.name) ?? "") 叫了 \(AssistFiles.name(m.helper ?? ""))（任务：\(m.task ?? "")）\(m.status == "done" ? "" : "【没做成】")：\(m.text.prefix(600))\n"
+            out += nestedReport(m.id, indent: indent + "  ")
+        }
+        return out
+    }
+
     enum Plan: Equatable { case tasks([PlanTask]), reply(String), ask(String) }
     struct PlanTask: Equatable { var helper: String; var task: String }
 
-    /// 从总管的回答里取出 JSON；取不出来就当作直接回答
-    static func parsePlan(_ text: String) -> Plan {
+    /// 从总管的回答里取出 JSON；取不出来就当作直接回答。known 是现有的 bot 键
+    static func parsePlan(_ text: String, known: [String] = AssistFiles.keys) -> Plan {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let a = t.firstIndex(of: "{"), let z = t.lastIndex(of: "}"), a < z,
            let j = try? JSONSerialization.jsonObject(with: Data(t[a...z].utf8)) as? [String: Any] {
             if let ts = j["tasks"] as? [[String: Any]] {
                 let l = ts.compactMap { x -> PlanTask? in
-                    guard let h = x["helper"] as? String, AssistFiles.keys.contains(h) else { return nil }
+                    guard let h = (x["bot"] as? String) ?? (x["helper"] as? String), known.contains(h) else { return nil }
                     return PlanTask(helper: h, task: (x["task"] as? String) ?? "")
                 }
                 if !l.isEmpty { return .tasks(l) }
@@ -364,7 +514,7 @@ final class AssistantStore: ObservableObject {
         return .reply(t.isEmpty ? "（总管没有回答）" : t)
     }
 
-    struct HelperResult { var name: String; var task: String; var text: String; var ok: Bool }
+    struct HelperResult { var name: String; var task: String; var text: String; var ok: Bool; var msg: String = "" }
 
     private func runHelpers(_ c: ACPConn, _ ts: [PlanTask]) async -> [HelperResult] {
         var ids: [String] = []
@@ -374,7 +524,7 @@ final class AssistantStore: ObservableObject {
         return await withTaskGroup(of: (Int, HelperResult).self) { g in
             for (i, t) in ts.enumerated() {
                 let mid = ids[i]
-                g.addTask { @MainActor in (i, await self.runHelper(c, t, mid)) }
+                g.addTask { @MainActor in (i, await self.runHelper(c, t, mid, chain: [t.helper])) }
             }
             var out: [(Int, HelperResult)] = []
             for await r in g { out.append(r) }
@@ -382,30 +532,80 @@ final class AssistantStore: ObservableObject {
         }
     }
 
-    private func runHelper(_ c: ACPConn, _ t: PlanTask, _ mid: String) async -> HelperResult {
-        let name = AssistFiles.names[t.helper] ?? t.helper
+    /// 跑一个 bot。chain 是调用链（最后一个就是它自己）；第一层由总管分派，后面的是被别的 bot 叫来的
+    private func runHelper(_ c: ACPConn, _ t: PlanTask, _ mid: String, chain: [String]) async -> HelperResult {
+        let name = AssistFiles.name(t.helper)
         guard let spec = AssistFiles.load(t.helper) else {
             edit(mid) { $0.status = "failed"; $0.text = "缺少说明文件 assistant/helpers/\(t.helper).md" }
-            return HelperResult(name: name, task: t.task, text: "缺少说明文件", ok: false)
+            return HelperResult(name: name, task: t.task, text: "缺少说明文件", ok: false, msg: mid)
         }
-        let sys = AssistFiles.helperSystem(spec)
+        let token = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16)).lowercased()
+        let sys = AssistFiles.helperSystem(spec, token: token, chain: chain)
+        let limit: TimeInterval = chain.count > 1 ? AssistChain.timeout : 900
+        var sid = ""
         do {
-            let sid = try await c.newSession(cwd: AssistFiles.work, system: sys)
+            sid = try await c.newSession(cwd: AssistFiles.work, system: sys)
             roles[sid] = .helper(msg: mid, key: t.helper)
+            nodes[token] = ChainNode(session: sid, key: t.helper, chain: chain, msg: mid)
             helperText[sid] = ""
             active.insert(sid)
-            defer { active.remove(sid); c.close(sid) }
+            defer { active.remove(sid); nodes[token] = nil; c.close(sid) }
+            if stopped { throw ACPError(message: "已停止") }
             let p = (c.systemPromptInSession ? "" : sys + "\n\n") + "任务：" + t.task
-            let stop = try await c.prompt(sid, p, timeout: 900)
+            let stop = try await c.prompt(sid, p, timeout: limit)
             let text = (helperText[sid] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let ok = !stopped && stop != "cancelled"
             edit(mid) { $0.status = ok ? "done" : "stopped"; $0.text = text.isEmpty ? (ok ? "（没有交回结果）" : "已停止") : text }
-            return HelperResult(name: name, task: t.task, text: text.isEmpty ? "没有交回结果" : text, ok: ok)
+            return HelperResult(name: name, task: t.task, text: text.isEmpty ? "没有交回结果" : text, ok: ok, msg: mid)
         } catch {
-            let m = (error as? ACPError)?.message ?? error.localizedDescription
-            edit(mid) { $0.status = "failed"; $0.text = m }
-            return HelperResult(name: name, task: t.task, text: m, ok: false)
+            // 超时等出错时会话可能还在跑，叫它停下
+            if !sid.isEmpty { c.cancel(sid) }
+            var m = (error as? ACPError)?.message ?? error.localizedDescription
+            if m.contains("秒没回应") { m = "\(name) 超过 \(Int(limit / 60)) 分钟没做完，已叫停" }
+            let st = stopped ? "stopped" : "failed"
+            edit(mid) { $0.status = st; $0.text = stopped ? "已停止" : m }
+            return HelperResult(name: name, task: t.task, text: stopped ? "已停止" : m, ok: false, msg: mid)
         }
+    }
+
+    // MARK: bot 之间互相叫（notchctl bot ask / bot wait 走到这里）
+
+    /// 叫一个 bot：from 是叫人的 bot 的令牌。最多等 wait 秒，没做完就先返回调用编号，之后用 botWait 接着等
+    func botAsk(from: String, to: String, task: String, wait: TimeInterval) async throws -> [String: Any] {
+        guard let node = nodes[from] else { throw HubError(message: "bot ask 只能由「助手」页签里正在干活的 bot 使用（--from 不对，或那个 bot 已经做完）") }
+        guard busy, !stopped else { throw HubError(message: "主人已经停止了这一轮，不再叫别的 bot") }
+        if let why = AssistChain.check(chain: node.chain, to: to, known: AssistFiles.keys) { throw HubError(message: why) }
+        let t = task.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { throw HubError(message: "缺少 --task（交给它的任务）") }
+        guard let c = conns[backend], c.alive else { throw HubError(message: "底层连接断了") }
+        let mid = append(AsstMsg(role: .helper, helper: to, task: t, status: "running", calls: [], parent: node.msg, caller: node.key, backend: backend.rawValue))
+        let jid = String(UUID().uuidString.prefix(8)).lowercased()
+        jobs[jid] = .some(nil)
+        jobOwner[jid] = (from, to)
+        let chain = node.chain + [to]
+        Task { @MainActor in
+            let r = await self.runHelper(c, PlanTask(helper: to, task: t), mid, chain: chain)
+            self.jobs[jid] = .some(r)
+        }
+        return try await botWait(from: from, id: jid, wait: wait)
+    }
+
+    func botWait(from: String, id: String, wait: TimeInterval) async throws -> [String: Any] {
+        guard jobs[id] != nil else { throw HubError(message: "没有编号为 \(id) 的调用") }
+        guard let owner = jobOwner[id], owner.from == from else { throw HubError(message: "这个调用不是你发起的") }
+        let slice = min(max(wait, 5), AssistChain.waitSlice)
+        await Hub.wait(slice) { (self.jobs[id] ?? nil) != nil }
+        guard let r = jobs[id] ?? nil else {
+            return ["done": false, "id": id, "bot": AssistFiles.name(owner.to),
+                    "message": "还在做，用 bot wait --from \(from) --id \(id) 接着等"]
+        }
+        jobs[id] = nil; jobOwner[id] = nil
+        return ["done": true, "id": id, "bot": r.name, "ok": r.ok, "text": r.text]
+    }
+
+    /// bot list：现在的 bot 名单
+    static func rosterJSON() -> [[String: Any]] {
+        AssistFiles.all.map { ["key": $0.key, "name": $0.name, "brief": $0.brief, "caps": $0.caps, "builtin": $0.builtin] }
     }
 
     // MARK: 底层发来的进展
@@ -473,7 +673,7 @@ final class AssistantStore: ObservableObject {
         case .ask: break
         }
         if stopped { return rejectId }
-        let who = helperKey.flatMap { AssistFiles.names[$0] } ?? "总管"
+        let who = helperKey.map(AssistFiles.name) ?? "总管"
         let pid = append(AsstMsg(role: .perm, text: who + "想做一件需要你确认的事", helper: helperKey, status: "pending",
                                  command: cmd.isEmpty ? r.title : cmd, reason: r.reason, backend: backend.rawValue))
         let ok: Bool
