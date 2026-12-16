@@ -441,7 +441,7 @@ final class WorkItemStore: ObservableObject {
     /// 分数没达到阈值、已完成、正在发起或已经发起成功的，不做
     func launch(_ code: String) {
         guard let i = result?.items.firstIndex(where: { $0.code == code }), let it = result?.items[i] else { return }
-        guard it.ready(threshold), it.launch?.state != "发起中", it.launch?.state != "已发起" else { return }
+        guard it.ready(threshold), ["", "user_story", "bug"].contains(it.type), it.launch?.state != "发起中", it.launch?.state != "已发起" else { return }
         result?.items[i].launch = WorkItemLaunch(at: Date(), state: "发起中")
         save()
         Task {

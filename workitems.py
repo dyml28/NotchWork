@@ -21,7 +21,7 @@ launch / progress 的 stdout 是一行 JSON。
 
 退出码：0 成功；4 Linky 没登录；1 其它错误。失败时 stdout 是 {"error": "原因"}。
 """
-import json, os, re, shutil, subprocess, sys, tempfile, time
+import json, os, re, shutil, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
 TYPES = "requirement,user_story,bug,task"
@@ -60,10 +60,14 @@ class Progress:
         self.path = os.path.join(out, "progress.txt")
 
     def say(self, text):
-        tmp = self.path + ".tmp"
-        with open(tmp, "w") as f:
-            f.write(text)
-        os.replace(tmp, self.path)
+        """几个线程同时写：各用各的临时文件，写不成就算了（进展只是给人看的）"""
+        tmp = "%s.%d.%d.tmp" % (self.path, os.getpid(), threading.get_ident())
+        try:
+            with open(tmp, "w") as f:
+                f.write(text)
+            os.replace(tmp, self.path)
+        except OSError:
+            pass
 
 
 def last_error(stderr):

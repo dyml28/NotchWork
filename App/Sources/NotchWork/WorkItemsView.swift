@@ -261,7 +261,10 @@ struct WorkItemRow: View {
     @ViewBuilder var launchArea: some View {
         let l = item.launch
         HStack(spacing: 10) {
-            if l?.state == "已发起" {
+            if !["", "user_story", "bug"].contains(item.type) {
+                Text("分数够了，但 Build 任务只能给用户故事或缺陷建：把它拆成用户故事后再一键执行").font(.system(size: FS.small)).foregroundStyle(Color(white: 0.6))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if l?.state == "已发起" {
                 Button { store.refreshLaunch(item.code) } label: {
                     Label("查进度", systemImage: "arrow.clockwise").font(.system(size: FS.small))
                 }.buttonStyle(.plain).foregroundStyle(linkColor)
