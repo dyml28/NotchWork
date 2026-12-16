@@ -21,7 +21,7 @@ final class NotchModel: ObservableObject {
     /// 对话页签里的小分段：0 = 对话，1 = 待测
     @Published var convSub = 0
     @Published var folded: Set<String> = []
-    /// 编号：0 = 对话，1 = 备忘，2 = AI 待办，3 = 进行中，4 = 一键动作，6 = 助手（5 号已停用；页签显示顺序见 PopupView：助手、AI 待办、备忘、对话、动作）
+    /// 编号：0 = 对话，1 = 备忘，2 = AI 待办，3 = 进行中，4 = 一键动作，6 = 助手，7 = 工作项（5 号已停用；页签显示顺序见 PopupView：助手、AI 待办、备忘、对话、工作项、动作）
     @Published var tab = 2   // 默认打开 AI 待办；之后记住上次所选
     /// 「进行中」页签是否显示。现在隐藏：代码和读数据都留着（小龙尾尖绿珠照常数），改回 true 就恢复入口
     static let runningTabVisible = false

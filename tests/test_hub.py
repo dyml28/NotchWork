@@ -9,7 +9,8 @@
       python3 tests/test_hub.py --keep     跑完不删临时目录
       python3 tests/test_hub.py --e2e kiro|lingee   再用真实底层跑「助手」页签的两句话（只读一句、写一句）
       python3 tests/test_hub.py --chain kiro|lingee 用真实底层跑一次 bot 叫 bot（对话 bot 叫备忘 bot）
-跑命令行测试时也会跑「助手」的无 AI 检查（NOTCH_ASSIST_TEST=unit：bot 名单读取、调用链、授权）。
+跑命令行测试时也会跑「助手」的无 AI 检查（NOTCH_ASSIST_TEST=unit：bot 名单读取、调用链、授权），
+和「工作项」页签的无 AI 检查（NOTCH_WORKITEMS_TEST=unit，演示数据，不连 Linky）。
 """
 import hashlib, json, os, shutil, subprocess, sys, tempfile, time
 
@@ -43,6 +44,7 @@ def make_home():
             shutil.copytree(os.path.join(REAL, d), os.path.join(t, d))
     os.makedirs(os.path.join(t, "bin"))
     shutil.copy2(os.path.join(ROOT, "notchctl"), os.path.join(t, "bin/notchctl"))
+    shutil.copy2(os.path.join(ROOT, "workitems.py"), os.path.join(t, "bin/workitems.py"))
     os.makedirs(os.path.join(t, "assistant"))
     shutil.copytree(os.path.join(ROOT, "assistant/helpers"), os.path.join(t, "assistant/helpers"))
     cl = os.path.join(t, "checklist.md")
@@ -288,6 +290,19 @@ def unit():
     shutil.rmtree(home, ignore_errors=True)
 
 
+def workitems_unit():
+    """不连 Linky、不跑 AI：工作项页签的同步流程、结论解析、失败原因、notchctl issue（演示数据）"""
+    home, cl = make_home()
+    e = env_for(home, cl)
+    e["NOTCH_WORKITEMS_TEST"] = "unit"
+    e["NOTCH_WORKITEMS_FAKE"] = "1"
+    print("\n[工作项 · 无 AI 检查]")
+    r = subprocess.run([EXE], env=e, capture_output=True, text=True, timeout=180)
+    print(r.stdout[-5000:])
+    check("工作项 unit 全部通过", r.returncode == 0 and "全部通过" in r.stdout, r.stdout[-400:] + r.stderr[-400:])
+    shutil.rmtree(home, ignore_errors=True)
+
+
 def chain(backend):
     """真实底层：总管交给对话 bot，对话 bot 用 bot ask 叫备忘 bot 记一条备忘（在测试数据副本上）"""
     home, cl = make_home()
@@ -324,6 +339,7 @@ def main():
         try:
             test_cli(home, cl)
             unit()
+            workitems_unit()
         finally:
             p.terminate()
             try: p.wait(5)

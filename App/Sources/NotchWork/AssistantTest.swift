@@ -80,7 +80,7 @@ enum AssistantTest {
         print("\n[名单从说明文件读]")
         let all = AssistFiles.all
         let keys = all.map(\.key)
-        ok("内置 bot 都在、排在前面", Array(keys.prefix(5)) == AssistFiles.builtinOrder, keys.joined(separator: ","))
+        ok("内置 bot 都在、排在前面", Array(keys.prefix(AssistFiles.builtinOrder.count)) == AssistFiles.builtinOrder, keys.joined(separator: ","))
         ok("内置 bot 标了内置、能力是同名命令组", AssistFiles.builtinOrder.allSatisfy { k in all.first { $0.key == k }.map { $0.builtin && $0.caps == [k] } ?? false })
         ok("内置 bot 名字改成「… bot」", all.first { $0.key == "note" }?.name == "备忘 bot", all.first { $0.key == "note" }?.name ?? "")
         let w = all.first { $0.key == "weekly" }

@@ -10,6 +10,7 @@ macOS 桌面悬浮桌宠 AI 助手：桌面上一只可以拖动的小龙，点�
 - **AI 待办**：Orca 里「需要你」决定的事项，可以在面板里直接选答案回复。
 - **备忘**：随手记录，支持图片。
 - **对话**：Kiro、Orca、灵基等工具里登记的 AI 对话，按工作分组，显示谁在等谁、下一步；附带待测清单和主题卡片。卡片上能直接回复（Kiro、Orca、灵基、Kiro Crew）；顶上「＋ Kiro Crew」能在 Kiro Crew 后台新开会话，过程和结果在桌宠里看，之后能接着说（需要本机装了并开着 Kiro Crew，走它自带的 `kirocrew chat --headless`）。
+- **工作项**：Linky 里处理人是我的、加上我创建的工作项（去重，标「我处理」「我提的」；去掉状态分类为「完成」的和已取消的）。只有点「同步」才查：`workitems.py` 用本机 `linky` 命令行只读地查状态、流转、评论、关联、Build 任务，再交给内置的工作项 bot（`assistant/helpers/issue.md`）走「助手」的底层判断每条进度（已完成 / 开发中 / 未开始 / 判断不了 + 一句理由）。结果存在数据目录的 `workitems/`，点编号在浏览器打开 Linky。现在不看代码：linky 命令行没有查 DevContext codegraph 的入口。
 - **动作**：存下来的一键动作（固定脚本或交给 AI 的提示词），可带参数。
 
 「进行中」页签（本机此刻在跑的 AI 会话）目前隐藏了入口，进行中的会话数只看小龙尾尖的绿色圆点（没有就不显示）；代码和读取都保留，`notchctl run` 照常可用，`NotchModel.runningTabVisible` 改回 `true` 即可恢复页签。
@@ -41,6 +42,7 @@ macOS 桌面悬浮桌宠 AI 助手：桌面上一只可以拖动的小龙，点�
 - `worktrack.py`：对话登记和问题库，各 AI 工具按全局规则调用，桌宠读同一个数据文件。
 - `notchctl`：在命令行读写桌宠里的数据（桌宠需开着）。
 - `actions_digest.py`：从历史对话里整理素材，给「找可固化的流程」用。
+- `workitems.py`：「工作项」页签的查询脚本（只读 Linky），`--fake` 出演示数据。
 - `rules/rule-template.md`：写进各 AI 工具全局规则的「对话跟进」模板。
 
 ## 构建和运行
@@ -64,7 +66,7 @@ cd App && swift run
 
 ```sh
 python3 tests/test_worktrack.py   # 登记脚本
-python3 tests/test_hub.py         # 后台入口和 notchctl（无界面）
+python3 tests/test_hub.py         # 后台入口和 notchctl（无界面，含助手、工作项的无 AI 检查）
 python3 tests/test_runtimes.py    # 外部工具和 AI 运行环境（假命令，不联网）
 python3 tests/test_runtimes.py --install --real --acp   # 另装到临时目录、真跑一次问答、ACP 握手
 ```

@@ -23,6 +23,9 @@
          run --id 动作 [--param 名字=值 ...] [--wait 秒]
          create --ask 一句话 | create --script 命令 [--name 名称] | create --prompt 提示词 [--name 名称]
          delete --id 动作
+  issue  list [--verdict 结论] [--mine] [--created]   工作项：上次同步的结果（Linky 里我处理的 + 我提的，工作项 bot 的进度判断）
+         show --code 编号                       一条的详细记录（同步时查到的状态、流转、评论、Build 任务）
+         sync [--wait 秒]                       重新同步（只读 Linky，和点「同步」一样）
   bot    list                                   「助手」页签现在有哪些 bot（名单来自说明文件，动态的）
          ask --from 令牌 --to bot --task 任务 [--wait 秒]   bot 之间互相叫：把活交给另一个 bot，等它做完返回结果
          wait --from 令牌 --id 调用编号                 上一条没做完（done=false）时接着等

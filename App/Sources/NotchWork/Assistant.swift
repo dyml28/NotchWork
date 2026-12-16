@@ -71,9 +71,9 @@ enum AssistFiles {
     static var work: String { (dir as NSString).appendingPathComponent("work") }
     static var chat: String { (dir as NSString).appendingPathComponent("chat.json") }
     /// 内置能力：notchctl 里桌宠自己的几组命令
-    static let groups = ["todo", "note", "conv", "run", "action"]
+    static let groups = ["todo", "note", "conv", "run", "action", "issue"]
     /// 内置 bot 的先后顺序（别的按文件名排在后面）
-    static let builtinOrder = ["todo", "note", "conv", "run", "action"]
+    static let builtinOrder = ["todo", "note", "conv", "run", "action", "issue"]
 
     static func fill(_ s: String) -> String { s.replacingOccurrences(of: "{{CLI}}", with: HubPaths.cliCommand) }
 
