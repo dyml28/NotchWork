@@ -59,8 +59,9 @@ struct AITodoTab: View {
             // 出错不弹框，只在页签里写一行原因
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.triangle").font(.system(size: FS.button))
-                Text(msg == "Orca 未运行" ? msg : "\(src) 读取失败：\(msg)").lineLimit(2)
+                Text(msg == "Orca 未运行" || msg == OrcaApp.missing ? msg : "\(src) 读取失败：\(msg)").lineLimit(2)
                 Spacer(minLength: 4)
+                if msg == OrcaApp.missing { Link("去官网下载", destination: URL(string: OrcaApp.site)!).foregroundStyle(.secondary) }
                 Button("重试") { todo.refresh() }.buttonStyle(.plain).foregroundStyle(.secondary)
             }.font(.system(size: FS.button)).foregroundStyle(warnRed)
         } else {

@@ -309,7 +309,10 @@ final class AssistantStore: ObservableObject {
     private var bossRoster = ""
 
     init() {
-        backend = AssistBackend(rawValue: UserDefaults.standard.string(forKey: Self.backendKey) ?? "") ?? AssistBackend.available.first ?? .kiro
+        let saved = UserDefaults.standard.string(forKey: Self.backendKey) ?? ""
+        backend = AssistBackend(rawValue: saved) ?? AssistBackend.available.first ?? .kiro
+        // 以前选的是已经不支持的（Gemini、OpenCode 这类）：换成剩下能用的第一个，并记下来
+        if !saved.isEmpty, AssistBackend(rawValue: saved) == nil { UserDefaults.standard.set(backend.rawValue, forKey: Self.backendKey) }
         load()
     }
 

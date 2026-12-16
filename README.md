@@ -16,25 +16,23 @@ macOS 桌面悬浮桌宠 AI 助手：桌面上一只可以拖动的小龙，点�
 
 ## AI 运行环境和外部工具
 
-所有 AI 命令行都是选填，装哪个用哪个：
+只支持下面这六种（Gemini CLI、OpenCode、Qwen Code、Cursor CLI 已移除），都是选填，装哪个用哪个：
 
 | 运行环境 | 命令 | 后台一次性问答 | 「助手」页签（ACP） | 一键安装 |
 |---|---|---|---|---|
 | Kiro | `kiro-cli` | ✓ | ✓ | 官方脚本 |
 | 灵基 | `lingee-cli`（找不到时用灵基客户端自带的 `lingeebuild`） | ✓ | ✓ | npm |
+| Orca | Orca.app 自带的 `orca` | —（AI 待办、回复 Orca 对话用） | — | 只给官网链接 |
 | Claude Code | `claude` | ✓ | — | 官方脚本 |
 | Codex | `codex` | ✓ | — | npm |
-| Gemini CLI | `gemini` | ✓ | ✓ | npm |
-| OpenCode | `opencode` | ✓ | ✓ | 官方脚本 |
-| Qwen Code | `qwen` | ✓ | ✓ | npm |
-| Cursor CLI | `cursor-agent` | ✓ | ✓ | 官方脚本 |
 | ZCode | ZCode.app 自带 | ✓ | — | 只给官网链接 |
 
-- **设置 → 默认 AI**：一键动作、新建动作的判断、找可固化流程、每晚整合、主题卡片都用它；默认是本机第一个装了的（按上表顺序）。一个都没装时各处提示到设置里安装。回复 Kiro 对话固定用 Kiro。
+- **设置 → 默认 AI**：一键动作、新建动作的判断、找可固化流程、每晚整合、主题卡片都用它；默认是本机第一个装了的（按 Kiro、灵基、Claude Code、Codex、ZCode 的顺序）。以前选过已移除的工具（默认 AI 或助手页签的切换），自动换成剩下能用的第一个。一个都没装时各处提示到设置里安装。回复 Kiro 对话固定用 Kiro。
 - **能不能用**：装了但没登录、模型不可用、账号停用的，设置里显示「已装，不可用」并写原因，可「重新检测」。检测在后台做、结果缓存 12 小时（`Health.swift`），弹窗只读结果。
 - **弹窗只显示能用的**：点小龙弹出的面板里（如「助手」页签的切换），只列本机已经装好、而且能用的 AI，不放安装、更新按钮；一个都没装时提示一句，并给「打开设置 → 外部工具」的入口。在设置里装好后，弹窗里马上出现。
 - **设置 → 外部工具**（客户端窗口的设置页，完整支持列表只在这里）：列出上面这些，显示是否已装、版本、位置；没装的「一键安装」，装了的「更新」，过程和输出显示在面板里，失败时给原因和可复制的手动命令。npm 包按本机 npm 自己的配置装（下载源、全局目录都不改），没有 npm 时只提示先装 Node。
-- 只读的问答各家用自己的只读方式（Kiro 工具名单、Claude `--allowedTools`、Codex `read-only` 沙盒、Gemini/Qwen `plan`、OpenCode `plan` 智能体、Cursor 不加 `--force`、ZCode `plan`）。
+- **Orca**：设置里显示是否装了、版本、位置（`/Applications/Orca.app/Contents/Resources/bin/orca`），没装只给官网链接；没装时 AI 待办页签顶上提示「本机没装 Orca」并给下载链接，回复 Orca 对话失败时写明没装。
+- 只读的问答各家用自己的只读方式（Kiro 工具名单、Claude `--allowedTools`、Codex `read-only` 沙盒、ZCode `plan`）。
 - 找命令统一走常见安装目录 + 登录 shell 的 PATH（`Runtimes.swift` 的 `ToolFinder`）。
 
 配套命令行：

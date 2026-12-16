@@ -93,6 +93,8 @@ extension TodoSource {
 struct TodoError: LocalizedError {
     var message: String
     var notRunning = false
+    /// 本机没装 Orca
+    var notInstalled = false
     var errorDescription: String? { message }
 }
 
@@ -116,7 +118,9 @@ enum CLI {
     }
 
     private static func runSync(_ exe: String, _ args: [String], timeout: TimeInterval) throws -> Data {
-        guard FileManager.default.isExecutableFile(atPath: exe) else { throw TodoError(message: "Orca 未运行", notRunning: true) }
+        guard FileManager.default.isExecutableFile(atPath: exe) else {
+            throw exe == OrcaApp.exe ? TodoError(message: OrcaApp.missing, notInstalled: true) : TodoError(message: "没找到命令 \(exe)")
+        }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = args
@@ -170,11 +174,22 @@ enum CLI {
     }
 }
 
+// MARK: - Orca 装在哪：用 Orca.app 里自带的 orca 命令（不另外装）
+
+enum OrcaApp {
+    static var app: String { AIRuntime.appsRoot + "/Orca.app" }
+    static var exe: String { app + "/Contents/Resources/bin/orca" }
+    static var installed: Bool { FileManager.default.isExecutableFile(atPath: exe) }
+    static var version: String? { NSDictionary(contentsOfFile: app + "/Contents/Info.plist")?["CFBundleShortVersionString"] as? String }
+    static let site = "https://onorca.dev"
+    static let missing = "本机没装 Orca（没找到 Orca.app 里的 orca 命令）：到 \(site) 下载安装"
+}
+
 // MARK: - 来源：Orca
 
 struct OrcaSource: TodoSource {
     let name = "Orca"
-    static let exe = "/Applications/Orca.app/Contents/Resources/bin/orca"
+    static var exe: String { OrcaApp.exe }
 
     func fetch() async throws -> TodoFetch {
         let bots = try CLI.result(try await CLI.run(Self.exe, ["bot", "list", "--json"]))["bots"] as? [[String: Any]] ?? []

@@ -152,7 +152,7 @@ enum OrcaLookup {
         }
         // bot 的聊天在文件夹工作区里，Orca 的命令行还不能直接打开：把 Orca 叫到前面，告诉主人去哪找
         await MainActor.run {
-            NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/Applications/Orca.app"), configuration: .init())
+            NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: OrcaApp.app), configuration: .init())
         }
         return ws.isEmpty ? "已切到 Orca，在左侧找「\(short(name, 16))」这个对话" : "已切到 Orca，在左侧「\(ws)」里找「\(short(name, 16))」这个对话"
     }

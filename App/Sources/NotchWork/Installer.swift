@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 
 // MARK: - 外部工具：列出、检测、一键安装/更新
+// 只列这六种：灵基、Kiro、Orca、Claude Code、Codex、ZCode（主人 2026-12 定的，别的要用时再加）。
 // 能用官方一行命令装的给按钮（npm 包、官方安装脚本）；装不了的（桌面应用）只给官网链接。
 // npm 包用本机 npm 自己的配置（源、全局目录都按本机 npm 设置走，代码里不写源地址）；找不到 npm 就提示先装 Node，不偷偷装。
 // 测试：NOTCH_INSTALL_PREFIX=临时目录 时 npm 一律装到那个目录（npm --prefix），不动本机全局。
@@ -29,18 +30,12 @@ struct ExtTool: Identifiable, Hashable, Sendable {
                 how: .npm("@lingee-ai/lingee-cli"), site: "https://www.npmjs.com/package/@lingee-ai/lingee-cli", runtime: .lingee),
         ExtTool(id: "kiro-cli", name: "Kiro CLI", cli: "kiro-cli", what: "Kiro AI；Kiro 对话的后台回复要用它",
                 how: .script("curl -fsSL https://cli.kiro.dev/install | bash"), site: "https://kiro.dev/docs/cli/", selfUpdate: ["update"], runtime: .kiro),
+        ExtTool(id: "orca", name: "Orca", cli: "orca", what: "AI 待办、回复 Orca 对话都靠它；用 Orca.app 里自带的 orca 命令",
+                how: .app(OrcaApp.site), site: OrcaApp.site),
         ExtTool(id: "claude", name: "Claude Code", cli: "claude", what: "Anthropic 的 AI 命令行（只用于后台问答）",
                 how: .script("curl -fsSL https://claude.ai/install.sh | bash"), site: "https://docs.anthropic.com/en/docs/claude-code/setup", selfUpdate: ["update"], runtime: .claude),
         ExtTool(id: "codex", name: "Codex", cli: "codex", what: "OpenAI 的 AI 命令行（只用于后台问答）",
                 how: .npm("@openai/codex"), site: "https://developers.openai.com/codex/cli", runtime: .codex),
-        ExtTool(id: "gemini", name: "Gemini CLI", cli: "gemini", what: "Google 的 AI 命令行（助手页签可切换）",
-                how: .npm("@google/gemini-cli"), site: "https://geminicli.com/docs/get-started/installation/", runtime: .gemini),
-        ExtTool(id: "opencode", name: "OpenCode", cli: "opencode", what: "开源 AI 命令行，可接多家模型（助手页签可切换）",
-                how: .script("curl -fsSL https://opencode.ai/install | bash"), site: "https://opencode.ai/docs/", selfUpdate: ["upgrade"], runtime: .opencode),
-        ExtTool(id: "qwen", name: "Qwen Code", cli: "qwen", what: "通义千问的 AI 命令行（助手页签可切换）",
-                how: .npm("@qwen-code/qwen-code"), site: "https://qwenlm.github.io/qwen-code-docs/", runtime: .qwen),
-        ExtTool(id: "cursor-agent", name: "Cursor CLI", cli: "cursor-agent", what: "Cursor 的 AI 命令行（助手页签可切换）",
-                how: .script("curl https://cursor.com/install -fsS | bash"), site: "https://cursor.com/docs/cli/installation", selfUpdate: ["update"], runtime: .cursor),
         ExtTool(id: "zcode", name: "ZCode", cli: "zcode", what: "智谱的桌面 AI 应用，桌宠用它自带的命令行（只用于后台问答）",
                 how: .app("https://zcode.z.ai/"), site: "https://zcode.z.ai/en/docs/install", runtime: .zcode),
     ]
@@ -68,6 +63,7 @@ enum Installer {
 
     /// 检测一个工具（会跑 --version，别在主线程调）
     static func status(_ t: ExtTool) -> ToolStatus {
+        if t.id == "orca" { return OrcaApp.installed ? ToolStatus(path: OrcaApp.exe, version: OrcaApp.version) : ToolStatus() }
         if let rt = t.runtime {
             guard let r = rt.resolve() else { return ToolStatus() }
             if rt == .zcode { return ToolStatus(path: r.shown, version: ZCodeRuntime.version) }

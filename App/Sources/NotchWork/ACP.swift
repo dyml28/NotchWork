@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - ACP 客户端：和 kiro-cli acp / lingee-cli acp / gemini --acp 等对话（JSON-RPC 2.0，一行一帧，走标准输入输出）
+// MARK: - ACP 客户端：和 kiro-cli acp / lingee-cli acp 对话（JSON-RPC 2.0，一行一帧，走标准输入输出）
 // 各底层走同一套代码，只有启动命令和「系统提示怎么给」不一样（见 AssistBackend）。
 // 实测（2026-12）：
 //   Kiro 3.10：跑任何 shell 命令前都会发 session/request_permission（带 rawInput.command），选项有 allow_once / allow_always / reject_once；
@@ -10,14 +10,14 @@ import Foundation
 //              session/new 收 systemPrompt：{"mode":"append","content":[{"type":"text","text":"…"}]}。
 
 /// 「助手」页签能切换的底层：只放原生支持 ACP 的运行环境（不支持的只用于一次性问答，不硬接适配层）。
-/// Kiro、灵基实测过；Gemini、OpenCode、Qwen、Cursor 照官方文档接（2026-12），授权请求按 ACP 标准格式处理。
+/// 现在只有 Kiro、灵基（都实测过），授权请求按 ACP 标准格式处理。
 enum AssistBackend: String, CaseIterable, Codable, Sendable {
-    case kiro, lingee, gemini, opencode, qwen, cursor
+    case kiro, lingee
     var runtime: AIRuntime { AIRuntime(rawValue: rawValue)! }
     var label: String { runtime.label }
     /// 页签上的短名字
     var shortLabel: String {
-        switch self { case .kiro: "Kiro"; case .lingee: "灵基"; case .gemini: "Gemini"; case .opencode: "OpenCode"; case .qwen: "Qwen"; case .cursor: "Cursor" }
+        switch self { case .kiro: "Kiro"; case .lingee: "灵基" }
     }
     var installed: Bool { runtime.installed }
 

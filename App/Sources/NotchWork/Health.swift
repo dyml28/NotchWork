@@ -3,8 +3,8 @@ import Foundation
 // MARK: - AI 能不能用（装了不等于能用：没登录、模型不可用、账号停用）
 // 检测在后台做，一次一个，结果存在本机设置里（12 小时内有效，换了安装位置就作废）。
 // 弹窗只读缓存，不在打开时检测，所以不会拖慢。
-// 检测方式尽量轻：有「登录状态」命令的就用它（Kiro、灵基、Claude、Codex、Cursor），
-// OpenCode 看配置里的模型在不在可用模型里，没有轻量办法的（Gemini、Qwen、ZCode、灵基客户端自带的）只读地问一句「只回复 OK」。
+// 检测方式尽量轻：有「登录状态」命令的就用它（Kiro、灵基、Claude、Codex），
+// 没有轻量办法的（ZCode、灵基客户端自带的）只读地问一句「只回复 OK」。
 
 struct AIHealth: Codable, Equatable, Sendable {
     enum State: String, Codable, Sendable { case ok, unusable, unknown }
@@ -59,10 +59,6 @@ enum HealthCheck {
             else { h = judge(rt, o) }
         case (.codex, _):
             h = await status(r.exe, ["login", "status"], rt)
-        case (.cursor, _):
-            h = await status(r.exe, ["status"], rt)
-        case (.opencode, _):
-            h = await opencode(r.exe)
         default:
             h = await ask(rt)
         }
@@ -91,25 +87,6 @@ enum HealthCheck {
             return AIHealth(state: .unusable, reason: "检测没通过（退出码 \(o.code)）" + (why.isEmpty ? "" : "：" + why))
         }
         return AIHealth(state: .ok)
-    }
-
-    /// OpenCode：配置里指定的模型要在可用模型列表里
-    static func opencode(_ exe: String) async -> AIHealth {
-        let env = ActionProc.env(forExe: exe), dir = NSTemporaryDirectory()
-        let c = await ActionProc.run(exe, ["debug", "config"], cwd: dir, env: env, timeout: 30)
-        let cfg = try? JSONSerialization.jsonObject(with: c.out) as? [String: Any]
-        guard let model = cfg?["model"] as? String, !model.isEmpty else {
-            return c.code == 0 ? AIHealth(state: .ok) : judge(.opencode, c)
-        }
-        let m = await ActionProc.run(exe, ["models"], cwd: dir, env: env, timeout: 40)
-        if m.timedOut { return AIHealth(state: .unknown, reason: "检测超时") }
-        return opencodeVerdict(model: model, models: String(decoding: m.out, as: UTF8.self))
-    }
-
-    static func opencodeVerdict(model: String, models: String) -> AIHealth {
-        let list = Set(AI.clean(models).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) })
-        if list.contains(model) { return AIHealth(state: .ok) }
-        return AIHealth(state: .unusable, reason: "配置的模型 \(model) 不可用：运行 opencode models 看能用哪些，改 opencode 配置里的 model，或 opencode auth login 登录对应服务")
     }
 
     /// 没有轻量办法的：只读地问一句

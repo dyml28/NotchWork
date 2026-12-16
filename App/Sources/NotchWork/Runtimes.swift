@@ -22,7 +22,7 @@ enum ToolFinder {
     static var commonDirs: [String] {
         let h = NSHomeDirectory()
         var d = ["\(h)/.local/bin", "\(h)/.hermes/node/bin", "/opt/homebrew/bin", "/usr/local/bin",
-                 "\(h)/.opencode/bin", "\(h)/.npm-global/bin", "\(h)/.bun/bin", "\(h)/.volta/bin", "\(h)/bin"]
+                 "\(h)/.npm-global/bin", "\(h)/.bun/bin", "\(h)/.volta/bin", "\(h)/bin"]
         // nvm：版本号大的在前
         let nvm = "\(h)/.nvm/versions/node"
         let vs = ((try? FileManager.default.contentsOfDirectory(atPath: nvm)) ?? []).filter { $0.hasPrefix("v") }
@@ -147,13 +147,12 @@ enum ToolFinder {
 }
 
 // MARK: - AI 运行环境
-// 每种 AI 命令行都能做「一次性问答」（后台跑、不交互、拿回一段文字）；
-// 原生支持 ACP 的（Kiro、灵基、Gemini、OpenCode、Qwen、Cursor）还能接进「助手」页签。
-// 参数依据（2026-12 核对）：kiro-cli 3.10、lingee-cli 0.2.5、claude 2.1、gemini 0.35、opencode 1.14 看本机 --help 并实跑；
-// codex、qwen、cursor-agent 本机没装，照官方文档写。
+// 只支持这五种 AI：Kiro、灵基、Claude Code、Codex、ZCode（主人 2026-12 定的，别的要用时再加）。
+// 每种都能做「一次性问答」（后台跑、不交互、拿回一段文字）；原生支持 ACP 的（Kiro、灵基）还能接进「助手」页签。
+// 参数依据（2026-12 核对）：kiro-cli 3.10、lingee-cli 0.2.5、claude 2.1 看本机 --help 并实跑；codex 本机没装，照官方文档写。
 
 enum AIRuntime: String, CaseIterable, Codable, Identifiable, Sendable {
-    case kiro, lingee, claude, codex, gemini, opencode, qwen, cursor, zcode
+    case kiro, lingee, claude, codex, zcode
     var id: String { rawValue }
 
     var label: String {
@@ -162,10 +161,6 @@ enum AIRuntime: String, CaseIterable, Codable, Identifiable, Sendable {
         case .lingee: "灵基"
         case .claude: "Claude Code"
         case .codex: "Codex"
-        case .gemini: "Gemini CLI"
-        case .opencode: "OpenCode"
-        case .qwen: "Qwen Code"
-        case .cursor: "Cursor CLI"
         case .zcode: "ZCode"
         }
     }
@@ -175,7 +170,6 @@ enum AIRuntime: String, CaseIterable, Codable, Identifiable, Sendable {
         switch self {
         case .kiro: "kiro-cli"
         case .lingee: "lingee-cli"
-        case .cursor: "cursor-agent"
         case .zcode: "zcode"
         default: rawValue
         }
@@ -188,10 +182,6 @@ enum AIRuntime: String, CaseIterable, Codable, Identifiable, Sendable {
         case .lingee: "lingee-cli login"
         case .claude: "claude（进去后输入 /login）"
         case .codex: "codex login"
-        case .gemini: "gemini（第一次会让你选登录方式）"
-        case .opencode: "opencode auth login"
-        case .qwen: "qwen（第一次会让你登录）"
-        case .cursor: "cursor-agent login"
         case .zcode: "打开 ZCode.app 登录"
         }
     }
@@ -201,8 +191,6 @@ enum AIRuntime: String, CaseIterable, Codable, Identifiable, Sendable {
         switch self {
         case .kiro: ["acp"]
         case .lingee: ["acp", "--hide-thinking"]
-        case .gemini, .qwen: ["--acp"]
-        case .opencode, .cursor: ["acp"]
         case .claude, .codex, .zcode: nil
         }
     }
@@ -237,11 +225,6 @@ enum AIRuntime: String, CaseIterable, Codable, Identifiable, Sendable {
             if let b = Self.lingeeAppBins.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
                 return Resolved(exe: b, shown: b, fallback: true)
             }
-            return nil
-        case .cursor:
-            if let p = ToolFinder.find("cursor-agent") { return Resolved(exe: p, shown: p) }
-            // 新版装出来的命令叫 agent：只认确实是 Cursor 的那个
-            if let p = ToolFinder.find("agent"), ToolFinder.realPath(p).lowercased().contains("cursor") { return Resolved(exe: p, shown: p) }
             return nil
         case .zcode:
             let entry = Self.zcodeApp + "/Contents/Resources/glm/zcode.cjs"
@@ -301,14 +284,6 @@ enum AIRuntime: String, CaseIterable, Codable, Identifiable, Sendable {
             return ["-p", "--output-format", "text", "--allowedTools", Self.claudeTools(tools).joined(separator: ","), "--", prompt]
         case .codex:
             return ["exec", "--skip-git-repo-check", "--color", "never", "--sandbox", ro ? "read-only" : "danger-full-access", "--", prompt]
-        case .gemini, .qwen:
-            // plan = 只读模式；yolo = 全部自动同意
-            return ["--prompt", prompt, "--output-format", "text", "--approval-mode", ro ? "plan" : "yolo"]
-        case .opencode:
-            return ["run"] + (ro ? ["--agent", "plan"] : ["--dangerously-skip-permissions"]) + ["--", prompt]
-        case .cursor:
-            // 不加 --force 时只提出改动、不真改
-            return ["-p", "--output-format", "text"] + (ro ? [] : ["--force"]) + [prompt]
         case .zcode:
             return ["-p", prompt, "--mode", ro ? "plan" : "yolo"]
         }
@@ -342,7 +317,12 @@ enum AIPrefs {
     static let key = "defaultAI"
     /// 主人在设置里选的；nil = 自动（本机第一个装了的）
     static var chosen: AIRuntime? {
-        get { AIRuntime(rawValue: UserDefaults.standard.string(forKey: key) ?? "") }
+        get {
+            let raw = UserDefaults.standard.string(forKey: key) ?? ""
+            // 以前选过、现在已经不支持的（Gemini、OpenCode 这类）：清掉，回到自动
+            guard let r = AIRuntime(rawValue: raw) else { if !raw.isEmpty { UserDefaults.standard.removeObject(forKey: key) }; return nil }
+            return r
+        }
         set { UserDefaults.standard.set(newValue?.rawValue ?? "", forKey: key) }
     }
     /// 现在用哪个：测试可用 NOTCH_AI 指定；选了的装着就用它，否则用本机第一个装了的
@@ -352,7 +332,7 @@ enum AIPrefs {
         let inst = AIRuntime.allCases.filter { $0.installed }
         return inst.first { !HealthCache.unusable($0) } ?? inst.first
     }
-    static let noneMsg = "本机还没装能用的 AI 命令行：到「设置 → 外部工具」装一个（Kiro、Claude Code、Gemini CLI 等都可以）"
+    static let noneMsg = "本机还没装能用的 AI 命令行：到「设置 → 外部工具」装一个（Kiro、灵基、Claude Code、Codex、ZCode 都可以）"
 }
 
 // MARK: - 一次性问答

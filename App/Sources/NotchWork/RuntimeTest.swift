@@ -78,10 +78,10 @@ enum RuntimeTest {
 
         print("[runtime] 统一查找")
         fake(bin, "claude", "echo '2.1.211 (Claude Code)'")
-        fake(bin, "gemini")
+        fake(bin, "codex")
         ToolFinder.clearCache()
         check("在查找目录里找到 claude", ToolFinder.find("claude") == bin + "/claude", ToolFinder.find("claude") ?? "nil")
-        check("没有的命令返回空", ToolFinder.find("codex") == nil)
+        check("没有的命令返回空", ToolFinder.find("gemini") == nil)
         check("版本号从输出里挑出来", ToolFinder.version(bin + "/claude") == "2.1.211", ToolFinder.version(bin + "/claude") ?? "nil")
         check("版本号：带前缀的也能挑", ToolFinder.pickVersion("kiro-cli 3.10.2\n") == "3.10.2")
         let pv = ToolFinder.pathValue(first: ["/x/first"], base: "/usr/bin")
@@ -98,17 +98,22 @@ enum RuntimeTest {
 
         print("[runtime] 默认 AI 怎么选")
         check("自动：本机第一个装了的（按 Kiro、灵基、Claude…的顺序）", AIPrefs.current() == .claude, "\(String(describing: AIPrefs.current()))")
-        AIPrefs.chosen = .gemini
-        check("选了装着的就用它", AIPrefs.current() == .gemini)
         AIPrefs.chosen = .codex
+        check("选了装着的就用它", AIPrefs.current() == .codex)
+        AIPrefs.chosen = .zcode
         check("选了没装的，暂用第一个装了的", AIPrefs.current() == .claude)
+        UserDefaults.standard.set("gemini", forKey: AIPrefs.key)
+        check("以前选过已删掉的 Gemini：自动换成第一个装了的，并清掉旧设置",
+              AIPrefs.chosen == nil && AIPrefs.current() == .claude && UserDefaults.standard.string(forKey: AIPrefs.key) == nil)
         AIPrefs.chosen = nil
+        check("只支持五种 AI：Kiro、灵基、Claude Code、Codex、ZCode", AIRuntime.allCases == [.kiro, .lingee, .claude, .codex, .zcode])
+        check("已删掉的认不出来", ["gemini", "opencode", "qwen", "cursor"].allSatisfy { AIRuntime(rawValue: $0) == nil && AssistBackend(rawValue: $0) == nil })
         fake(bin, "kiro-cli"); ToolFinder.clearCache()
         check("装了 Kiro 就排第一", AIPrefs.current() == .kiro)
 
         print("[runtime] 助手页签能切哪些")
-        check("装了 Kiro、Gemini：可切 Kiro、Gemini（Claude 不支持 ACP 不在里面）", AssistBackend.available == [.kiro, .gemini], "\(AssistBackend.available)")
-        check("Gemini 用 --acp 启动", AssistBackend.gemini.command?.args == ["--acp"])
+        check("助手只能切 Kiro、灵基", AssistBackend.allCases == [.kiro, .lingee])
+        check("装了 Kiro、Claude、Codex：只能切 Kiro（Claude、Codex 不支持 ACP）", AssistBackend.available == [.kiro], "\(AssistBackend.available)")
         check("Kiro 用 acp 启动", AssistBackend.kiro.command?.args == ["acp"])
         check("没装 lingee-cli 也没有灵基客户端：灵基不可用", AssistBackend.lingee.command == nil)
         let lb = apps + "/金蝶灵基.app/Contents/Resources/bin"
@@ -118,34 +123,30 @@ enum RuntimeTest {
         fake(bin, "lingee-cli"); ToolFinder.clearCache()
         let lc2 = AssistBackend.lingee.command
         check("有 lingee-cli 时优先用它（acp --hide-thinking）", lc2?.exe == bin + "/lingee-cli" && lc2?.fallback == false && lc2?.args == ["acp", "--hide-thinking"])
-        check("Cursor：叫 agent 但不是 Cursor 的不认", { fake(bin, "agent"); ToolFinder.clearCache(); return !AIRuntime.cursor.installed }())
         check("ZCode：没有 ZCode.app 时不可用", !AIRuntime.zcode.installed)
 
         print("[runtime] 能不能用")
         HealthCache.memoryOnly = true; HealthCache.clear()
-        let gpath = AIRuntime.gemini.resolve()?.shown ?? ""
-        check("没检测过的先算能用（弹窗里照常列）", AssistBackend.available.contains(.gemini))
-        HealthCache.set(.gemini, AIHealth(state: .unusable, reason: "没登录", path: gpath))
-        check("检测出不可用的不进弹窗列表", !AssistBackend.available.contains(.gemini) && AssistBackend.available.contains(.kiro), "\(AssistBackend.available)")
+        let gpath = AIRuntime.lingee.resolve()?.shown ?? ""
+        check("没检测过的先算能用（弹窗里照常列）", AssistBackend.available.contains(.lingee))
+        HealthCache.set(.lingee, AIHealth(state: .unusable, reason: "没登录", path: gpath))
+        check("检测出不可用的不进弹窗列表", !AssistBackend.available.contains(.lingee) && AssistBackend.available.contains(.kiro), "\(AssistBackend.available)")
         HealthCache.set(.kiro, AIHealth(state: .unusable, reason: "没登录", path: AIRuntime.kiro.resolve()?.shown ?? ""))
-        check("自动默认 AI 跳过不可用的（Kiro 不可用 → 灵基）", AIPrefs.current() == .lingee, "\(String(describing: AIPrefs.current()))")
+        check("自动默认 AI 跳过不可用的（Kiro、灵基不可用 → Claude）", AIPrefs.current() == .claude, "\(String(describing: AIPrefs.current()))")
         HealthCache.set(.kiro, AIHealth(state: .unusable, reason: "x", at: Date().addingTimeInterval(-13 * 3600), path: AIRuntime.kiro.resolve()?.shown ?? ""))
         check("超过 12 小时的结果作废，重新算能用", HealthCache.get(.kiro) == nil && AssistBackend.available.contains(.kiro))
-        HealthCache.set(.gemini, AIHealth(state: .unusable, reason: "x", path: "/别的位置/gemini"))
-        check("换了安装位置结果作废", HealthCache.get(.gemini) == nil)
-        HealthCache.set(.gemini, AIHealth(state: .unknown, reason: "检测超时", path: gpath))
-        check("检测超时不算不可用", !HealthCache.unusable(.gemini))
+        HealthCache.set(.lingee, AIHealth(state: .unusable, reason: "x", path: "/别的位置/lingee-cli"))
+        check("换了安装位置结果作废", HealthCache.get(.lingee) == nil)
+        HealthCache.set(.lingee, AIHealth(state: .unknown, reason: "检测超时", path: gpath))
+        check("检测超时不算不可用", !HealthCache.unusable(.lingee))
         HealthCache.clear()
         check("登录状态命令：没登录", HealthCheck.judge(.kiro, out("Not logged in. Run kiro-cli login", code: 1)).reason.contains("kiro-cli login"))
         check("登录状态命令：正常", HealthCheck.judge(.kiro, out("Logged in with Builder ID")).state == .ok)
         check("登录状态命令：别的错误写出退出码", HealthCheck.judge(.lingee, out("", err: "Error: service unreachable", code: 2)).reason.contains("退出码 2"))
-        check("登录状态命令：超时算不确定", HealthCheck.judge(.cursor, ActionProc.Out(code: 15, out: Data(), err: Data(), timedOut: true, cancelled: false)).state == .unknown)
-        let ocBad = HealthCheck.opencodeVerdict(model: "zhipuai-coding-plan/glm-4.7", models: "opencode/a\nzhipuai-coding-plan/glm-5.4\n")
-        check("OpenCode 配置的模型不在可用列表：不可用并写明模型", ocBad.state == .unusable && ocBad.reason.contains("glm-4.7"))
-        check("OpenCode 模型在列表里：能用", HealthCheck.opencodeVerdict(model: "opencode/a", models: "opencode/a\n").state == .ok)
-        check("问一句：没登录算不可用", HealthCheck.fromAnswer(AIRunner.interpret(.gemini, out("Opening authentication page in your browser."))).state == .unusable)
-        check("账号停用说人话", HealthCheck.fromAnswer(AIOut(runtime: .gemini, error: "Gemini CLI 没跑成功（退出码 1）：Error: This client is no longer supported for Gemini Code Assist")).reason.hasPrefix("账号不能用了"))
-        check("问一句：答出来算能用", HealthCheck.fromAnswer(AIRunner.interpret(.qwen, out("OK"))).state == .ok)
+        check("登录状态命令：超时算不确定", HealthCheck.judge(.codex, ActionProc.Out(code: 15, out: Data(), err: Data(), timedOut: true, cancelled: false)).state == .unknown)
+        check("问一句：没登录算不可用", HealthCheck.fromAnswer(AIRunner.interpret(.zcode, out("Opening authentication page in your browser."))).state == .unusable)
+        check("账号停用说人话", HealthCheck.fromAnswer(AIOut(runtime: .zcode, error: "ZCode 没跑成功（退出码 1）：Error: This client is no longer supported")).reason.hasPrefix("账号不能用了"))
+        check("问一句：答出来算能用", HealthCheck.fromAnswer(AIRunner.interpret(.zcode, out("OK"))).state == .ok)
 
         print("[runtime] 一次性问答的参数")
         let ro = ["fs_read", "grep", "glob"], rw = ["fs_read", "fs_write", "execute_bash"]
@@ -159,21 +160,14 @@ enum RuntimeTest {
         check("Claude 要写：放开 Edit/Write/Bash", a(.claude, rw)[4] == "Read,Edit,Write,Bash", a(.claude, rw)[4])
         check("Codex 只读：read-only 沙盒", a(.codex, ro).contains("read-only") && a(.codex, ro).first == "exec" && a(.codex, ro).contains("--skip-git-repo-check"))
         check("Codex 要写：danger-full-access", a(.codex, rw).contains("danger-full-access"))
-        check("Gemini 只读：plan 模式", a(.gemini, ro) == ["--prompt", q, "--output-format", "text", "--approval-mode", "plan"])
-        check("Gemini 要写：yolo", a(.gemini, rw).last == "yolo")
-        check("Qwen 和 Gemini 同一套", a(.qwen, ro) == a(.gemini, ro))
-        check("OpenCode 只读：plan 智能体", a(.opencode, ro) == ["run", "--agent", "plan", "--", q])
-        check("OpenCode 要写：跳过授权", a(.opencode, rw).contains("--dangerously-skip-permissions"))
-        check("Cursor 只读：不加 --force", a(.cursor, ro) == ["-p", "--output-format", "text", q])
-        check("Cursor 要写：加 --force", a(.cursor, rw).contains("--force"))
         check("ZCode 只读：plan，要写：yolo", a(.zcode, ro).suffix(2) == ["--mode", "plan"] && a(.zcode, rw).last == "yolo")
         check("查网页也算只读", AIRuntime.isReadOnly(["fs_read", "web_fetch", "web_search"]) && !AIRuntime.isReadOnly(["fs_read", "execute_bash"]))
 
         print("[runtime] 输出怎么判断")
-        let g = AIRunner.interpret(.gemini, out("Opening authentication page in your browser. Do you want to continue? [Y/n]: "))
-        check("Gemini 没登录（退出码 0）也认出来", g.error?.contains("还没登录") == true && g.error?.contains("gemini") == true, g.error ?? "nil")
-        let oc = AIRunner.interpret(.opencode, out("", err: "> plan · x\n      at runLoop (/x.js:1)\nError: Model not found: x/y."))
-        check("OpenCode 没回答：错误里挑出 Error 那行", oc.problem?.contains("Model not found") == true, oc.problem ?? "nil")
+        let g = AIRunner.interpret(.codex, out("Not logged in. Please run `codex login` first."))
+        check("Codex 没登录（退出码 0）也认出来", g.error?.contains("还没登录") == true && g.error?.contains("codex login") == true, g.error ?? "nil")
+        let oc = AIRunner.interpret(.zcode, out("", err: "> plan · x\n      at runLoop (/x.js:1)\nError: Model not found: x/y."))
+        check("ZCode 没回答：错误里挑出 Error 那行", oc.problem?.contains("Model not found") == true, oc.problem ?? "nil")
         let bad = AIRunner.interpret(.lingee, out("半截", err: "boom", code: 6))
         check("退出码不为 0 算没跑成功", bad.error?.contains("退出码 6") == true)
         let okc = AIRunner.interpret(.claude, out("hello\n"))
@@ -193,7 +187,18 @@ enum RuntimeTest {
 
         print("[runtime] 安装命令")
         let tools = Dictionary(uniqueKeysWithValues: ExtTool.all.map { ($0.id, $0) })
-        check("至少列出 lingee-cli、kiro-cli 和各运行环境", ["lingee-cli", "kiro-cli", "claude", "codex", "gemini", "opencode", "qwen", "cursor-agent", "zcode"].allSatisfy { tools[$0] != nil })
+        check("外部工具只列六种：灵基、Kiro、Orca、Claude Code、Codex、ZCode", ExtTool.all.map(\.id) == ["lingee-cli", "kiro-cli", "orca", "claude", "codex", "zcode"], ExtTool.all.map(\.id).joined(separator: ","))
+        check("Orca：没有 Orca.app 时算没装", !Installer.status(tools["orca"]!).installed && !OrcaApp.installed)
+        if case .failure(let e) = Installer.plan(tools["orca"]!, update: false, current: ToolStatus()) {
+            check("Orca 不给一键安装，给官网", e.msg.contains(OrcaApp.site))
+        } else { check("Orca 不给一键安装，给官网", false) }
+        check("Orca 没装的提示写明去哪下载", OrcaApp.missing.contains("没装 Orca") && OrcaApp.missing.contains(OrcaApp.site))
+        let ob = apps + "/Orca.app/Contents/Resources/bin"
+        fake(ob, "orca")
+        try? NSDictionary(dictionary: ["CFBundleShortVersionString": "1.4.310"]).write(to: URL(fileURLWithPath: apps + "/Orca.app/Contents/Info.plist"))
+        let os = Installer.status(tools["orca"]!)
+        check("Orca：用 Orca.app 里自带的 orca，版本取自应用", os.path == ob + "/orca" && os.version == "1.4.310", "\(os)")
+        check("AI 待办、回复对话用的就是这个 orca", OrcaSource.exe == ob + "/orca")
         fake(bin, "npm")
         ToolFinder.clearCache()
         if case .success(let p) = Installer.plan(tools["lingee-cli"]!, update: false, current: ToolStatus()) {
@@ -350,12 +355,12 @@ enum RuntimeTest {
         print("[runtime] 一个都没装")
         check("弹窗可切换的列表为空", AssistBackend.available.isEmpty)
         await shotPopup(snapDir, "popup-none.png")
-        print("[runtime] 在设置里装好了 OpenCode 和 Claude Code（Claude 不支持助手）")
-        fake(bin, "opencode"); fake(bin, "claude")
+        print("[runtime] 在设置里装好了灵基和 Claude Code（Claude 不支持助手）")
+        fake(bin, "lingee-cli"); fake(bin, "claude")
         ToolFinder.clearCache(); ToolsStore.shared.tick += 1   // 和设置里装完时一样
-        check("弹窗列表马上出现装好的 OpenCode，不出现不支持助手的 Claude、没装的 Kiro", AssistBackend.available == [.opencode], "\(AssistBackend.available)")
+        check("弹窗列表马上出现装好的灵基，不出现不支持助手的 Claude、没装的 Kiro", AssistBackend.available == [.lingee], "\(AssistBackend.available)")
         await shotPopup(snapDir, "popup-after.png")
-        check("原来选着的 Kiro 没装：自动换成装好的 OpenCode", a.backend == .opencode, a.backend.rawValue)
+        check("原来选着的 Kiro 没装：自动换成装好的灵基", a.backend == .lingee, a.backend.rawValue)
         AIRuntime.appsRoot = "/Applications"
         ToolFinder.setTestDirs([])
     }
@@ -374,7 +379,7 @@ enum RuntimeTest {
         _ = await Hub.wait(180) { s.healthChecking.isEmpty }
         s.jobs["codex"] = InstallJob(phase: .running, command: "npm install -g @openai/codex@latest --no-fund --no-audit",
                                      output: "npm http fetch GET 200 https://registry.example/@openai%2fcodex 312ms\nadded 1 package in 3s\n")
-        s.jobs["qwen"] = InstallJob(phase: .failed, command: "npm install -g @qwen-code/qwen-code@latest",
+        s.jobs["lingee-cli"] = InstallJob(phase: .failed, command: "npm install -g @lingee-ai/lingee-cli@latest",
                                     output: "npm error code EACCES\nnpm error syscall mkdir\n",
                                     error: ToolsStore.reason(243, false, "EACCES", installedButMissing: false))
         let view = Form { DefaultAISection(); ExternalToolsSection() }.formStyle(.grouped).frame(width: 760, height: 1500)
