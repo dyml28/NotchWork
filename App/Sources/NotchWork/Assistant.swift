@@ -509,10 +509,31 @@ final class AssistantStore: ObservableObject {
     /// 在页签里照常显示，主人的话上标着从哪来的
     /// thread：这句属于哪个对话（同一个对话接着同一个总管会话聊）；background：引用了桌宠没处理过的旧消息时，被引用的内容摘要
     /// onLong：总管判断这件事要转交 bot、得等一会儿时叫一次（简单的、马上有结果的不叫）
+    /// judge：没引用、又说不准是不是接着聊时，桌宠先把这句放进最近那个对话，请总管顺带判断（给出的说明）；
+    /// 总管判断是新问题 / 接着前一个对话时，这一轮的记录改挂到 retag 给的对话下，topic 返回 new / prev
     func runExternal(_ text: String, source: String, thread: String? = nil, background: String? = nil, files: String? = nil,
-                     onLong: (@MainActor () -> Void)? = nil) async -> (ok: Bool, text: String) {
+                     judge: String? = nil, retag: ((String) -> String?)? = nil,
+                     onLong: (@MainActor () -> Void)? = nil) async -> (ok: Bool, text: String, topic: String?) {
+        let r = await runExternalInner(text, source: source, thread: thread, background: background, files: files, judge: judge, onLong: onLong)
+        guard judge != nil, let th = thread, let tp = externalTopic, let to = retag?(tp), to != th, let i = idx(r.uid) else { return (r.ok, r.text, judge == nil ? nil : externalTopic) }
+        for k in i..<messages.count where messages[k].thread == th { messages[k].thread = to }
+        messages[i].followUp = tp == "new" ? nil : true
+        saveNow()
+        return (r.ok, r.text, tp)
+    }
+    /// 总管这一轮顺带给出的接话判断：new = 新问题，prev = 接着前一个对话，nil = 接着这个对话
+    private(set) var externalTopic: String? = nil
+    static func topic(_ text: String) -> String? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return (false, "是空的") }
+        guard let a = t.firstIndex(of: "{"), let z = t.lastIndex(of: "}"), a < z,
+              let j = try? JSONSerialization.jsonObject(with: Data(t[a...z].utf8)) as? [String: Any] else { return nil }
+        let v = ((j["topic"] as? String) ?? "").lowercased()
+        return ["new", "prev"].contains(v) ? v : nil
+    }
+    private func runExternalInner(_ text: String, source: String, thread: String?, background: String?, files: String?, judge: String?,
+                                  onLong: (@MainActor () -> Void)?) async -> (ok: Bool, text: String, uid: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return (false, "是空的", "") }
         while busy { try? await Task.sleep(nanoseconds: 500_000_000) }
         let follow = thread.map { th in messages.contains { $0.thread == th } } ?? false
         let uid = append(AsstMsg(role: .user, text: t, backend: backend.rawValue, source: source, thread: thread, followUp: follow ? true : nil))
@@ -524,17 +545,19 @@ final class AssistantStore: ObservableObject {
         }
         // 云之家发来的附件：桌宠已经下载、读出内容（读不了的写明原因）
         if let f = files, !f.isEmpty { note += f }
+        if let j = judge { note += j }
+        externalTopic = nil
         externalLong = onLong
         await turn(t, note: note, thread: thread)
         externalLong = nil
         curThread = nil
         busy = false; phase = ""
         saveNow()
-        guard let i = idx(uid) else { return (false, "没找到这一轮的记录") }
+        guard let i = idx(uid) else { return (false, "没找到这一轮的记录", uid) }
         let after = messages[(i + 1)...]
-        if let b = after.last(where: { $0.role == .boss && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { return (true, b.text) }
-        if let e = after.last(where: { $0.role == .error }) { return (false, e.text) }
-        return (false, "\(bossName)没有回答")
+        if let b = after.last(where: { $0.role == .boss && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { return (true, b.text, uid) }
+        if let e = after.last(where: { $0.role == .error }) { return (false, e.text, uid) }
+        return (false, "\(bossName)没有回答", uid)
     }
 
     /// 云之家来的话：回答会原样发回去；要不要先回「收到，处理中」由总管在 JSON 里判断（quick）
@@ -553,6 +576,7 @@ final class AssistantStore: ObservableObject {
 
     /// 总管给出判断后：要转交、又不是马上有结果的，告诉外部入口先回一句「处理中」
     private func noteIntent(_ plan: Plan, raw: String) {
+        if externalTopic == nil { externalTopic = Self.topic(raw) }
         guard let f = externalLong else { return }
         externalLong = nil
         if case .tasks = plan, !Self.isQuick(raw) { f() }

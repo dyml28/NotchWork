@@ -26,8 +26,14 @@ import PDFKit
 //   · 文字类直接读出内容，PDF、Word 用系统读出文字，图片让本机 AI 看图转述，交给总管时连同本机位置一起说明。
 //     下载失败、太大（超过 30 MB 不下）、读不了的，在用到它的那次回复末尾说一句原因；主人刚发附件时不回。
 //   · 附件存在数据目录的 yzj-files/<消息编号>/ 下，保留原名；日志只记下载用时、大小和结果，不记文件名和内容。
-// - 多轮对话按引用回复分：主人引用回复某条（自己以前的指令，或桌宠发回的「收到」、结果），就接着那条所属的总管对话聊；
-//   不是引用回复的一律开新对话。引用的是桌宠没处理过的旧消息，也开新对话，把被引用内容的摘要带上作背景。
+// - 多轮对话按上下文分（contextOf，文字和附件共用一套）：
+//   · 引用回复了记得的消息（自己以前的指令，或桌宠发回的「收到」、结果）：一定接着那条所属的总管对话聊。
+//     引用的是桌宠没处理过的旧消息：开新对话，把被引用内容的摘要带上作背景。
+//   · 没引用、30 分钟内没聊过：开新对话（不调 AI）。
+//   · 没引用、最近聊过：先用规则——明说换话题（「新的事」「换个话题」、打招呼）算新问题；桌宠上一条回复在问主人或要东西，算回答它；
+//     开头像追问、补充（「那…」「改成…」「第二点…」「刚才…」）算接着聊。规则判断不了时，不单独调 AI：先放进最近那个对话交给总管，
+//     请总管在它本来就要做的意图判断里顺带说一句是不是新问题 / 是不是接着前一个对话（topic），总管说是新的，这一轮改挂到新对话下；拿不准就接着最近那个。
+//   · 单独发来的附件用同一套：上一条回复在要文件、主人刚说要发，算接着；30 分钟内没聊过，存成待用附件；其余才问一次本机 AI（接着哪个对话或不是）。
 //   每条消息属于哪个对话记在 threads 里（按 replyMsgId 找，找不到再按 replyRootMsgId 找）；桌宠发回的都引用主人那条指令。
 // - 限流（10000429 / rate_limit / 请求过于频繁）：先等 15 秒，再限流等 30 秒，再往后每次 60 秒；一成功就恢复每 5 秒。
 //   同一个云之家账号 FRIDAY 也在用，它一阵阵地发很多请求，限流多半是它那阵引起的，所以第一次只短等一下。读失败不推进游标，不漏消息。
@@ -116,6 +122,22 @@ final class YzjSelfChat: ObservableObject {
         /// 主人上一条文字、桌宠上一条结果（判断附件是不是接着聊用）
         var lastAsk: Turn? = nil
         var lastReply: Turn? = nil
+        /// 最近几轮一问一答（判断是不是接着聊用，最近 20 轮）
+        var rounds: [Round]? = nil
+    }
+
+    /// 一轮一问一答：属于哪个对话、什么时候、主人说了什么、桌宠回了什么
+    struct Round: Codable, Equatable {
+        var thread: String; var at: Date; var ask: String; var reply: String
+    }
+
+    /// 接话判断的结果：接着哪个对话（nil = 新问题 / 附件先存着），依据，以及要不要请总管顺带判断
+    struct Context: Equatable {
+        var thread: String?
+        var basis: String
+        /// 规则判断不了：先放进 thread 这个对话，请总管判断；prev 是前一个对话
+        var askBoss = false
+        var prev: String? = nil
     }
 
     /// 一个附件
@@ -158,13 +180,17 @@ final class YzjSelfChat: ObservableObject {
         var files: [Attach]
         /// 附件是之前单独发来、这次自动带上的
         var stashed = false
+        /// 请总管顺带判断是不是新问题时的说明，和前一个对话
+        var judge: String? = nil
+        var prev: String? = nil
     }
 
     /// 附件的几个时限
     static let pendingTTL: TimeInterval = 3 * 3600
     static let askWindow: TimeInterval = 30 * 60
     static let announceWindow: TimeInterval = 3 * 60
-    static let talkWindow: TimeInterval = 10 * 60
+    /// 这么久之内聊过才算「最近聊过」
+    static let talkWindow: TimeInterval = 30 * 60
     static let maxDownload = 30 * 1024 * 1024
     static let maxInline = 20000
     /// 前后这么多秒内连着发的文字和附件算同一件事
@@ -202,17 +228,21 @@ final class YzjSelfChat: ObservableObject {
     /// 交给总管（测试时换成假的）：返回做没做成和要发回去的话
     /// thread：这句属于哪个对话；background：引用了桌宠没处理过的旧消息时，被引用的摘要；
     /// long：总管判断要转交、得等一会儿时叫一下（桌宠先回「收到，处理中」）
-    var handler: (_ text: String, _ thread: String, _ background: String?, _ files: String?, _ long: @escaping @MainActor () -> Void) async -> (ok: Bool, text: String) = { text, thread, bg, files, long in
-        await AssistantStore.shared.runExternal(text, source: "yzj", thread: thread, background: bg, files: files, onLong: long)
+    /// judge：请总管顺带判断是不是新问题（说明、新对话编号、前一个对话）；返回里的 topic：new = 新问题，prev = 接着前一个对话，nil = 接着这个对话
+    var handler: (_ text: String, _ thread: String, _ background: String?, _ files: String?, _ judge: (note: String, newId: String, prev: String?)?,
+                  _ long: @escaping @MainActor () -> Void) async -> (ok: Bool, text: String, topic: String?) = { text, thread, bg, files, j, long in
+        await AssistantStore.shared.runExternal(text, source: "yzj", thread: thread, background: bg, files: files,
+                                                judge: j?.note, retag: j.map { j in { tp in tp == "new" ? j.newId : tp == "prev" ? j.prev : nil } }, onLong: long)
     }
     /// 现在几点（测试时拨快，看过期）
     var now: () -> Date = { Date() }
-    /// 单独发来的附件判断不了时问 AI：给最近一问一答和附件名，回「是」就接着处理（测试时换成假的）
-    var judge: (_ prompt: String) async -> Bool? = { p in
+    /// 单独发来的附件判断不了时问 AI：给最近一两个对话的最后几轮和附件名，回 A（接着最近那个）、B（接着前一个）、否（测试时换成假的）
+    var judge: (_ prompt: String) async -> String? = { p in
         guard let o = await AIRunner.ask(p, tools: ["fs_read"], cwd: AI.dir("yzj"), timeout: 60), o.problem == nil, !o.timedOut else { return nil }
-        let t = o.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.hasPrefix("是") { return true }
-        if t.hasPrefix("否") { return false }
+        let t = o.text.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if t.hasPrefix("A") { return "A" }
+        if t.hasPrefix("B") { return "B" }
+        if t.hasPrefix("否") || t.hasPrefix("NO") { return "否" }
         return nil
     }
     /// 图片让本机 AI 看图转述（测试时换成假的）：成功返回转述，失败返回原因
@@ -643,7 +673,9 @@ final class YzjSelfChat: ObservableObject {
         var own: [Attach] = []
         for var a in e.files { a.at = t; await fetch(&a); remember(a); own.append(a) }
         if let text = e.text {
-            let (th, bg) = resolve(e)
+            let c = contextOf(e, text: text, at: t)
+            let th = c.thread ?? e.id
+            let bg = e.replyTo != nil || e.replyRoot != nil ? resolve(e).background : nil
             var use = own, stashed = false
             if use.isEmpty, let q = (e.replyTo.flatMap(attach(of:)) ?? e.replyRoot.flatMap(attach(of:))) {
                 use = [q]   // 引用了某条附件：只用被引用的那个
@@ -652,7 +684,9 @@ final class YzjSelfChat: ObservableObject {
             }
             for i in use.indices where use[i].path.map({ !FileManager.default.fileExists(atPath: $0) }) ?? true { await fetch(&use[i]); remember(use[i]) }
             state.lastAsk = Turn(at: t, thread: th, text: text)
-            return Job(text: text, thread: th, background: bg, files: use, stashed: stashed)
+            var job = Job(text: text, thread: th, background: bg, files: use, stashed: stashed)
+            if c.askBoss { job.judge = bossNote(cur: th, prev: c.prev); job.prev = c.prev }
+            return job
         }
         guard !own.isEmpty else { return nil }
         if let th = await relate(own, at: t) {
@@ -664,27 +698,87 @@ final class YzjSelfChat: ObservableObject {
         return nil
     }
 
-    /// 单独发来的附件是不是接着前面那件事：是就返回那个对话
+    /// 最近聊过的对话（按最后一轮从新到旧，30 分钟内）
+    func recentThreads(_ t: Date) -> [String] {
+        var out: [String] = []
+        for r in (state.rounds ?? []).reversed() where t.timeIntervalSince(r.at) <= Self.talkWindow && !out.contains(r.thread) { out.append(r.thread) }
+        return out
+    }
+    func lastRound(_ th: String) -> Round? { state.rounds?.last { $0.thread == th } }
+    private func show(_ th: String, _ n: Int) -> String {
+        (state.rounds ?? []).filter { $0.thread == th }.suffix(n).map { "主人：\(String($0.ask.prefix(300)))\n回复：\(String($0.reply.prefix(400)))" }.joined(separator: "\n")
+    }
+    private func log(_ c: Context, _ what: String) {
+        YzjLog.write("接话判断 \(what) " + (c.thread == nil ? "新问题" : c.askBoss ? "先放进最近的对话，请总管判断" : "接着对话 \(c.thread!)") + " 依据=\(c.basis)")
+    }
+
+    /// 这句文字接着哪个对话（文字的接话判断）
+    func contextOf(_ e: Entry, text: String, at t: Date) -> Context {
+        let c: Context
+        if let q = e.replyTo.flatMap(thread(of:)) ?? e.replyRoot.flatMap(thread(of:)) { c = Context(thread: q, basis: "规则（引用回复）") }
+        else if e.replyTo != nil || e.replyRoot != nil { c = Context(thread: nil, basis: "规则（引用了没处理过的旧消息）") }
+        else {
+            let rec = recentThreads(t)
+            if let cur = rec.first, let r = lastRound(cur) {
+                if Self.newTopic(text) { c = Context(thread: nil, basis: "规则（明说换话题）") }
+                else if Self.asksForInput(r.reply) { c = Context(thread: cur, basis: "规则（回答桌宠的提问）") }
+                else if Self.followsUp(text) { c = Context(thread: cur, basis: "规则（追问 / 补充）") }
+                else { c = Context(thread: cur, basis: "AI（总管顺带判断）", askBoss: true, prev: rec.count > 1 ? rec[1] : nil) }
+            } else { c = Context(thread: nil, basis: "规则（30 分钟内没聊过）") }
+        }
+        log(c, "文字")
+        return c
+    }
+
+    /// 请总管顺带判断的说明
+    func bossNote(cur: String, prev: String?) -> String {
+        var n = "（判断接话：主人这句没有引用回复，桌宠先把它放进了最近的这个对话。照常回答或分派；"
+            + "如果这句和这个对话前面的内容无关、是个新问题，在你输出的 JSON 里加 \"topic\":\"new\""
+            + (prev != nil ? "；如果是接着下面「前一个对话」聊的，加 \"topic\":\"prev\"" : "")
+            + "；接着这个对话就不用加。拿不准就当接着这个对话。）\n"
+        n += "这个对话最近几轮：\n" + show(cur, 2) + "\n"
+        if let p = prev { n += "前一个对话最后一轮：\n" + show(p, 1) + "\n" }
+        return n
+    }
+
+    /// 单独发来的附件是不是接着前面那件事：是就返回那个对话（附件的接话判断，和文字同一套上下文）
     func relate(_ own: [Attach], at t: Date) async -> String? {
-        if let r = state.lastReply, t.timeIntervalSince(r.at) <= Self.askWindow, Self.asksForFile(r.text) {
-            YzjLog.write("附件判断 接着处理 依据=上一条回复在要文件"); return r.thread
+        let rec = recentThreads(t)
+        if let cur = rec.first, let r = lastRound(cur), Self.asksForFile(r.reply) {
+            log(Context(thread: cur, basis: "规则（上一条回复在要文件）"), "附件"); return cur
         }
         if let a = state.lastAsk, t.timeIntervalSince(a.at) <= Self.announceWindow, Self.announcesFile(a.text) {
-            YzjLog.write("附件判断 接着处理 依据=刚说过要发文件"); return a.thread
+            log(Context(thread: a.thread, basis: "规则（刚说过要发文件）"), "附件"); return a.thread
         }
-        let last = [state.lastAsk?.at, state.lastReply?.at].compactMap { $0 }.max()
-        guard let l = last, t.timeIntervalSince(l) <= Self.talkWindow, let th = state.lastReply?.thread ?? state.lastAsk?.thread else {
-            YzjLog.write("附件判断 先存着 依据=最近没在聊"); return nil
-        }
+        guard let cur = rec.first else { log(Context(thread: nil, basis: "规则（30 分钟内没聊过），先存着"), "附件"); return nil }
+        let prev = rec.count > 1 ? rec[1] : nil
         let names = own.map { "「\($0.name)」" }.joined(separator: "、")
-        let p = "主人在和 AI 助手聊天，刚刚单独发来附件 \(names)，没有附带文字。下面是这之前最近的一问一答：\n"
-            + "主人：\(String((state.lastAsk?.text ?? "（无）").prefix(500)))\n助手：\(String((state.lastReply?.text ?? "（无）").prefix(800)))\n\n"
-            + "判断这个附件是不是用来接着上面那件事的：只有上面那件事明显在等主人提供文件或材料才能继续（比如助手让主人发文件、主人说马上发），回答「是」；"
-            + "只是聊到文件、或者看不出要拿它做什么，回答「否」。只回一个字：是 或 否。"
+        var p = "主人在和 AI 助手聊天，刚刚单独发来附件 \(names)，没有附带文字。\n最近的对话 A：\n\(show(cur, 2))\n"
+        if let pv = prev { p += "前一个对话 B：\n\(show(pv, 1))\n" }
+        p += "\n判断这个附件是不是用来接着某个对话的：只有那件事明显在等主人提供文件或材料才能继续（比如助手让主人发文件、主人说马上发），才算接着。"
+            + "接着 A 回答「A」" + (prev != nil ? "，接着 B 回答「B」" : "") + "，都不是或看不出要拿它做什么回答「否」。只回一个词。"
         let t0 = Date()
-        let ok = await judge(p)
-        YzjLog.write("附件判断 \(ok == true ? "接着处理" : "先存着") 依据=AI（\(ok == nil ? "没判断出来" : ok! ? "是" : "否")，\(Int(Date().timeIntervalSince(t0) * 1000))ms）")
-        return ok == true ? th : nil
+        let r = await judge(p)
+        let ms = Int(Date().timeIntervalSince(t0) * 1000)
+        let th: String? = r == "A" ? cur : r == "B" ? prev : nil
+        log(Context(thread: th, basis: "AI（\(r ?? "没判断出来")，\(ms)ms）" + (th == nil ? "，先存着" : "")), "附件")
+        return th
+    }
+
+    /// 明说换话题、打招呼
+    static func newTopic(_ s: String) -> Bool {
+        s.range(of: #"^\s*(新的事|新问题|新任务|另一件事|另外一件事|换个话题|换个事|别的事|问个别的|再问个别的|顺便问|你好|您好|在吗|hi\b|hello)"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+    /// 开头像追问、补充、指着前面说
+    static func followsUp(_ s: String) -> Bool {
+        s.range(of: #"^\s*(那|还有|再|改成|换成|改为|其中|它|这些|那些|上面|刚才|刚刚|继续|接着|然后|好的|好|可以|行|嗯|对|不对|不是|是的|算了|为什么|为啥|所以|就按|就用|按这个|第[一二三四五六七八九十0-9])"#, options: .regularExpression) != nil
+            || s.range(of: #"(刚才|上面说|前面说|你说的|你刚|这几条|那几条|那条|第[一二三四五六七八九十0-9]+(点|条|个|项))"#, options: .regularExpression) != nil
+    }
+    /// 桌宠的回复在问主人、要东西
+    static func asksForInput(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.hasSuffix("？") || t.hasSuffix("?") { return true }
+        return asksForFile(t) || t.range(of: #"(要不要|是否需要|你想|你要哪|哪一个|哪个|选哪|请确认|确认一下|告诉我|请提供|请说明|请补充)"#, options: .regularExpression) != nil
     }
 
     /// 桌宠回复里在向主人要文件
@@ -832,25 +926,37 @@ final class YzjSelfChat: ObservableObject {
             guard !ack.fired, !self.halted else { return }
             ack.fired = true
             YzjLog.write("先回处理中 原因=\(why)")
-            ack.task = Task { _ = await self.send(Self.ackText, replyTo: e.id, thread: th) }
+            ack.task = Task { if await self.send(Self.ackText, replyTo: e.id, thread: th) { ack.id = self.lastSent } }
         }
         let delay = self.ackDelay
         let timer = Task {
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             if !Task.isCancelled { fire("超过\(Int(delay))秒") }
         }
-        let r = await self.handler(job.text, th, job.background, filesNote) { fire("总管判断要转交") }
+        let r = await self.handler(job.text, th, job.background, filesNote, job.judge.map { ($0, e.id, job.prev) }) { fire("总管判断要转交") }
         timer.cancel()
         await ack.task?.value
         if self.halted { return }
+        // 总管顺带判断：新问题 / 接着前一个对话，这一轮（主人这句、先回的「收到」）改挂过去
+        var th2 = th
+        if job.judge != nil {
+            th2 = r.topic == "new" ? e.id : r.topic == "prev" ? (job.prev ?? th) : th
+            YzjLog.write("接话判断 总管说 " + (r.topic == "new" ? "新问题" : r.topic == "prev" ? "接着前一个对话 \(th2)" : "接着对话 \(th)") + " 依据=AI（总管顺带判断）")
+            if th2 != th { link(e.id, th2); if let a = ack.id { link(a, th2) }; state.lastAsk?.thread = th2 }
+        }
         var body = Self.fit(r.ok ? r.text : "没做成：" + r.text)
         if !problems.isEmpty { body += "\n\n（附件：" + problems.joined(separator: "；") + "）" }
-        _ = await self.send(body, md: Self.looksMarkdown(body), replyTo: e.id, thread: th)
-        state.lastReply = Turn(at: now(), thread: th, text: r.text)
+        _ = await self.send(body, md: Self.looksMarkdown(body), replyTo: e.id, thread: th2)
+        state.lastReply = Turn(at: now(), thread: th2, text: r.text)
+        var rs = state.rounds ?? []
+        rs.append(Round(thread: th2, at: now(), ask: job.text, reply: r.text))
+        state.rounds = Array(rs.suffix(20))
         save()
     }
 
-    @MainActor final class AckOnce { var fired = false; var task: Task<Void, Never>? = nil }
+    @MainActor final class AckOnce { var fired = false; var task: Task<Void, Never>? = nil; var id: String? = nil }
+    /// 最近一次发成功的消息编号
+    private(set) var lastSent: String?
 
     /// 太长就截断，提示去桌宠里看全文
     static func fit(_ s: String) -> String {
@@ -880,6 +986,7 @@ final class YzjSelfChat: ObservableObject {
                 let r = await call(args)
                 state.sentText.append(text.trimmingCharacters(in: .whitespacesAndNewlines))
                 if case .success(let j) = r, let id = Self.findMsgId(j) {
+                    lastSent = id
                     state.sent.append(id)
                     if let th = thread { link(id, th) }
                 }
