@@ -11,21 +11,71 @@ enum FS {
     static let iconSmall: CGFloat = 13  // 展开箭头等小图标
 }
 
-/// 客户端窗口的字体大小（设置页「字体大小」）：客户端里的字号、间距、内边距、图标、固定宽高都乘这个比例。
-/// 「标准」就是以前的大小；默认「大」。改了以后客户端整页重画（见 ClientRoot），弹窗不受影响（弹窗用 FS）。
-enum ClientScale: String, CaseIterable, Identifiable {
-    case standard, large, xlarge
-    static let key = "clientFontScale"
-    static let fallback = ClientScale.large
-    var id: String { rawValue }
-    var label: String { switch self { case .standard: "标准"; case .large: "大"; case .xlarge: "特大" } }
-    var factor: CGFloat { switch self { case .standard: 1.0; case .large: 1.15; case .xlarge: 1.3 } }
-    /// 当前档（没选过就是默认档）
-    static var current: ClientScale { UserDefaults.standard.string(forKey: key).flatMap(ClientScale.init(rawValue:)) ?? fallback }
-    static var k: CGFloat { current.factor }
+/// 客户端窗口的字体大小（设置页「字体大小」滑杆，80%～200%，每格 5%，默认 115%）：
+/// 客户端里的字号、间距、内边距、图标、固定宽高都乘这个比例；小龙弹窗不受影响（弹窗用 FS）。
+/// 拖滑杆时先「预览」（只让客户端各处按新比例重画，节流），松手才「定下」（存进系统偏好、整页重建一次、窗口最小尺寸跟着变）。
+enum ClientScale {
+    static let key = "clientFontScalePct"
+    /// 上一版存的三档（standard / large / xlarge），第一次读时换算成百分比
+    static let legacyKey = "clientFontScale"
+    static let defaultPct: Double = 115
+    static let minPct: Double = 80, maxPct: Double = 200, stepPct: Double = 5
+    /// 现在画界面用的比例（拖动中是预览值）
+    static var k: CGFloat = CGFloat(savedPct()) / 100
+
+    static func clamp(_ p: Double) -> Double { min(maxPct, max(minPct, (p / stepPct).rounded() * stepPct)) }
+    static func legacyPct(_ s: String?) -> Double? {
+        switch s { case "standard": 100; case "large": 115; case "xlarge": 130; default: nil }
+    }
+    /// 存着的百分比：新版存的 → 旧版三档换算 → 默认 115
+    static func savedPct(_ d: UserDefaults = .standard) -> Double {
+        if d.object(forKey: key) != nil { return clamp(d.double(forKey: key)) }
+        if let p = legacyPct(d.string(forKey: legacyKey)) { return p }
+        return defaultPct
+    }
 }
 
-/// 客户端里所有写死的尺寸都过一下这个：按「字体大小」放大，取到半点，免得文字边缘发虚
+/// 客户端各个界面都盯着它：预览或定下时发通知，界面按 ClientScale.k 重画
+@MainActor
+final class ClientZoom: ObservableObject {
+    static let shared = ClientZoom()
+    /// 现在显示的百分比（拖动中跟着走）
+    @Published private(set) var pct: Double = ClientScale.savedPct()
+    /// 定下来的百分比：根视图按它整页重建一次（输入框、编辑器这类只在建的时候设字号的也跟上）
+    @Published private(set) var committed: Double = ClientScale.savedPct()
+    private var pending: Double?
+    private var timer: Timer?
+    private var last = Date.distantPast
+    /// 拖动中：最多每 0.08 秒重画一次，最后一个值一定会画
+    func preview(_ p: Double) {
+        let v = ClientScale.clamp(p)
+        pending = v
+        let wait = 0.08 - Date().timeIntervalSince(last)
+        if wait <= 0 { flush() }
+        else if timer == nil {
+            timer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.flush() } }
+            RunLoop.main.add(timer!, forMode: .common)
+        }
+    }
+    private func flush() {
+        timer?.invalidate(); timer = nil
+        guard let v = pending else { return }
+        pending = nil; last = Date()
+        ClientScale.k = CGFloat(v) / 100
+        if pct != v { pct = v }
+    }
+    /// 松手 / 恢复默认：存起来，整页重建
+    func commit(_ p: Double) {
+        let v = ClientScale.clamp(p)
+        timer?.invalidate(); timer = nil; pending = nil
+        ClientScale.k = CGFloat(v) / 100
+        UserDefaults.standard.set(v, forKey: ClientScale.key)
+        if pct != v { pct = v }
+        if committed != v { committed = v }
+    }
+}
+
+/// 客户端里所有尺寸都过一下这个：按「字体大小」放大，取到半点，免得文字边缘发虚
 func cz(_ v: CGFloat) -> CGFloat { (v * ClientScale.k * 2).rounded() / 2 }
 
 struct Badge: View {

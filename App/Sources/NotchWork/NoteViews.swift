@@ -317,6 +317,7 @@ struct NoteDetail: View {
 // noteID 为空表示新建的空白卡，打字后才真正记下一条
 
 struct ClientNoteCard: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     var noteID: String?
     @ObservedObject var store: Store
     var onCreated: (String) -> Void = { _ in }

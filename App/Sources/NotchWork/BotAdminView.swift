@@ -29,6 +29,7 @@ final class BotAdminModel: ObservableObject {
 }
 
 struct BotsView: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     /// 一打开就选中的（截图用）
     var initial: String? = nil
     @StateObject private var m = BotAdminModel()
@@ -45,7 +46,7 @@ struct BotsView: View {
                     if creating {
                         HStack {
                             TextField("新 bot 的名字，回车建好", text: $m.newName)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(ZFieldStyle())
                                 .onSubmit { m.create(); if m.newError.isEmpty { creating = false } }
                             Button("取消") { creating = false; m.newName = ""; m.newError = "" }
                         }
@@ -73,9 +74,9 @@ struct BotsView: View {
 
     func row(_ e: BotAdmin.Entry) -> some View {
         HStack(spacing: cz(6)) {
-            Image(systemName: e.kind == .coordinator ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
+            Image(systemName: e.kind == .coordinator ? "person.crop.circle.badge.checkmark" : "person.crop.circle").font(.system(size: cz(13)))
                 .foregroundStyle(e.kind == .coordinator ? Pal.blue : .secondary)
-            Text(e.name).lineLimit(1).truncationMode(.tail).help(e.name)
+            Text(e.name).font(.system(size: cz(13))).lineLimit(1).truncationMode(.tail).help(e.name)   // 侧栏列表自己定字号，要单独设
             Spacer()
             if e.error != nil { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Pal.orange) }
             if BotAdmin.isModified(e.key) { Text("改过").font(UI.caption).foregroundStyle(.secondary) }
@@ -90,6 +91,7 @@ struct BotsView: View {
 
 /// 点两下才生效的按钮（删除、恢复默认这类）：第一下变成「再点一次…」，3 秒内再点才做
 struct TwoClickButton: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     var title: String
     var confirm: String
     var action: () -> Void
@@ -108,6 +110,7 @@ struct TwoClickButton: View {
 
 /// 读不出来的：写原因，能重新读、恢复默认（内置改过的）或删掉（自己建的）
 struct BrokenDetail: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     var entry: BotAdmin.Entry
     var error: String
     @ObservedObject var model: BotAdminModel
@@ -128,6 +131,7 @@ struct BrokenDetail: View {
 }
 
 struct BotDetail: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     let key: String
     @ObservedObject var model: BotAdminModel
     @State private var doc: BotDoc? = nil
@@ -170,14 +174,14 @@ struct BotDetail: View {
                 .font(UI.caption).foregroundStyle(.secondary)
 
             field("名字", hint: "\(bossName)和别的 bot 都按这个名字认它") {
-                TextField("名字", text: binding.name).textFieldStyle(.roundedBorder)
+                TextField("名字", text: binding.name).textFieldStyle(ZFieldStyle())
                 if !nameError.isEmpty { err(nameError) }
             }
             field("负责的事项", hint: "\(bossName)按这个决定交不交给它，别的 bot 也按这个找它帮忙；想写多少写多少，回车换行") {
                 // 多行：随内容长高，不限行数
                 TextField("它负责什么、主人通常会怎么说、有什么要注意的", text: binding.brief, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(.body)
+                    .font(.system(size: cz(13)))
                     .lineLimit(1...)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, cz(7)).padding(.vertical, cz(5))
@@ -234,6 +238,7 @@ struct BotDetail: View {
 }
 
 struct CoordinatorDetail: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     @ObservedObject var model: BotAdminModel
     @State private var text = ""
     @State private var loaded = false
@@ -285,6 +290,7 @@ struct CoordinatorDetail: View {
 
 /// bot 详情里的「用哪个 AI」「模型」：默认跟随总管，改了马上存，下一次派给它就用上
 struct BotRuntimeFields<F: View>: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     let key: String
     let field: (String, String, () -> AnyView) -> F
     @ObservedObject var cat = ModelCatalog.shared
@@ -304,18 +310,15 @@ struct BotRuntimeFields<F: View>: View {
         let boss = AssistantStore.shared
         return VStack(alignment: .leading, spacing: cz(14)) {
             field("用哪个 AI", "默认跟着\(bossName)（在弹窗助手页签顶上切）") {
-                AnyView(Picker("", selection: Binding(get: { rt.ai ?? Self.followTag }, set: { v in
+                AnyView(ZPicker(selection: Binding(get: { rt.ai ?? Self.followTag }, set: { v in
                     rt.ai = v == Self.followTag ? nil : v
                     rt.model = nil; manual = false; typed = ""
                     save()
                     if let b = rt.ai.flatMap({ AssistBackend(rawValue: $0) }) { cat.ensure(b) }
-                })) {
-                    Text("跟随\(bossName)（现在是 \(boss.backend.label) · \(cat.name(boss.backend, boss.model))）").tag(Self.followTag)
-                    ForEach(AssistBackend.allCases, id: \.self) { b in
-                        Text(b.label + (AssistRuntimes.unusableWhy(b.rawValue).map { "（现在用不了：\($0)）" } ?? "")).tag(b.rawValue)
-                    }
-                    if let ai = rt.ai, AssistBackend(rawValue: ai) == nil { Text(ai + "（桌宠已经不支持了）").tag(ai) }
-                }.labelsHidden().pickerStyle(.menu).frame(maxWidth: cz(360), alignment: .leading))
+                }), options: [(Self.followTag, "跟随\(bossName)（现在是 \(boss.backend.label) · \(cat.name(boss.backend, boss.model))）")]
+                    + AssistBackend.allCases.map { b in (b.rawValue, b.label + (AssistRuntimes.unusableWhy(b.rawValue).map { "（现在用不了：\($0)）" } ?? "")) }
+                    + (rt.ai.flatMap { ai in AssistBackend(rawValue: ai) == nil ? [(ai, ai + "（桌宠已经不支持了）")] : nil } ?? [])
+                ).frame(maxWidth: cz(360), alignment: .leading))
             }
             field("模型", rt.ai == nil ? "跟着\(bossName)用的模型" : "「默认」就是这个 AI 自己的默认模型；列表是从它那里取来的，没有的可以手填") {
                 AnyView(modelControl)
@@ -345,21 +348,20 @@ struct BotRuntimeFields<F: View>: View {
             let opts = cat.options(b)
             VStack(alignment: .leading, spacing: cz(6)) {
                 HStack(spacing: cz(8)) {
-                    Picker("", selection: Binding(get: { manual ? Self.manualTag : (rt.model ?? Self.defaultTag) }, set: { v in
+                    ZPicker(selection: Binding(get: { manual ? Self.manualTag : (rt.model ?? Self.defaultTag) }, set: { v in
                         if v == Self.manualTag { manual = true; typed = rt.model ?? ""; return }
                         manual = false; typed = ""
                         rt.model = v == Self.defaultTag ? nil : v
                         save()
-                    })) {
-                        Text(cat.defaultLabel(b)).tag(Self.defaultTag)
-                        ForEach(opts, id: \.id) { o in Text(o.name == o.id ? o.id : "\(o.name)（\(o.id)）").tag(o.id) }
-                        Text("手填…").tag(Self.manualTag)
-                    }.labelsHidden().pickerStyle(.menu).frame(maxWidth: cz(360), alignment: .leading)
+                    }), options: [(Self.defaultTag, cat.defaultLabel(b))]
+                        + opts.map { o in (o.id, o.name == o.id ? o.id : "\(o.name)（\(o.id)）") }
+                        + [(Self.manualTag, "手填…")]
+                    ).frame(maxWidth: cz(360), alignment: .leading)
                     if cat.isLoading(b) { ProgressView().controlSize(UI.smallControl); Text("正在取模型列表…").font(UI.caption).foregroundStyle(.secondary) }
                 }
                 if manual {
                     TextField("模型名，比如 \(opts.first?.id ?? "工具里显示的模型编号")", text: Binding(get: { typed }, set: { typed = $0; rt.model = $0; save() }))
-                        .textFieldStyle(.roundedBorder).frame(maxWidth: cz(360))
+                        .textFieldStyle(ZFieldStyle()).frame(maxWidth: cz(360))
                 }
                 if !cat.isLoading(b) && opts.isEmpty {
                     Text("没取到 \(b.label) 的模型列表" + (cat.error(b).map { "（\($0)）" } ?? "") + "，可以选「手填…」")
@@ -378,6 +380,7 @@ struct BotRuntimeFields<F: View>: View {
 
 /// 总管详情里写一句它现在用哪个 AI、哪个模型（在弹窗里切）
 struct BossRuntimeLine: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     @ObservedObject var a = AssistantStore.shared
     @ObservedObject var cat = ModelCatalog.shared
     var body: some View {

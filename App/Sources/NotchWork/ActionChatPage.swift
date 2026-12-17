@@ -5,6 +5,7 @@ import SwiftUI
 // 内容读自 Kiro 自己的记录（~/.kiro/sessions/cli/<对话编号>.jsonl）；读不到就用应用自己存的内容。
 
 struct ActionChatPage: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     @ObservedObject var nav: ClientNav
     @ObservedObject var store = ActionStore.shared
 
@@ -27,8 +28,8 @@ struct ActionChatPage: View {
                     Button { nav.actionRun = r.id } label: {
                         HStack(spacing: cz(8)) {
                             actionIcon(r.icon, size: cz(15))
-                            Text(r.cardName).font(.body)
-                            actionStatusBadge(r)
+                            Text(r.cardName).font(.system(size: cz(13)))
+                            actionStatusBadge(r, fs: cz(11))
                             Spacer()
                             Text(r.summary).font(UI.callout).foregroundStyle(.secondary).lineLimit(1)
                         }
@@ -42,6 +43,7 @@ struct ActionChatPage: View {
 }
 
 struct ActionChatView: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     var runId: String
     @ObservedObject var store: ActionStore
     var back: (() -> Void)? = nil
@@ -91,7 +93,7 @@ struct ActionChatView: View {
             if let r = run {
                 actionIcon(r.icon, size: cz(16))
                 Text(r.cardName).font(UI.headline)
-                actionStatusBadge(r)
+                actionStatusBadge(r, fs: cz(11))
                 Text(r.cwd).font(UI.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             Spacer()

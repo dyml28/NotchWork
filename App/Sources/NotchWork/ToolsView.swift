@@ -5,6 +5,7 @@ import SwiftUI
 
 /// 默认 AI：一键动作、生成动作、找可固化流程、每晚整合、主题卡片都用它。只列开着的外部工具
 struct DefaultAISection: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     @ObservedObject var tools = ToolsStore.shared
     @State private var pick = AIPrefs.chosen?.rawValue ?? ""
     var body: some View {
@@ -12,14 +13,11 @@ struct DefaultAISection: View {
         let inst = AIRuntime.allCases.filter { $0.installed }
         let auto = inst.first { !HealthCache.unusable($0) } ?? inst.first
         Section("默认 AI（后台问答用哪个）") {
-            Picker("用哪个", selection: $pick) {
-                Text("自动：" + (auto.map { "开着的第一个能用的（现在是 \($0.label)）" } ?? "现在没有能用的")).tag("")
-                ForEach(AIRuntime.allCases) { rt in
-                    if inst.contains(rt) || pick == rt.rawValue {
-                        Text(rt.label + (rt.switchedOff ? "（已关）" : !inst.contains(rt) ? "（没装）" : HealthCache.unusable(rt) ? "（已装，不可用）" : "")).tag(rt.rawValue)
-                    }
-                }
-            }
+            ZPickerRow(label: "用哪个", selection: $pick, options:
+                [("", "自动：" + (auto.map { "开着的第一个能用的（现在是 \($0.label)）" } ?? "现在没有能用的"))]
+                + AIRuntime.allCases.filter { inst.contains($0) || pick == $0.rawValue }.map { rt in
+                    (rt.rawValue, rt.label + (rt.switchedOff ? "（已关）" : !inst.contains(rt) ? "（没装）" : HealthCache.unusable(rt) ? "（已装，不可用）" : ""))
+                })
             .onChange(of: pick) { _, v in AIPrefs.chosen = AIRuntime(rawValue: v); tools.tick += 1 }
             .onChange(of: tools.tick) { _, _ in let c = AIPrefs.chosen?.rawValue ?? ""; if c != pick { pick = c } }
             if inst.isEmpty {
@@ -40,6 +38,7 @@ struct DefaultAISection: View {
 
 /// 外部工具：一个工具一行。装没装、能不能用、版本和位置、启用开关、操作按钮，登记规则也并在对应工具那一行
 struct ExternalToolsSection: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     @ObservedObject var store = ToolsStore.shared
     /// 测试用：不跑 worktrack，直接给登记规则的样子
     var rulesOverride: [Actions.RuleTarget]? = nil
@@ -70,7 +69,7 @@ struct ExternalToolsSection: View {
             HStack {
                 Text("外部工具（桌宠用哪些 AI、规则装没装）")
                 Spacer()
-                if store.checking && !store.status.isEmpty { ProgressView().controlSize(.mini) }
+                if store.checking && !store.status.isEmpty { ProgressView().controlSize(UI.smallControl) }
                 Button("重新检测") { store.check(refreshShell: true); reloadRules() }.buttonStyle(.link).font(UI.caption).disabled(store.checking)
             }
         } footer: {
@@ -125,6 +124,7 @@ enum ToolRules {
 
 /// 登记规则子行：规则文件位置、装没装、更新规则
 struct RuleRow: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     var rule: Actions.RuleTarget
     var title: String
     var install: () -> Void
@@ -148,6 +148,7 @@ struct RuleRow: View {
 }
 
 struct NodeHintRow: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     var body: some View {
         VStack(alignment: .leading, spacing: cz(4)) {
             Text("本机没找到 Node.js（npm），用 npm 装的工具要先装它。").foregroundStyle(Pal.orange)
@@ -161,6 +162,7 @@ struct NodeHintRow: View {
 
 /// 一行可复制的命令
 struct CopyCommand: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     var text: String
     @State private var copied = false
     var body: some View {
@@ -177,6 +179,7 @@ struct CopyCommand: View {
 }
 
 struct ToolRow: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     var tool: ExtTool
     var rules: [Actions.RuleTarget] = []
     var ruleMsg: String = ""
@@ -285,6 +288,7 @@ struct ToolRow: View {
 
 /// 安装过程：进度、输出、失败原因和手动命令
 struct JobView: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     var tool: ExtTool
     var job: InstallJob
     @ObservedObject var store = ToolsStore.shared
@@ -334,6 +338,7 @@ struct JobView: View {
 
 /// 云之家命令行下面的子行：在手机云之家里给自己发消息，交给总管处理。默认关，改了马上生效
 struct YzjSelfRow: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     var toolOn: Bool
     @ObservedObject var yzj = YzjSelfChat.shared
     var body: some View {
@@ -366,6 +371,7 @@ struct YzjSelfRow: View {
 
 /// 灵基 Build 那一行下面：能不能用、有几个智能体可选；不能用时写原因（没登录、本机 Build 没开……）
 struct BuildStatusRow: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     var installed: Bool
     var on: Bool
     @ObservedObject var store = ToolsStore.shared
@@ -379,7 +385,7 @@ struct BuildStatusRow: View {
                 HStack(spacing: cz(8)) {
                     Image(systemName: "person.2.wave.2").font(UI.caption).foregroundStyle(.secondary)
                     if store.buildChecking {
-                        ProgressView().controlSize(.mini)
+                        ProgressView().controlSize(UI.smallControl)
                         Text("正在看 Build 能不能用…").font(UI.caption).foregroundStyle(.secondary)
                     } else if let h, h.state == .unusable {
                         Text("现在用不了：" + h.reason).font(UI.caption).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)

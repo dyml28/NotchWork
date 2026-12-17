@@ -6,6 +6,7 @@ import SwiftUI
 // 只看不改：同步、一键执行还在弹窗的「工作项」页签里做。
 
 struct WorkItemsClientView: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     @ObservedObject var store = WorkItemStore.shared
     @State private var showArchived: Bool
     @State private var query: String
@@ -50,6 +51,7 @@ struct WorkItemsClientView: View {
 }
 
 struct WorkItemClientRow: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     var item: WorkItem
     var archived: Bool
 

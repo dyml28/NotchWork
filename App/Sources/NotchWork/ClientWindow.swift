@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 // MARK: - 客户端窗口
@@ -184,7 +185,15 @@ final class ClientWindowController: NSObject, NSWindowDelegate {
     static let legacyKey = "NSWindow Frame ClientWindow"
     /// 默认大小、最小尺寸跟着设置里的「字体大小」放大（数字是「标准」档）
     static var defaultSize: NSSize { NSSize(width: cz(1000), height: cz(660)) }
-    static var minSize: NSSize { NSSize(width: cz(860), height: cz(560)) }
+    /// 按比例算出的最小尺寸（不看屏幕）
+    static var idealMinSize: NSSize { NSSize(width: cz(860), height: cz(560)) }
+    /// 实际用的最小尺寸：按比例放大，但不超过屏幕可见区域（减去标题栏），超了就封顶，内容靠滚动
+    static func minSize(screen: NSRect?) -> NSSize {
+        let m = idealMinSize
+        guard let vf = screen else { return m }
+        return NSSize(width: min(m.width, vf.width.rounded(.down)), height: min(m.height, (vf.height - dragStripHeight).rounded(.down)))
+    }
+    static var minSize: NSSize { minSize(screen: NSScreen.main?.visibleFrame) }
     /// 判断「顶部还能抓到」用的标题栏高度
     static let dragStripHeight: CGFloat = 28
 
@@ -235,14 +244,9 @@ final class ClientWindowController: NSObject, NSWindowDelegate {
         w.setFrame(Self.restoredFrame(saved: Self.savedString(), visibleFrames: NSScreen.screens.map(\.visibleFrame),
                                       main: NSScreen.main?.visibleFrame ?? NSScreen.screens.first?.visibleFrame), display: false)
         w.delegate = self
-        // 设置里改了「字体大小」（存在系统偏好里）：最小尺寸跟着变
-        scaleSeen = ClientScale.current
-        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, ClientScale.current != self.scaleSeen else { return }
-                self.scaleSeen = ClientScale.current
-                self.applyScale()
-            }
+        // 设置里「字体大小」松手定下后：最小尺寸跟着变
+        scaleSub = ClientZoom.shared.$committed.dropFirst().removeDuplicates().receive(on: RunLoop.main).sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyScale() }
         }
         prepare?(w)
         window = w
@@ -250,11 +254,11 @@ final class ClientWindowController: NSObject, NSWindowDelegate {
         return w
     }
 
-    private var scaleSeen = ClientScale.fallback
+    private var scaleSub: AnyCancellable?
     /// 改了「字体大小」：最小尺寸跟着变；窗口比新的最小尺寸小就放大到刚好够（左上角不动，不超出所在屏幕）
     func applyScale() {
         guard let w = window else { return }
-        let min = Self.minSize
+        let min = Self.minSize(screen: (w.screen ?? NSScreen.main)?.visibleFrame)
         w.contentMinSize = min
         let cur = w.contentRect(forFrameRect: w.frame).size
         guard cur.width < min.width || cur.height < min.height else { return }

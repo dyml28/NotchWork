@@ -20,6 +20,8 @@ enum UI {
     static var title3: Font { .system(size: cz(15)) }
     /// 系统按钮、下拉框、输入框的大小档：「标准」用原来的小号，放大后用常规号，免得字变大、框没变被截
     static var smallControl: ControlSize { ClientScale.k > 1.01 ? .regular : .small }
+    /// 客户端整体的系统控件大小档（系统控件只有这几档，字号另由 ZPicker 等自绘控件跟比例走）
+    static var control: ControlSize { ClientScale.k >= 1.6 ? .extraLarge : (ClientScale.k > 1.01 ? .large : .regular) }
     static let accent = Color(red: 0.49, green: 0.36, blue: 0.96)
     static let cardBg = Color(nsColor: .controlBackgroundColor)
     static let line = Color.primary.opacity(0.08)
@@ -101,10 +103,25 @@ final class ClientNav: ObservableObject {
 struct ClientRoot: View {
     @ObservedObject var nav: ClientNav
     var store = Store.shared
-    /// 设置里的「字体大小」：一改就整页按新比例重画（各处尺寸都从 cz 取，不会自己刷新）；窗口最小尺寸由客户端窗口自己跟着变
-    @AppStorage(ClientScale.key) private var scale = ClientScale.fallback.rawValue
+    /// 设置里的「字体大小」：拖动中各界面盯着 ClientZoom 按新比例重画；松手定下后整页重建一次
+    /// （输入框、备忘编辑器这类只在建的时候设字号的也跟上）
+    @ObservedObject private var zoom = ClientZoom.shared
 
     var body: some View {
+        GeometryReader { g in
+            let need = ClientWindowController.idealMinSize
+            // 窗口比按比例算的最小尺寸还窄（比例很大、屏幕放不下时）：横向能滚，竖向各页本来就能滚
+            if g.size.width + 0.5 < need.width {
+                ScrollView(.horizontal) { content.frame(width: need.width, height: g.size.height) }
+            } else {
+                content.frame(width: g.size.width, height: g.size.height)
+            }
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .id(zoom.committed)
+    }
+
+    var content: some View {
         HStack(spacing: 0) {
             ClientSidebar(nav: nav, store: store)
                 .frame(width: cz(188))
@@ -120,18 +137,16 @@ struct ClientRoot: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Color(nsColor: .windowBackgroundColor))
         }
-        // 没单独写字号的文字（设置页、表格、系统按钮和输入框）也跟着放大
+        // 没单独写字号的文字也跟着放大
         .font(.system(size: cz(13)))
-        .controlSize(UI.smallControl == .small ? .regular : .large)
+        .controlSize(UI.control)
         .environmentObject(store)
-        .frame(minWidth: ClientWindowController.minSize.width, minHeight: ClientWindowController.minSize.height)
-        .ignoresSafeArea(.container, edges: .top)
-        .id(scale)
     }
 }
 
 /// 左侧菜单：自己画，不用系统的分栏导航（系统那套每次切换都要把整页重新量一遍尺寸，切换明显慢）
 struct ClientSidebar: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     @ObservedObject var nav: ClientNav
     @ObservedObject var store: Store
     @ObservedObject private var act = ActionStore.shared
@@ -168,6 +183,7 @@ struct ClientSidebar: View {
 }
 
 struct SidebarItem: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     var section: ClientSection
     var on: Bool
     var count: Int?
@@ -200,6 +216,7 @@ struct SidebarItem: View {
 
 /// 页面顶上：标题；同一个菜单里有几个页面时，右边是分段
 struct ClientHeader: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     @ObservedObject var nav: ClientNav
     var body: some View {
         let s = nav.page.section
@@ -216,6 +233,7 @@ struct ClientHeader: View {
 
 /// 一组紧凑的分段按钮（客户端各页共用）
 struct SegTabs<T: Hashable>: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     var items: [(T, String)]
     @Binding var selection: T
     var body: some View {
@@ -239,6 +257,7 @@ struct SegTabs<T: Hashable>: View {
 }
 
 struct ClientPageBody: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     @ObservedObject var nav: ClientNav
     var body: some View {
         switch nav.page {

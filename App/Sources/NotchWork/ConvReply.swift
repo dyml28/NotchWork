@@ -540,6 +540,7 @@ final class ReplyProcBox: @unchecked Sendable {
 
 /// 收起时也能看到的「回复」按钮，和「回到对话」并排。不能回复时是灰的，悬停能看原因
 struct ReplyButton: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     var c: Conv
     var dark: Bool
     /// 点了以后额外做的事（比如把弹窗里的卡片展开）
@@ -557,7 +558,7 @@ struct ReplyButton: View {
         Group {
             if dark {
                 Button { open() } label: {
-                    Text("回复").font(.system(size: FS.button)).frame(minWidth: 48).padding(.vertical, 4).padding(.horizontal, 6)
+                    Text("回复").font(.system(size: FS.button)).frame(minWidth: 48).padding(.vertical, 4).padding(.horizontal, 6)  // 弹窗分支（深色），客户端走下面的 else
                         .foregroundStyle(Color(white: 0.75)).background(Color(white: 0.15), in: RoundedRectangle(cornerRadius: 6))
                 }.buttonStyle(.plain)
             } else {
@@ -571,6 +572,9 @@ struct ReplyButton: View {
 }
 
 struct ReplyArea: View {
+    /// 客户端（浅色）里尺寸跟着「字体大小」，弹窗（深色）保持原样
+    private func zs(_ v: CGFloat) -> CGFloat { dark ? v : cz(v) }
+    @ObservedObject private var zoom = ClientZoom.shared
     var c: Conv
     var dark: Bool
     @ObservedObject private var rs = ReplyStore.shared
@@ -600,7 +604,7 @@ struct ReplyArea: View {
     var body: some View {
         let st = rs.state(c.id)
         let busy = rs.isBusy(c.id)
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: zs(6)) {
             if isLingee { lingeePanel }
             if let st { stateView(st) }
             if route.canReply {
@@ -634,17 +638,17 @@ struct ReplyArea: View {
     }
 
     var composer: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: zs(6)) {
             ZStack(alignment: .topLeading) {
                 ReplyTextField(text: $text, dark: dark, onSubmit: { submit() }, onAttach: { files.append(contentsOf: $0) })
                     .frame(height: dark ? 76 : cz(76))
-                    .background(dark ? Color(white: 0.16) : Color(white: 0.5).opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                    .background(dark ? Color(white: 0.16) : Color(white: 0.5).opacity(0.08), in: RoundedRectangle(cornerRadius: zs(6)))
                 if text.isEmpty {
-                    Text("回车发送，Shift+回车换行，可粘贴或拖进图片").font(.system(size: body_fs)).foregroundStyle(sub.opacity(0.7)).padding(.top, 6).padding(.leading, 6).allowsHitTesting(false)
+                    Text("回车发送，Shift+回车换行，可粘贴或拖进图片").font(.system(size: body_fs)).foregroundStyle(sub.opacity(0.7)).padding(.top, zs(6)).padding(.leading, zs(6)).allowsHitTesting(false)
                 }
             }
             if !files.isEmpty { attachRow }
-            HStack(spacing: 8) {
+            HStack(spacing: zs(8)) {
                 btn("发送", prominent: true, disabled: blocked || (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty)) { submit() }
                 btn("收起") { rs.composing.remove(c.id); clearFiles() }
                 if running && isLingee { Text("AI 正在跑，发出去会排队，等这一轮结束后再跑").font(.system(size: fs)).foregroundStyle(dark ? Color(red: 1, green: 0.75, blue: 0.4) : Pal.orange) }
@@ -666,21 +670,21 @@ struct ReplyArea: View {
     /// 附件缩略图一行，每个带删除
     var attachRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: zs(8)) {
                 ForEach(files) { a in
                     ZStack(alignment: .topTrailing) {
                         Group {
                             if let t = a.thumb { Image(nsImage: t).resizable().scaledToFill() }
-                            else { VStack(spacing: 2) { Image(systemName: "doc").font(.system(size: 18)); Text(a.name).font(.system(size: 10)).lineLimit(1) }.foregroundStyle(sub).padding(4) }
+                            else { VStack(spacing: zs(2)) { Image(systemName: "doc").font(.system(size: zs(18))); Text(a.name).font(.system(size: zs(10))).lineLimit(1) }.foregroundStyle(sub).padding(zs(4)) }
                         }
-                        .frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 6))
-                        .background(dark ? Color(white: 0.2) : Color(white: 0.5).opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+                        .frame(width: zs(56), height: zs(56)).clipShape(RoundedRectangle(cornerRadius: zs(6)))
+                        .background(dark ? Color(white: 0.2) : Color(white: 0.5).opacity(0.12), in: RoundedRectangle(cornerRadius: zs(6)))
                         Button { ReplyFiles.remove(a); files.removeAll { $0.id == a.id } } label: {
-                            Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.white, Color.black.opacity(0.6))
-                        }.buttonStyle(.plain).offset(x: 5, y: -5).help("去掉这个文件")
+                            Image(systemName: "xmark.circle.fill").font(.system(size: zs(15))).foregroundStyle(.white, Color.black.opacity(0.6))
+                        }.buttonStyle(.plain).offset(x: zs(5), y: zs(-5)).help("去掉这个文件")
                     }.help(a.url.path)
                 }
-            }.padding(.top, 5).padding(.trailing, 6)
+            }.padding(.top, zs(5)).padding(.trailing, zs(6))
         }
     }
 
@@ -700,8 +704,8 @@ struct ReplyArea: View {
         case .sendingOrca:
             Text("正在发到 Orca…").font(.system(size: fs)).foregroundStyle(sub)
         case .sentOrca:
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: zs(2)) {
+                HStack(spacing: zs(6)) {
                     Badge(text: "已发到 Orca", fg: dark ? Color(red: 0.5, green: 0.85, blue: 0.65) : Pal.green, bg: (dark ? Color.green : Pal.green).opacity(0.15), fs: fs)
                     Text("回答在 Orca 里看").font(.system(size: fs)).foregroundStyle(sub)
                     Spacer()
@@ -710,8 +714,8 @@ struct ReplyArea: View {
                 Text("你说：" + st.sent).font(.system(size: fs)).foregroundStyle(sub).lineLimit(2)
             }
         case .sentLingee:
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: zs(2)) {
+                HStack(spacing: zs(6)) {
                     Badge(text: "已发送，AI 接着跑", fg: dark ? Color(red: 0.5, green: 0.85, blue: 0.65) : Pal.green, bg: (dark ? Color.green : Pal.green).opacity(0.15), fs: fs)
                     Spacer()
                     btn("知道了") { rs.dismiss(c.id) }
@@ -721,9 +725,9 @@ struct ReplyArea: View {
                 Text("回答在灵基里看").font(.system(size: fs)).foregroundStyle(sub)
             }
         case .running:
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
+            VStack(alignment: .leading, spacing: zs(2)) {
+                HStack(spacing: zs(6)) {
+                    ProgressView().controlSize(dark ? .small : UI.smallControl)
                     Badge(text: isCrew ? "Kiro Crew 在跑" : "AI 在跑", fg: dark ? Color(red: 0.56, green: 0.69, blue: 1) : Pal.blue, bg: (dark ? Color(red: 0.11, green: 0.17, blue: 0.29) : Pal.blue.opacity(0.12)), fs: fs)
                     Spacer()
                     if isCrew, !crewSlot.isEmpty { btn("在 Kiro Crew 打开") { CrewCLI.open(crewSlot) } }
@@ -734,8 +738,8 @@ struct ReplyArea: View {
                 if let n = st.note, !n.isEmpty { Text(n).font(.system(size: fs)).foregroundStyle(dark ? Color(red: 1, green: 0.75, blue: 0.4) : Pal.orange).fixedSize(horizontal: false, vertical: true) }
             }
         case .asked:
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: zs(3)) {
+                HStack(spacing: zs(6)) {
                     Badge(text: "要你处理", fg: dark ? Color(red: 1, green: 0.75, blue: 0.4) : Pal.orange, bg: Color.orange.opacity(0.16), fs: fs)
                     Spacer()
                     btn("去 Kiro Crew 处理", prominent: true) { CrewCLI.open(st.slot ?? crewSlot) }.fixedSize()
@@ -746,11 +750,11 @@ struct ReplyArea: View {
                 if !st.answer.isEmpty { Text(st.answer).font(.system(size: fs)).foregroundStyle(sub).lineLimit(4).textSelection(.enabled) }
                 Text("这一轮已停下：在 Kiro Crew 里批准或回答后，让它接着做").font(.system(size: fs)).foregroundStyle(sub)
             }
-            .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.orange.opacity(dark ? 0.10 : 0.08), in: RoundedRectangle(cornerRadius: 6))
+            .padding(zs(8)).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.orange.opacity(dark ? 0.10 : 0.08), in: RoundedRectangle(cornerRadius: zs(6)))
         case .done:
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: zs(4)) {
+                HStack(spacing: zs(6)) {
                     Badge(text: "AI 回答", fg: dark ? Color(red: 0.5, green: 0.85, blue: 0.65) : Pal.green, bg: (dark ? Color.green : Pal.green).opacity(0.15), fs: fs)
                     Text("你说：" + st.sent).font(.system(size: fs)).foregroundStyle(sub).lineLimit(1)
                     Spacer()
@@ -761,10 +765,10 @@ struct ReplyArea: View {
                 MarkdownView(text: long && !expanded ? pv : st.answer, size: body_fs, color: fg, dark: dark)
                 if long { btn(expanded ? "折叠" : "展开全部") { withAnimation(.easeOut(duration: 0.12)) { expanded.toggle() } } }
             }
-            .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-            .background(dark ? Color(white: 0.14) : Color(white: 0.5).opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+            .padding(zs(8)).frame(maxWidth: .infinity, alignment: .leading)
+            .background(dark ? Color(white: 0.14) : Color(white: 0.5).opacity(0.08), in: RoundedRectangle(cornerRadius: zs(6)))
         case .failed:
-            HStack(alignment: .top, spacing: 6) {
+            HStack(alignment: .top, spacing: zs(6)) {
                 Text(st.error).font(.system(size: fs)).foregroundStyle(dark ? Color(red: 1, green: 0.6, blue: 0.6) : Pal.red).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 btn("知道了") { rs.dismiss(c.id) }
@@ -775,26 +779,26 @@ struct ReplyArea: View {
     /// 灵基会话：等你允许的命令（只给「允许这一次」「拒绝」）+ 正在跑时的「停止」（二次确认）
     @ViewBuilder var lingeePanel: some View {
         let perms = rs.info[c.id]?.perms ?? []
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: zs(6)) {
             ForEach(perms) { p in
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: zs(5)) {
+                    HStack(spacing: zs(6)) {
                         Badge(text: "等你允许执行", fg: dark ? Color(red: 1, green: 0.75, blue: 0.4) : Pal.orange, bg: Color.orange.opacity(0.16), fs: fs)
                         if !p.reason.isEmpty { Text(p.reason).font(.system(size: fs)).foregroundStyle(sub) }
                     }
                     Text(p.command).font(.system(size: fs, design: .monospaced)).foregroundStyle(fg).lineLimit(6).textSelection(.enabled)
-                        .padding(6).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(dark ? Color(white: 0.09) : Color(white: 0.5).opacity(0.1), in: RoundedRectangle(cornerRadius: 5))
-                    HStack(spacing: 8) {
+                        .padding(zs(6)).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(dark ? Color(white: 0.09) : Color(white: 0.5).opacity(0.1), in: RoundedRectangle(cornerRadius: zs(5)))
+                    HStack(spacing: zs(8)) {
                         btn("允许这一次", prominent: true) { rs.lingeeAnswer(c, p, .once) }
                         btn("拒绝") { rs.lingeeAnswer(c, p, .reject) }
                     }
                 }
-                .padding(8).background(Color.orange.opacity(dark ? 0.10 : 0.08), in: RoundedRectangle(cornerRadius: 6))
+                .padding(zs(8)).background(Color.orange.opacity(dark ? 0.10 : 0.08), in: RoundedRectangle(cornerRadius: zs(6)))
             }
             if running {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
+                HStack(spacing: zs(8)) {
+                    ProgressView().controlSize(dark ? .small : UI.smallControl)
                     Text("灵基里 AI 正在跑").font(.system(size: fs)).foregroundStyle(sub)
                     Spacer()
                     if confirmStop {
@@ -809,9 +813,9 @@ struct ReplyArea: View {
 
     func btn(_ t: String, prominent: Bool = false, disabled: Bool = false, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
-            Text(t).font(.system(size: dark ? FS.button : 12)).padding(.vertical, 3).padding(.horizontal, 8)
+            Text(t).font(.system(size: dark ? FS.button : 12)).padding(.vertical, zs(3)).padding(.horizontal, zs(8))
                 .foregroundStyle(prominent ? Color.white : (dark ? Color(white: 0.8) : Color.primary))
-                .background(prominent ? Pal.blue : (dark ? Color(white: 0.15) : Color(white: 0.5).opacity(0.14)), in: RoundedRectangle(cornerRadius: 6))
+                .background(prominent ? Pal.blue : (dark ? Color(white: 0.15) : Color(white: 0.5).opacity(0.14)), in: RoundedRectangle(cornerRadius: zs(6)))
                 .opacity(disabled ? 0.4 : 1)
         }.buttonStyle(.plain).disabled(disabled)
     }

@@ -3,6 +3,7 @@ import SwiftUI
 // MARK: - 客户端「记忆」页：左边分组，右边这一组的记忆；能搜；每条直接改、改了马上存；删前确认；能改分组
 
 struct MemoryView: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     @EnvironmentObject var store: Store
     @State private var group: String? = nil
     @State private var key = ""
@@ -18,11 +19,11 @@ struct MemoryView: View {
         let searching = !key.trimmingCharacters(in: .whitespaces).isEmpty
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                TextField("搜记忆", text: $key).textFieldStyle(.roundedBorder).padding(cz(10))
+                TextField("搜记忆", text: $key).textFieldStyle(ZFieldStyle()).padding(cz(10))
                 List(selection: Binding(get: { searching ? nil : cur }, set: { group = $0; key = "" })) {
                     ForEach(groups, id: \.name) { g in
                         VStack(alignment: .leading, spacing: cz(2)) {
-                            Text(g.name)
+                            Text(g.name).font(.system(size: cz(13)))   // 侧栏列表自己定字号，要单独设
                             Text("\(store.memCount(g.name)) 条" + (g.always == true ? " · 每次都带上" : "")).font(UI.caption).foregroundStyle(.secondary)
                         }.tag(g.name)
                     }
@@ -30,11 +31,7 @@ struct MemoryView: View {
                 HStack {
                     Button("＋ 新分组") { newGroupName = ""; adding = true }.buttonStyle(.link)
                         .popover(isPresented: $adding) {
-                            HStack {
-                                TextField("这组记什么主题", text: $newGroupName).frame(width: cz(200)).onSubmit(addGroup)
-                                Button("新建", action: addGroup).buttonStyle(.borderedProminent)
-                                    .disabled(newGroupName.trimmingCharacters(in: .whitespaces).isEmpty)
-                            }.padding(cz(12))
+                            NamePopover(placeholder: "这组记什么主题", button: "新建", width: 200, text: $newGroupName, action: addGroup)
                         }
                     Spacer()
                 }.padding(cz(10))
@@ -90,6 +87,7 @@ struct MemoryView: View {
 
 /// 新记一条：写完回车（或点别处）就存进这一组
 struct NewMemoryField: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     @EnvironmentObject var store: Store
     var group: String
     var onAdded: (String) -> Void
@@ -98,7 +96,7 @@ struct NewMemoryField: View {
     @FocusState private var focus: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: cz(4)) {
-            TextField("新记一条，写完回车", text: $text).textFieldStyle(.roundedBorder)
+            TextField("新记一条，写完回车", text: $text).textFieldStyle(ZFieldStyle())
                 .focused($focus).onSubmit(save)
                 .onChange(of: focus) { if !focus { save() } }
             if !msg.isEmpty { Text(msg).font(UI.caption).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true) }
@@ -121,6 +119,7 @@ struct NewMemoryField: View {
 
 /// 分组的名字（直接改，回车或离开时保存；改成已有的名字就合并）和「每次都带上」
 struct GroupHeader: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     @EnvironmentObject var store: Store
     var name: String
     var info: MemGroup?
@@ -162,6 +161,7 @@ struct GroupHeader: View {
 
 /// 一条记忆：内容和适用场景直接改（停手半秒自动存），分组用菜单改，删除要确认
 struct MemoryCard: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     @EnvironmentObject var store: Store
     var m: Memory
     var groups: [MemGroup]
@@ -196,17 +196,14 @@ struct MemoryCard: View {
             }
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: cz(6)) {
-                Menu("改分组") {
-                    ForEach(groups.filter { $0.name != m.group }, id: \.name) { g in Button(g.name) { move(g.name) } }
-                    Divider()
-                    Button("新分组…") { newGroup = ""; askGroup = true }
+                ZMenu("改分组") {
+                    groups.filter { $0.name != m.group }.map { g in ZMenuItem(title: g.name) { move(g.name) } }
+                        + [.divider, ZMenuItem(title: "新分组…") { newGroup = ""; askGroup = true }]
                 }.fixedSize()
                 .popover(isPresented: $askGroup) {
-                    HStack {
-                        TextField("新分组的名字", text: $newGroup).frame(width: cz(180))
-                        Button("确定") { if let n = store.addMemGroup(newGroup) { move(n) }; askGroup = false }
-                            .buttonStyle(.borderedProminent).disabled(newGroup.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }.padding(cz(12))
+                    NamePopover(placeholder: "新分组的名字", button: "确定", width: 180, text: $newGroup) {
+                        if let n = store.addMemGroup(newGroup) { move(n) }; askGroup = false
+                    }
                 }
                 Button("删除", action: onDelete).buttonStyle(.link)
             }

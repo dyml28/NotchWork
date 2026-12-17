@@ -13,12 +13,12 @@ func actionIcon(_ s: String, size: CGFloat = 16) -> some View {
     else { Text(s.isEmpty ? "⚡️" : s).font(.system(size: size)) }
 }
 
-func actionStatusBadge(_ r: ActionRun) -> Badge {
+func actionStatusBadge(_ r: ActionRun, fs: CGFloat = FS.small) -> Badge {
     switch r.status {
-    case "ok": return Badge(text: "成功", fg: actGreen, bg: actGreen.opacity(0.18), fs: FS.small)
-    case "failed": return Badge(text: "失败", fg: Color(red: 1, green: 0.6, blue: 0.6), bg: Color(red: 0.29, green: 0.12, blue: 0.13), fs: FS.small)
-    case "needsReply": return Badge(text: "要你回复", fg: Color(red: 1, green: 0.78, blue: 0.45), bg: Color(red: 0.30, green: 0.2, blue: 0.08), fs: FS.small)
-    default: return Badge(text: "执行中", fg: Color(red: 0.56, green: 0.69, blue: 1), bg: Color(red: 0.11, green: 0.17, blue: 0.29), fs: FS.small)
+    case "ok": return Badge(text: "成功", fg: actGreen, bg: actGreen.opacity(0.18), fs: fs)
+    case "failed": return Badge(text: "失败", fg: Color(red: 1, green: 0.6, blue: 0.6), bg: Color(red: 0.29, green: 0.12, blue: 0.13), fs: fs)
+    case "needsReply": return Badge(text: "要你回复", fg: Color(red: 1, green: 0.78, blue: 0.45), bg: Color(red: 0.30, green: 0.2, blue: 0.08), fs: fs)
+    default: return Badge(text: "执行中", fg: Color(red: 0.56, green: 0.69, blue: 1), bg: Color(red: 0.11, green: 0.17, blue: 0.29), fs: fs)
     }
 }
 
