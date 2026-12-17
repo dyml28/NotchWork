@@ -65,6 +65,14 @@ enum YzjSelfTest {
             m["param"] = {"replyMsgId": rid, "replyRootMsgId": root, "replySummary": (src.get("content") or "")[:20]}
         st["msgs"].append(m); st["sent"].append(m)
         out = {} if st.get("noId") else {"msgId": m["msgId"]}
+    elif a[:2] == ["file", "download"]:
+        import os
+        f = st.get("files", {}).get(opt("--id"))
+        if not f:
+            save(); sys.stderr.write(json.dumps({"success": False, "error": {"type": "api", "message": "文件不存在"}}, ensure_ascii=False)); sys.exit(1)
+        d = opt("--output"); os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, f["name"]), "w").write(f["content"])
+        save(); print("downloaded %d bytes to %s" % (len(f["content"]), os.path.join(d, f["name"]))); sys.exit(0)
     else:
         save(); sys.stderr.write("unknown"); sys.exit(2)
     save()
@@ -93,6 +101,27 @@ enum YzjSelfTest {
         ms.append(m)
         j["seq"] = seq; j["msgs"] = ms
         write(j)
+    }
+    /// 主人发一个附件（转发来的文件、图片）：param 里带 file_id、name、size，和云之家一样；ok=false 时下载会失败
+    /// text 不为空时发成带文字的富文本
+    @discardableResult
+    static func sayFile(_ name: String, _ content: String, text: String? = nil, size: Int? = nil, ok: Bool = true) -> String {
+        var j = read()
+        var seq = (j["seq"] as? Int) ?? 0
+        seq += 1
+        let fid = "f\(seq)"
+        var ms = (j["msgs"] as? [[String: Any]]) ?? []
+        let ext = (name as NSString).pathExtension
+        let file: [String: Any] = ["file_id": fid, "name": name, "ext": ext, "size": "\(size ?? content.utf8.count)", "ftype": 0]
+        var m: [String: Any] = ["msgId": "m\(seq)", "fromOpenId": "me", "sendTime": String(format: "2026-12-16 15:%02d:%02d.000", seq / 60, seq % 60)]
+        if let t = text { m["msgType"] = "richText"; m["content"] = t + " [图片]"; m["param"] = ["images": [file]] }
+        else { m["msgType"] = "file"; m["content"] = "[文件] " + name; m["param"] = file }
+        ms.append(m)
+        var files = (j["files"] as? [String: Any]) ?? [:]
+        if ok { files[fid] = ["name": name, "content": content] }
+        j["seq"] = seq; j["msgs"] = ms; j["files"] = files
+        write(j)
+        return "m\(seq)"
     }
     static var lastId: String { ((read()["msgs"] as? [[String: Any]])?.last?["msgId"] as? String) ?? "" }
     static var calls: [String] { (read()["calls"] as? [String]) ?? [] }
@@ -157,11 +186,19 @@ enum YzjSelfTest {
         var got: [String] = []
         var threads: [String] = []
         var bgs: [String?] = []
+        var fns: [String?] = []
         var block = false
+        var shift: TimeInterval = 0
+        var judged = 0
+        var judgeSays: Bool? = false
         func make() -> YzjSelfChat {
             let y = YzjSelfChat()
-            y.handler = { text, th, bg, long in
-                got.append(text); threads.append(th); bgs.append(bg)
+            y.now = { Date().addingTimeInterval(shift) }
+            y.judge = { _ in judged += 1; return judgeSays }
+            y.seeImage = { _ in .success("图里是一个报错弹窗，写着：连接超时") }
+            y.handler = { text, th, bg, files, long in
+                got.append(text); threads.append(th); bgs.append(bg); fns.append(files)
+                if text.contains("要文件") { return (true, "请把日志文件发我，我看一下") }
                 if block { while block { try? await Task.sleep(nanoseconds: 100_000_000) } }
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 // 「转交」：总管判断要交给 bot 做、得等一会儿；「慢」：总管没给判断但做了很久
@@ -303,6 +340,98 @@ enum YzjSelfTest {
                              AsstMsg(role: .user, text: "页签里说的"), AsstMsg(role: .user, text: "A2", thread: "a", followUp: true), AsstMsg(role: .boss, text: "A2 结果", thread: "a")]
         let order = AssistantStore.grouped(ms).map(\.text)
         check("A 的两轮排在一起，B 和页签里说的跟在后面", order == ["A1", "A1 结果", "A2", "A2 结果", "B1", "B1 结果", "页签里说的"], order.joined(separator: ","))
+
+        print("[yzj] 附件")
+        let fdir = YzjSelfChat.filesDir
+        func filesLeft() -> [String] { ((try? FileManager.default.subpathsOfDirectory(atPath: fdir)) ?? []).filter { $0.contains(".") } }
+        // 1. 很久没聊、单独发来的附件：不回，只存
+        shift += 3600
+        YzjLog.memory = []
+        let g0a = got.count, s0a = sent.count, j0 = judged
+        let fm1 = sayFile("方案.md", "# 改造方案\n先查缓存再查库")
+        await y.tick(); await idle(y)
+        check("单独发来的附件：不交给总管、不回任何消息", got.count == g0a && sent.count == s0a, "got=\(got.count - g0a) sent=\(sent.count - s0a)")
+        check("最近没在聊：不问 AI，直接存着", judged == j0)
+        check("附件下载到数据目录、保留原名", FileManager.default.fileExists(atPath: (fdir as NSString).appendingPathComponent(fm1 + "/方案.md")), filesLeft().joined(separator: ","))
+        check("记作待用附件", y.waiting(y.now()).map(\.name) == ["方案.md"], "\(y.waiting(y.now()).map(\.name))")
+        let lga = (YzjLog.memory ?? []).joined()
+        check("日志记了附件下载用时和结果，不记文件名和内容", lga.contains("附件下载 ") && lga.contains("ms 成功 大小=") && !lga.contains("方案") && !lga.contains("先查缓存"), lga)
+        await y.tick(); await idle(y)
+        // 2. 之后说要做什么：带上待用附件
+        say("看下这个改造方案合理吗")
+        await y.tick(); await idle(y)
+        let fa = fns.last ?? nil
+        check("之后发文字：连同待用附件一起交给总管（带内容和本机位置）", got.last == "看下这个改造方案合理吗" && (fa ?? "").contains("方案.md") && (fa ?? "").contains("先查缓存再查库") && (fa ?? "").contains("之前单独发来"), fa ?? "nil")
+        check("这次有结果发回", (sent.last?["content"] as? String) == "做好了：看下这个改造方案合理吗")
+        check("用过的附件不再算待用，本机文件清掉", y.waiting(y.now()).isEmpty && !FileManager.default.fileExists(atPath: (fdir as NSString).appendingPathComponent(fm1 + "/方案.md")), filesLeft().joined(separator: ","))
+        await y.tick(); await idle(y)
+        say("另一件事：记个备忘")
+        await y.tick(); await idle(y)
+        check("用过一次的附件下一句不再自动带上", got.last == "另一件事：记个备忘" && fns.last! == nil)
+        await y.tick(); await idle(y)
+        // 3. 引用某条附件消息：只用被引用的那个（文件清掉了就重下）
+        say("这个方案再看一遍", replyTo: fm1, summary: "[文件] 方案.md")
+        await y.tick(); await idle(y)
+        check("引用附件消息：用被引用的那个，本机没有了就按编号重下", ((fns.last ?? nil) ?? "").contains("先查缓存再查库") && !((fns.last ?? nil) ?? "").contains("之前单独发来"), (fns.last ?? nil) ?? "nil")
+        await y.tick(); await idle(y)
+        // 4. 刚要过附件：发来就直接接着处理
+        let j1 = judged
+        say("要文件：帮我看看报错日志")
+        let askId = lastId
+        await y.tick(); await idle(y)
+        let s1a = sent.count
+        sayFile("err.log", "ERROR 连接超时")
+        await y.tick(); await idle(y)
+        let fb = (fns.last ?? nil) ?? ""
+        check("上一条回复在要文件：附件发来直接接着那件事处理", got.last == "（发来了附件：「err.log」）" && threads.last == askId && fb.contains("ERROR 连接超时") && !fb.contains("之前单独发来"), "\(got.last ?? "") \(threads.last ?? "")")
+        check("按规则判断，不多问一次 AI", judged == j1)
+        check("处理完发回结果（只一条）", sent.count == s1a + 1, "\(sent.count - s1a)")
+        await y.tick(); await idle(y)
+        // 5. 带文字的附件：直接结合附件处理
+        shift += 3600
+        sayFile("截图.png", "PNGDATA", text: "看下这个报错")
+        await y.tick(); await idle(y)
+        let fc = (fns.last ?? nil) ?? ""
+        check("带文字的附件：直接交给总管，图片附上看图转述", got.last == "看下这个报错" && fc.contains("截图.png") && fc.contains("连接超时") && fc.contains("这次带了附件"), "\(got.last ?? "") \(fc)")
+        await y.tick(); await idle(y)
+        // 6. 最近在聊、又没明说：问 AI；AI 说不是就存着不回
+        let j2 = judged, s2 = sent.count, g2 = got.count
+        judgeSays = false
+        sayFile("随手.txt", "随手存的")
+        await y.tick(); await idle(y)
+        check("刚聊过又没明说：问一次 AI，判断不是就存着、不回", judged == j2 + 1 && sent.count == s2 && got.count == g2, "judged=\(judged - j2) sent=\(sent.count - s2)")
+        judgeSays = true
+        sayFile("接着.txt", "接着用的")
+        await y.tick(); await idle(y)
+        check("AI 判断是接着前面的：直接处理", got.last == "（发来了附件：「接着.txt」）" && ((fns.last ?? nil) ?? "").contains("接着用的"), got.last ?? "")
+        judgeSays = false
+        await y.tick(); await idle(y)
+        // 7. 过期不带
+        shift += 4 * 3600
+        say("新的事：查下待测")
+        await y.tick(); await idle(y)
+        check("超过 3 小时的待用附件不再自动带上", got.last == "新的事：查下待测" && fns.last! == nil, (fns.last ?? nil) ?? "nil")
+        check("过期的本机文件清掉", !filesLeft().contains { $0.hasSuffix("随手.txt") }, filesLeft().joined(separator: ","))
+        await y.tick(); await idle(y)
+        // 8. 下载失败、太大、读不了：用到时在回复里说一句
+        shift += 3600
+        let sf = sent.count
+        sayFile("坏的.pdf", "", ok: false)
+        sayFile("大视频.mp4", "x", size: 40 * 1024 * 1024)
+        sayFile("数据.bin", "AB\u{0}CD")
+        await y.tick(); await idle(y)
+        check("这几个刚发来时都不回", sent.count == sf)
+        say("把刚才几个文件整理一下")
+        await y.tick(); await idle(y)
+        let lastR = (sent.last?["content"] as? String) ?? ""
+        check("用到时回复末尾说清原因：下载失败、太大、读不了", lastR.contains("「坏的.pdf」下载失败") && lastR.contains("「大视频.mp4」有 40.0 MB") && lastR.contains("「数据.bin」这类文件"), lastR)
+        check("太大的没去下载", !filesLeft().contains { $0.hasSuffix("大视频.mp4") })
+        await y.tick(); await idle(y)
+        check("读附件内容的规则：文字类直接读、扩展名认图片", YzjSelfChat.textExt.contains("md") && YzjSelfChat.imageExt.contains("png"))
+        check("认得出回复在要文件", YzjSelfChat.asksForFile("请把文件发我") && YzjSelfChat.asksForFile("把截图贴过来看看") && !YzjSelfChat.asksForFile("做好了：备忘已记"))
+        let ra = YzjSelfChat.attachments(["msgId": "x", "msgType": "file", "param": ["file_id": "abc", "name": "a.md", "ext": "md", "size": "10756"]])
+        check("真实格式的文件消息认得出附件（大小是文字）", ra.count == 1 && ra[0].fileId == "abc" && ra[0].name == "a.md" && ra[0].size == 10756 && ra[0].msg == "x")
+        shift = 0
 
         print("[yzj] 长结果")
         say("给个长的")

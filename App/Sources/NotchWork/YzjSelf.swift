@@ -1,4 +1,6 @@
 import Foundation
+import AppKit
+import PDFKit
 
 // MARK: - 云之家「自己发给自己」：总管的一个入口
 // 主人在云之家（手机）里给自己发文字消息 → 桌宠每 5 秒查一次这一个对话 → 新的文字消息交给「助手」页签的总管，
@@ -13,7 +15,17 @@ import Foundation
 // - 防死循环：桌宠自己发出去的每条消息记下 msgId（和发送放在同一把锁里，读不到「刚发出、还没记上」的那条），读到就跳过；
 //   另外最近发过的原文也记着，作为后备（发出去了但没拿到编号时靠它认）。发出去的消息不加任何固定开头；
 //   以前版本发的带「【桌宠】」开头的旧消息照样跳过，不当成新指令。
-// - 只收文字（text / md）；文件、图片、系统提示跳过。
+// - 收文字（text / md）、带文字的富文本，和附件（文件、图片，消息的 param 里带 file_id）；系统提示跳过。
+// - 附件按上下文决定要不要马上处理（规则在前、AI 在后，尽量不多一次慢调用）：
+//   · 附件带着文字（富文本里有字）：当作有具体要做的事，结合附件直接交给总管。
+//   · 桌宠上一条结果在向主人要文件（30 分钟内，「发我」「贴过来」这类说法），或主人 3 分钟内刚说过「我发你」：接着那个对话直接处理。
+//   · 10 分钟内没聊过：单独发来的，不回任何消息，只下载存着，记作「待用附件」。
+//   · 10 分钟内聊过、又没明说：让 AI 看最近一问一答判断要不要接着处理，判断不了也当待用附件。
+//   · 待用附件：主人之后发文字（不引用别的附件）时，连同那句话一起交给总管；引用了某条附件消息的，只用被引用的那个（文件删了就按编号重下）。
+//     收到 3 小时后、或被某次任务用掉后就不再自动带上；用过的、过期的本地文件清掉，只留编号和原名备引用。
+//   · 文字类直接读出内容，PDF、Word 用系统读出文字，图片让本机 AI 看图转述，交给总管时连同本机位置一起说明。
+//     下载失败、太大（超过 30 MB 不下）、读不了的，在用到它的那次回复末尾说一句原因；主人刚发附件时不回。
+//   · 附件存在数据目录的 yzj-files/<消息编号>/ 下，保留原名；日志只记下载用时、大小和结果，不记文件名和内容。
 // - 多轮对话按引用回复分：主人引用回复某条（自己以前的指令，或桌宠发回的「收到」、结果），就接着那条所属的总管对话聊；
 //   不是引用回复的一律开新对话。引用的是桌宠没处理过的旧消息，也开新对话，把被引用内容的摘要带上作背景。
 //   每条消息属于哪个对话记在 threads 里（按 replyMsgId 找，找不到再按 replyRootMsgId 找）；桌宠发回的都引用主人那条指令。
@@ -99,6 +111,33 @@ final class YzjSelfChat: ObservableObject {
         var threads: [String: String]? = nil
         /// 记的先后（太多时先丢旧的）
         var threadKeys: [String]? = nil
+        /// 最近收到的附件（最近 50 个，用过、过期的本地文件会清掉，记录留着备引用）
+        var attach: [Attach]? = nil
+        /// 主人上一条文字、桌宠上一条结果（判断附件是不是接着聊用）
+        var lastAsk: Turn? = nil
+        var lastReply: Turn? = nil
+    }
+
+    /// 一个附件
+    struct Attach: Codable, Equatable {
+        /// 所在消息、文件编号、原名、大小（字节，可能不知道）
+        var msg: String
+        var fileId: String
+        var name: String
+        var size: Int? = nil
+        /// 收到的时间（本机时间）
+        var at: Date = Date()
+        /// 下载到的本机位置；没下成功时 nil
+        var path: String? = nil
+        /// 没下成的原因
+        var fail: String? = nil
+        /// 已经被某次任务用掉
+        var used: Bool = false
+    }
+
+    /// 一句话：什么时候、在哪个对话、说了什么
+    struct Turn: Codable, Equatable {
+        var at: Date; var thread: String; var text: String
     }
 
     struct Entry: Equatable {
@@ -107,7 +146,26 @@ final class YzjSelfChat: ObservableObject {
         var replyTo: String? = nil
         var replyRoot: String? = nil
         var summary: String? = nil
+        /// 这条消息自己带的附件（还没下载）
+        var files: [Attach] = []
     }
+
+    /// 交给总管的一件事
+    struct Job {
+        var text: String; var thread: String; var background: String?
+        var files: [Attach]
+        /// 附件是之前单独发来、这次自动带上的
+        var stashed = false
+    }
+
+    /// 附件的几个时限
+    static let pendingTTL: TimeInterval = 3 * 3600
+    static let askWindow: TimeInterval = 30 * 60
+    static let announceWindow: TimeInterval = 3 * 60
+    static let talkWindow: TimeInterval = 10 * 60
+    static let maxDownload = 30 * 1024 * 1024
+    static let maxInline = 20000
+    static var filesDir: String { (Paths.home as NSString).appendingPathComponent("yzj-files") }
 
     /// 设置里那一项上显示的一句话；problem 为真时显示成提醒色
     @Published private(set) var status = ""
@@ -138,8 +196,27 @@ final class YzjSelfChat: ObservableObject {
     /// 交给总管（测试时换成假的）：返回做没做成和要发回去的话
     /// thread：这句属于哪个对话；background：引用了桌宠没处理过的旧消息时，被引用的摘要；
     /// long：总管判断要转交、得等一会儿时叫一下（桌宠先回「收到，处理中」）
-    var handler: (_ text: String, _ thread: String, _ background: String?, _ long: @escaping @MainActor () -> Void) async -> (ok: Bool, text: String) = { text, thread, bg, long in
-        await AssistantStore.shared.runExternal(text, source: "yzj", thread: thread, background: bg, onLong: long)
+    var handler: (_ text: String, _ thread: String, _ background: String?, _ files: String?, _ long: @escaping @MainActor () -> Void) async -> (ok: Bool, text: String) = { text, thread, bg, files, long in
+        await AssistantStore.shared.runExternal(text, source: "yzj", thread: thread, background: bg, files: files, onLong: long)
+    }
+    /// 现在几点（测试时拨快，看过期）
+    var now: () -> Date = { Date() }
+    /// 单独发来的附件判断不了时问 AI：给最近一问一答和附件名，回「是」就接着处理（测试时换成假的）
+    var judge: (_ prompt: String) async -> Bool? = { p in
+        guard let o = await AIRunner.ask(p, tools: ["fs_read"], cwd: AI.dir("yzj"), timeout: 60), o.problem == nil, !o.timedOut else { return nil }
+        let t = o.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.hasPrefix("是") { return true }
+        if t.hasPrefix("否") { return false }
+        return nil
+    }
+    /// 图片让本机 AI 看图转述（测试时换成假的）：成功返回转述，失败返回原因
+    var seeImage: (_ path: String) async -> Result<String, AIError> = { path in
+        let name = (path as NSString).lastPathComponent
+        let p = "读一下当前目录里的图片文件「\(name)」，把图里的内容完整转述出来：有文字的照原样抄出文字，截图写清楚界面上有什么、哪里有报错或标红。只输出转述，不要别的话。"
+        guard let o = await AIRunner.ask(p, tools: ["fs_read"], cwd: (path as NSString).deletingLastPathComponent, timeout: 180) else { return .failure(AIError(msg: AIPrefs.noneMsg)) }
+        if o.timedOut { return .failure(AIError(msg: "看图超过 3 分钟没看完")) }
+        if let e = o.problem { return .failure(AIError(msg: e)) }
+        return .success(o.text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     static var file: String { (Paths.home as NSString).appendingPathComponent("yzj-self.json") }
@@ -391,11 +468,13 @@ final class YzjSelfChat: ObservableObject {
                     if pending.contains(where: { $0.id == id }) { continue }
                     if state.done.contains(id) { pending.append(Entry(id: id, text: nil, finished: true)); continue }
                     let t = pick(m)
+                    let fs = state.sent.contains(id) ? [] : Self.attachments(m)
                     let r = Self.reply(m)
-                    pending.append(Entry(id: id, text: t, finished: t == nil, replyTo: r.to, replyRoot: r.root, summary: r.summary))
+                    pending.append(Entry(id: id, text: t, finished: t == nil && fs.isEmpty, replyTo: r.to, replyRoot: r.root, summary: r.summary, files: fs))
                     let st = (m["sendTime"] as? String) ?? ""
                     let lag = YzjLog.parse(st).map { "，晚了 \(Int(Date().timeIntervalSince($0).rounded()))s" } ?? ""
-                    YzjLog.write("新消息 \(id) 发送于 \(st)\(lag) \(t == nil ? "跳过" : "交给总管")")
+                    let what = t != nil ? "交给总管" + (fs.isEmpty ? "" : "（带 \(fs.count) 个附件）") : fs.isEmpty ? "跳过" : "附件 \(fs.count) 个"
+                    YzjLog.write("新消息 \(id) 发送于 \(st)\(lag) \(what)")
                 }
                 let more = ((j["data"] as? [String: Any])?["more"] as? Bool) == true
                 if !more || !moved { break pages }
@@ -429,14 +508,44 @@ final class YzjSelfChat: ObservableObject {
         return (e.id, e.replyTo != nil || e.replyRoot != nil ? e.summary : nil)
     }
 
-    /// 这条要不要交给总管：要就返回文字，跳过返回 nil
+    /// 这条要不要交给总管：要就返回文字，跳过返回 nil。富文本只取文字部分（去掉 [图片] 这类占位）
     func pick(_ m: [String: Any]) -> String? {
         let id = (m["msgId"] as? String) ?? ""
         if state.sent.contains(id) { return nil }
-        guard Self.isText(m) else { return nil }
-        let t = ((m["content"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let type = ((m["msgType"] as? String) ?? "").lowercased()
+        var t = ((m["content"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if type == "richtext" {
+            t = t.replacingOccurrences(of: #"\[(图片|image|文件|表情)\][^\s\[]*"#, with: "", options: [.regularExpression, .caseInsensitive])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if !Self.isText(m) { return nil }
         if t.isEmpty || t.hasPrefix(Self.legacyMark) || state.sentText.contains(t) { return nil }
         return t
+    }
+
+    /// 消息里带的附件：param（对象或 JSON 文字）里凡是带 file_id / fileId 的都算，名字取 name，大小取 size
+    static func attachments(_ m: [String: Any]) -> [Attach] {
+        let id = (m["msgId"] as? String) ?? ""
+        var p: Any? = m["param"]
+        if let s = p as? String { p = try? JSONSerialization.jsonObject(with: Data(s.utf8)) }
+        var out: [Attach] = []
+        func walk(_ x: Any?) {
+            if let d = x as? [String: Any] {
+                let fid = (d["file_id"] as? String) ?? (d["fileId"] as? String) ?? (d["fileid"] as? String) ?? ""
+                if !fid.isEmpty, !out.contains(where: { $0.fileId == fid }) {
+                    let size = (d["size"] as? NSNumber)?.intValue ?? Int((d["size"] as? String) ?? "")
+                    var name = ((d["name"] as? String) ?? (d["fileName"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    name = (name as NSString).lastPathComponent.replacingOccurrences(of: ":", with: "_")
+                    if name.isEmpty || name == "/" {
+                        let ext = (d["ext"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "jpg"
+                        name = "图片-\(fid.suffix(6)).\(ext)"
+                    }
+                    out.append(Attach(msg: id, fileId: fid, name: name, size: size))
+                }
+                for v in d.values { walk(v) }
+            } else if let a = x as? [Any] { for v in a { walk(v) } }
+        }
+        walk(p)
+        return out
     }
 
     /// 把排在最前面、已经做完的推出去，游标跟着往前
@@ -457,39 +566,236 @@ final class YzjSelfChat: ObservableObject {
     // MARK: 交给总管、发回去
 
     private func drain() {
-        guard !working, let e = pending.first(where: { !$0.finished }), let text = e.text else { return }
+        guard !working, let e = pending.first(where: { !$0.finished }) else { return }
         working = true
         advance()
         // 刚遇到限流、登录过期的，那句提示留着，不盖掉
         if !problem && Date() >= notBefore { listening() }
-        let (th, bg) = resolve(e)
-        link(e.id, th); save()
         Task {
-            // 「收到，处理中」最多发一次：总管判断要转交耗时的，或兜底时间到了还没做完
-            let ack = AckOnce()
-            let fire: @MainActor (String) -> Void = { why in
-                guard !ack.fired, !self.halted else { return }
-                ack.fired = true
-                YzjLog.write("先回处理中 原因=\(why)")
-                ack.task = Task { _ = await self.send(Self.ackText, replyTo: e.id, thread: th) }
-            }
-            let delay = self.ackDelay
-            let timer = Task {
-                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                if !Task.isCancelled { fire("超过\(Int(delay))秒") }
-            }
-            let r = await self.handler(text, th, bg) { fire("总管判断要转交") }
-            timer.cancel()
-            await ack.task?.value
+            let job = await self.prepare(e)
             if self.halted { return }
-            let body = r.ok ? r.text : "没做成：" + r.text
-            _ = await self.send(Self.fit(body), md: Self.looksMarkdown(body), replyTo: e.id, thread: th)
+            if let job { await self.run(e, job) }
+            if self.halted { return }
             if let i = self.pending.firstIndex(where: { $0.id == e.id }) { self.pending[i].finished = true }
             self.working = false
+            self.tidyFiles()
             self.advance()
             if self.active && !self.problem && Date() >= self.notBefore { self.listening() }
             self.drain()
         }
+    }
+
+    /// 想好这条要交给总管什么；单独发来、先存着的附件返回 nil（不回消息）
+    private func prepare(_ e: Entry) async -> Job? {
+        let t = now()
+        var own: [Attach] = []
+        for var a in e.files { a.at = t; await fetch(&a); remember(a); own.append(a) }
+        if let text = e.text {
+            let (th, bg) = resolve(e)
+            var use = own, stashed = false
+            if use.isEmpty, let q = (e.replyTo.flatMap(attach(of:)) ?? e.replyRoot.flatMap(attach(of:))) {
+                use = [q]   // 引用了某条附件：只用被引用的那个
+            } else if use.isEmpty {
+                use = waiting(t); stashed = !use.isEmpty
+            }
+            for i in use.indices where use[i].path.map({ !FileManager.default.fileExists(atPath: $0) }) ?? true { await fetch(&use[i]); remember(use[i]) }
+            state.lastAsk = Turn(at: t, thread: th, text: text)
+            return Job(text: text, thread: th, background: bg, files: use, stashed: stashed)
+        }
+        guard !own.isEmpty else { return nil }
+        if let th = await relate(own, at: t) {
+            link(e.id, th)
+            return Job(text: "（发来了附件：" + own.map { "「\($0.name)」" }.joined(separator: "、") + "）", thread: th, background: nil, files: own)
+        }
+        YzjLog.write("附件 \(e.id) 先存着，等说要做什么再用")
+        save()
+        return nil
+    }
+
+    /// 单独发来的附件是不是接着前面那件事：是就返回那个对话
+    func relate(_ own: [Attach], at t: Date) async -> String? {
+        if let r = state.lastReply, t.timeIntervalSince(r.at) <= Self.askWindow, Self.asksForFile(r.text) {
+            YzjLog.write("附件判断 接着处理 依据=上一条回复在要文件"); return r.thread
+        }
+        if let a = state.lastAsk, t.timeIntervalSince(a.at) <= Self.announceWindow, Self.announcesFile(a.text) {
+            YzjLog.write("附件判断 接着处理 依据=刚说过要发文件"); return a.thread
+        }
+        let last = [state.lastAsk?.at, state.lastReply?.at].compactMap { $0 }.max()
+        guard let l = last, t.timeIntervalSince(l) <= Self.talkWindow, let th = state.lastReply?.thread ?? state.lastAsk?.thread else {
+            YzjLog.write("附件判断 先存着 依据=最近没在聊"); return nil
+        }
+        let names = own.map { "「\($0.name)」" }.joined(separator: "、")
+        let p = "主人在和 AI 助手聊天，刚刚单独发来附件 \(names)，没有附带文字。下面是这之前最近的一问一答：\n"
+            + "主人：\(String((state.lastAsk?.text ?? "（无）").prefix(500)))\n助手：\(String((state.lastReply?.text ?? "（无）").prefix(800)))\n\n"
+            + "判断这个附件是不是用来接着上面那件事的：只有上面那件事明显在等主人提供文件或材料才能继续（比如助手让主人发文件、主人说马上发），回答「是」；"
+            + "只是聊到文件、或者看不出要拿它做什么，回答「否」。只回一个字：是 或 否。"
+        let t0 = Date()
+        let ok = await judge(p)
+        YzjLog.write("附件判断 \(ok == true ? "接着处理" : "先存着") 依据=AI（\(ok == nil ? "没判断出来" : ok! ? "是" : "否")，\(Int(Date().timeIntervalSince(t0) * 1000))ms）")
+        return ok == true ? th : nil
+    }
+
+    /// 桌宠回复里在向主人要文件
+    static func asksForFile(_ s: String) -> Bool {
+        s.range(of: #"(发我|发给我|发过来|发来|贴过来|贴给我|贴上来|传过来|传给我|上传|发一下|发下|发一份|发张|截个图|截图发|把[^。，,\n]{0,16}(文件|附件|图片|截图|文档|方案|表格|日志)[^。，,\n]{0,8}(发|贴|传|给))"#, options: .regularExpression) != nil
+    }
+    /// 主人说马上要发文件
+    static func announcesFile(_ s: String) -> Bool {
+        s.range(of: #"(我发你|发你|给你发|我来发|马上发|等下发|下面这个|发给你|附件|这个文件|这张图|截图)"#, options: .regularExpression) != nil
+    }
+
+    /// 某条消息（附件消息）的附件
+    func attach(of msg: String) -> Attach? { state.attach?.last { $0.msg == msg } }
+    /// 现在还能自动带上的待用附件
+    func waiting(_ t: Date) -> [Attach] {
+        (state.attach ?? []).filter { !$0.used && t.timeIntervalSince($0.at) <= Self.pendingTTL }
+    }
+    private func remember(_ a: Attach) {
+        if state.attach == nil { state.attach = [] }
+        if let i = state.attach?.firstIndex(where: { $0.msg == a.msg && $0.fileId == a.fileId }) { state.attach?[i] = a } else { state.attach?.append(a) }
+        while (state.attach?.count ?? 0) > 50, let o = state.attach?.removeFirst() { if let p = o.path { Self.removeFile(p) } }
+    }
+    private func markUsed(_ fs: [Attach]) {
+        for f in fs { if let i = state.attach?.firstIndex(where: { $0.msg == f.msg && $0.fileId == f.fileId }) { state.attach?[i].used = true } }
+    }
+    /// 用过的、过期的本地文件清掉（记录留着，引用时按编号重下）
+    func tidyFiles() {
+        let t = now()
+        guard var l = state.attach else { return }
+        var changed = false
+        for i in l.indices {
+            guard let p = l[i].path, l[i].used || t.timeIntervalSince(l[i].at) > Self.pendingTTL else { continue }
+            Self.removeFile(p); l[i].path = nil; changed = true
+        }
+        if changed { state.attach = l; save() }
+    }
+    static func removeFile(_ p: String) {
+        let fm = FileManager.default
+        try? fm.removeItem(atPath: p)
+        let d = (p as NSString).deletingLastPathComponent
+        if d.hasPrefix(filesDir), (try? fm.contentsOfDirectory(atPath: d))?.isEmpty == true { try? fm.removeItem(atPath: d) }
+    }
+
+    /// 下载一个附件到 yzj-files/<消息编号>/原名。太大的不下；日志只记用时、大小和结果
+    func fetch(_ a: inout Attach) async {
+        if let s = a.size, s > Self.maxDownload {
+            a.fail = "有 \(Self.mb(s))，超过 \(Self.mb(Self.maxDownload)) 的上限，没下载"; a.path = nil
+            YzjLog.write("附件下载 跳过 大小=\(s) 原因=太大"); return
+        }
+        let dir = (Self.filesDir as NSString).appendingPathComponent(a.msg)
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let dest = (dir as NSString).appendingPathComponent(a.name)
+        let t0 = Date()
+        let o = await exec(["file", "download", "--id", a.fileId, "--output", dir + "/", "--overwrite"], 60)
+        let ms = Int(Date().timeIntervalSince(t0) * 1000)
+        // 命令行可能用别的名字落盘：认目录里唯一的那个文件
+        var got: String? = FileManager.default.fileExists(atPath: dest) ? dest : nil
+        if got == nil, let l = try? FileManager.default.contentsOfDirectory(atPath: dir), l.count == 1 { got = (dir as NSString).appendingPathComponent(l[0]) }
+        guard let o, o.code == 0, !o.timedOut, let path = got else {
+            let why: String
+            if o == nil { why = "本机没有 yzj-cli" }
+            else if o!.timedOut { why = "下载超过 60 秒没下完" }
+            else {
+                switch Self.classify(code: o!.code, out: o!.out, err: o!.err) {
+                case .failure(.rateLimit): why = "云之家说请求太频繁"
+                case .failure(.auth): why = "云之家登录过期了"
+                case .failure(.other(let m)): why = m
+                default: why = "没拿到文件"
+                }
+            }
+            a.fail = "下载失败（\(why)）"; a.path = nil
+            YzjLog.write("附件下载 \(ms)ms 失败：\(why.replacingOccurrences(of: "\n", with: " ").prefix(80))")
+            return
+        }
+        let size = ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.intValue ?? 0
+        a.path = path; a.fail = nil; a.size = size
+        YzjLog.write("附件下载 \(ms)ms 成功 大小=\(size)")
+    }
+    static func mb(_ n: Int) -> String { n >= 1024 * 1024 ? String(format: "%.1f MB", Double(n) / 1048576) : "\(max(1, n / 1024)) KB" }
+
+    static let textExt: Set<String> = ["md", "markdown", "txt", "text", "log", "json", "csv", "tsv", "yaml", "yml", "xml", "html", "htm", "css", "js", "ts", "tsx", "jsx",
+                                       "swift", "py", "java", "kt", "go", "rs", "c", "h", "cpp", "m", "sh", "sql", "ini", "conf", "toml", "properties", "vue", "php", "rb", "diff", "patch"]
+    static let imageExt: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "tif", "tiff"]
+    static let docExt: Set<String> = ["doc", "docx", "rtf", "odt"]
+
+    /// 读出附件内容：文字类直接读，PDF / Word 用系统读文字，图片让 AI 看图转述；读不了返回原因
+    func read(_ a: Attach) async -> Result<String, AIError> {
+        guard let p = a.path else { return .failure(AIError(msg: a.fail ?? "没下载到")) }
+        let ext = (a.name as NSString).pathExtension.lowercased()
+        let url = URL(fileURLWithPath: p)
+        if Self.imageExt.contains(ext) {
+            let t0 = Date()
+            let r = await seeImage(p)
+            YzjLog.write("附件看图 \(Int(Date().timeIntervalSince(t0) * 1000))ms \((try? r.get()) != nil ? "成功" : "失败")")
+            return r.flatMap { $0.isEmpty ? .failure(AIError(msg: "AI 没看出内容")) : .success($0) }
+        }
+        if ext == "pdf" {
+            guard let s = PDFDocument(url: url)?.string?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return .failure(AIError(msg: "PDF 里读不出文字（可能是扫描件）")) }
+            return .success(s)
+        }
+        if Self.docExt.contains(ext) {
+            guard let s = (try? NSAttributedString(url: url, options: [:], documentAttributes: nil))?.string.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return .failure(AIError(msg: "Word 文档读不出文字")) }
+            return .success(s)
+        }
+        guard let d = FileManager.default.contents(atPath: p) else { return .failure(AIError(msg: "本机文件打不开")) }
+        if Self.textExt.contains(ext) || (d.count < 1_000_000 && !d.contains(0)), let s = String(data: d, encoding: .utf8) { return .success(s) }
+        return .failure(AIError(msg: "这类文件（.\(ext.isEmpty ? "无扩展名" : ext)）AI 读不了内容"))
+    }
+
+    /// 给总管的附件说明，和要在回复末尾说的原因
+    func describe(_ fs: [Attach], stashed: Bool) async -> (note: String?, problems: [String]) {
+        guard !fs.isEmpty else { return (nil, []) }
+        var note = stashed ? "（主人之前单独发来了附件，可能就是这句话要处理的；用不上就不管）\n" : "（主人这次带了附件）\n"
+        var problems: [String] = []
+        var budget = Self.maxInline * 2
+        for a in fs {
+            switch await read(a) {
+            case .success(let s):
+                let cut = min(Self.maxInline, max(0, budget))
+                budget -= s.count
+                let body = s.count > cut ? String(s.prefix(cut)) + "\n……（后面还有 \(s.count - cut) 字没放进来）" : s
+                note += "- 附件「\(a.name)」，本机位置：\(a.path ?? "")，内容：\n<<<\n\(body)\n>>>\n"
+                if s.count > cut { problems.append("「\(a.name)」太长，只看了前 \(cut) 字") }
+            case .failure(let e):
+                note += "- 附件「\(a.name)」" + (a.path.map { "，本机位置：\($0)" } ?? "") + "：桌宠读不出内容（\(e.msg)）\n"
+                problems.append("「\(a.name)」\(e.msg)")
+            }
+        }
+        note += "需要附件内容的，交给 bot 时把要点或本机位置写进 task 里（bot 看不到附件）。\n"
+        return (note, problems)
+    }
+
+    /// 交给总管、把结果发回去
+    private func run(_ e: Entry, _ job: Job) async {
+        let th = job.thread
+        link(e.id, th)
+        markUsed(job.files)
+        save()
+        let (filesNote, problems) = await describe(job.files, stashed: job.stashed)
+        if halted { return }
+        if !job.files.isEmpty { YzjLog.write("附件 \(job.files.count) 个随这条交给总管\(job.stashed ? "（之前存着的）" : "")，读不了 \(problems.count) 个") }
+        // 「收到，处理中」最多发一次：总管判断要转交耗时的，或兜底时间到了还没做完
+        let ack = AckOnce()
+        let fire: @MainActor (String) -> Void = { why in
+            guard !ack.fired, !self.halted else { return }
+            ack.fired = true
+            YzjLog.write("先回处理中 原因=\(why)")
+            ack.task = Task { _ = await self.send(Self.ackText, replyTo: e.id, thread: th) }
+        }
+        let delay = self.ackDelay
+        let timer = Task {
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            if !Task.isCancelled { fire("超过\(Int(delay))秒") }
+        }
+        let r = await self.handler(job.text, th, job.background, filesNote) { fire("总管判断要转交") }
+        timer.cancel()
+        await ack.task?.value
+        if self.halted { return }
+        var body = Self.fit(r.ok ? r.text : "没做成：" + r.text)
+        if !problems.isEmpty { body += "\n\n（附件：" + problems.joined(separator: "；") + "）" }
+        _ = await self.send(body, md: Self.looksMarkdown(body), replyTo: e.id, thread: th)
+        state.lastReply = Turn(at: now(), thread: th, text: r.text)
+        save()
     }
 
     @MainActor final class AckOnce { var fired = false; var task: Task<Void, Never>? = nil }
@@ -511,6 +817,7 @@ final class YzjSelfChat: ObservableObject {
     /// replyTo：引用回复主人的哪条指令；thread：发出去的这条记到哪个对话
     func send(_ text: String, md: Bool = false, replyTo: String? = nil, thread: String? = nil) async -> Bool {
         guard let gid = state.groupId else { return false }
+        var replyTo = replyTo
         for _ in 0..<4 {
             // 在锁外面等限流：等的时候不占锁
             let wait = notBefore.timeIntervalSinceNow
@@ -530,6 +837,8 @@ final class YzjSelfChat: ObservableObject {
             switch r {
             case .success: return true
             case .failure(.rateLimit): continue
+            // 引用附件消息发不出去时（云之家可能不让引用文件），不引用再发一次
+            case .failure(.other) where replyTo != nil: replyTo = nil; continue
             case .failure(let f): fail(f); return false
             }
         }

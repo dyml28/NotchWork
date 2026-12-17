@@ -509,7 +509,7 @@ final class AssistantStore: ObservableObject {
     /// 在页签里照常显示，主人的话上标着从哪来的
     /// thread：这句属于哪个对话（同一个对话接着同一个总管会话聊）；background：引用了桌宠没处理过的旧消息时，被引用的内容摘要
     /// onLong：总管判断这件事要转交 bot、得等一会儿时叫一次（简单的、马上有结果的不叫）
-    func runExternal(_ text: String, source: String, thread: String? = nil, background: String? = nil,
+    func runExternal(_ text: String, source: String, thread: String? = nil, background: String? = nil, files: String? = nil,
                      onLong: (@MainActor () -> Void)? = nil) async -> (ok: Bool, text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return (false, "是空的") }
@@ -522,6 +522,8 @@ final class AssistantStore: ObservableObject {
         if let bg = background?.trimmingCharacters(in: .whitespacesAndNewlines), !bg.isEmpty {
             note += "（主人引用了之前的一条消息，内容摘要：「\(bg.prefix(500))」，作为背景参考）\n"
         }
+        // 云之家发来的附件：桌宠已经下载、读出内容（读不了的写明原因）
+        if let f = files, !f.isEmpty { note += f }
         externalLong = onLong
         await turn(t, note: note, thread: thread)
         externalLong = nil
