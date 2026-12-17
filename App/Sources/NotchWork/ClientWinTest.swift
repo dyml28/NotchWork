@@ -51,10 +51,8 @@ enum ClientWinTest {
         c.show()
         guard let w = c.window else { check(false, "窗口建出来"); done(1); return }
         check(w.frame == start, "打开在记住的位置和尺寸：\(NSStringFromRect(w.frame))")
-        let strip = w.contentView?.subviews.last
-        check(strip is TitleDragStrip && strip?.frame.maxY == w.contentView?.bounds.maxY && strip?.frame.height == ClientWindowController.dragStripHeight && strip?.mouseDownCanMoveWindow == false,
-              "顶部拖动条在最上层、贴着窗口顶，按下交给系统拖")
-
+        check(!w.styleMask.contains(.fullSizeContentView) && w.contentLayoutRect.maxY < w.frame.height && w.contentView?.subviews.first is NSHostingView<AnyView>,
+              "用系统标准标题栏：界面从标题栏下面开始，不盖住标题栏（标题栏高 \(Int(w.frame.height - w.contentLayoutRect.maxY)) 点）")
         let pages = Page.allCases
         var i = 0
         func next() {
@@ -80,7 +78,15 @@ enum ClientWinTest {
                 ClientNSWindow.userDragging = { NSEvent.pressedMouseButtons & 1 != 0 }
                 w.setFrame(start, display: false)
             } else { print("跳过跨屏核对：主屏没有菜单栏占位") }
-            check(w.frame == start && w.contentMinSize == ClientWindowController.minSize, "切遍所有页面：窗口位置、大小、最小尺寸都没被界面改动")
+            // 拖动记录：开始记、松手（这里鼠标本来就没按着）写一段汇总
+            let tmp = NSTemporaryDirectory() + "clientwin-trace-\(getpid()).log"
+            DragTracer.file = tmp
+            c.tracer?.begin()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            let txt = (try? String(contentsOfFile: tmp, encoding: .utf8)) ?? ""
+            check(txt.contains("按下标题栏") && txt.contains("系统窗口") && txt.contains("汇总："), "拖动记录：写下了按下时的位置、每次采样的系统窗口位置和汇总")
+            try? FileManager.default.removeItem(atPath: tmp)
+            check(w.frame == start && w.contentMinSize == ClientWindowController.minSize, "切遍所有页面：窗口位置、大小、最小尺寸都没被界面改动（\(NSStringFromRect(w.frame)) 最小 \(NSStringFromSize(w.contentMinSize))）")
             // 模拟拖完、改完大小（系统拖动结束会发「窗口挪了」）
             let moved = NSRect(x: start.minX + 120, y: start.minY + 30, width: 1180, height: 690)
             w.setFrame(moved, display: false)
@@ -99,6 +105,7 @@ enum ClientWinTest {
             c2.window?.close()
             print(fails == 0 ? "[clientwin] 全部通过" : "[clientwin] 有 \(fails) 项没通过")
             done(fails == 0 ? 0 : 1)
+            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: next)
     }

@@ -126,7 +126,7 @@ struct ClientSidebar: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(appName).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                 .lineLimit(1).truncationMode(.tail).help(appName)
-                .padding(.horizontal, 10).padding(.top, 40).padding(.bottom, 10)
+                .padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 10)
             ForEach(ClientSection.allCases) { s in
                 if s == .settings { Spacer(minLength: 8) }
                 SidebarItem(section: s, on: nav.page.section == s, count: count(s), alert: alert(s)) {
@@ -196,7 +196,7 @@ struct ClientHeader: View {
             }
             Spacer()
         }
-        .padding(.horizontal, UI.pad).padding(.top, 34).padding(.bottom, 10)
+        .padding(.horizontal, UI.pad).padding(.top, 8).padding(.bottom, 10)
     }
 }
 
