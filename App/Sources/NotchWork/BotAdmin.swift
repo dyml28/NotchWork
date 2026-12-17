@@ -74,7 +74,8 @@ enum BotAdmin {
         "action": "动作（列出、运行、看结果、新建）",
     ]
 
-    enum Kind: Equatable { case coordinator, builtin, custom }
+    /// external：主人注册进来的外部 bot（Orca bot / Build 智能体），不是文件，存在 external.json
+    enum Kind: Equatable { case coordinator, builtin, custom, external }
     struct Entry: Identifiable, Equatable {
         var key: String
         var name: String
@@ -127,7 +128,8 @@ enum BotAdmin {
             let ib = b.kind == .builtin ? (AssistFiles.builtinOrder.firstIndex(of: b.key) ?? 50) : 100
             return ia != ib ? ia < ib : a.key < b.key
         }
-        return out + bots
+        let ext = ExternalBots.all().map { Entry(key: $0.key, name: $0.name, kind: .external, file: "") }
+        return out + bots + ext
     }
 
     static func isBuiltin(_ key: String) -> Bool {

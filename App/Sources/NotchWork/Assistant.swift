@@ -61,6 +61,8 @@ struct AsstMsg: Codable, Identifiable, Hashable {
     /// 用灵基 Build 跑的：用了哪个 Build 智能体（名字），总管为什么选它（一句话）
     var agent: String? = nil
     var why: String? = nil
+    /// 外部 bot（Orca bot / Build 智能体）：卡片上写一句来源和这次是接着上次的对话还是新开
+    var ext: String? = nil
     /// 主人的话：在弹窗里右键「引用到对话」带过来的引用（每条一段：来源 · 标题，下面几行内容），显示成引用块
     var quotes: [String]? = nil
 }
@@ -84,6 +86,8 @@ struct HelperSpec: Equatable {
     /// 拥有的能力（命令组）
     let caps: [String]
     let builtin: Bool
+    /// 外部 bot 的来源（Orca bot / Build 智能体）；本地 bot 是 nil
+    var source: ExtSource? = nil
     /// 已不用（以前的「补充」并进了负责的事项），留着给读它的地方返回空
     var body: String { "" }
 }
@@ -199,13 +203,15 @@ enum AssistFiles {
             return ia != ib ? ia < ib : a.key < b.key
         }
     }
-    static var keys: [String] { all.map(\.key) }
+    /// 总管和 bot 能调度的全部：本地 bot + 主人注册的外部 bot
+    static var everyone: [HelperSpec] { all + ExternalBots.all().map(\.spec) }
+    static var keys: [String] { everyone.map(\.key) }
 
     private static var nameCache: (at: Date, map: [String: String]) = (.distantPast, [:])
     /// 界面上显示的名字
     static func name(_ key: String) -> String {
         if Date().timeIntervalSince(nameCache.at) > 3 {
-            nameCache = (Date(), Dictionary(all.map { ($0.key, $0.name) }, uniquingKeysWith: { a, _ in a }))
+            nameCache = (Date(), Dictionary(everyone.map { ($0.key, $0.name) }, uniquingKeysWith: { a, _ in a }))
         }
         return nameCache.map[key] ?? key
     }
@@ -218,20 +224,20 @@ enum AssistFiles {
     static func forgetNames() { nameCache = (.distantPast, [:]) }
 
     /// 名单（给总管和 bot 看）。except 是不列出来的（叫它自己没意义）
-    static func roster(_ list: [HelperSpec] = all, except: String? = nil) -> String {
+    static func roster(_ list: [HelperSpec] = everyone, except: String? = nil) -> String {
         list.filter { $0.key != except }.map { h in
-            "- \(h.key)（\(h.name)\(h.builtin ? "，内置" : "")）：\(indent(h.brief))" + (h.caps.isEmpty ? "" : "　能力：" + h.caps.map { AssistCaps.meta($0).name }.joined(separator: "、"))
+            "- \(h.key)（\(h.name)\(h.builtin ? "，内置" : "")\(ExternalBots.tag(h.source))）：\(indent(h.brief))" + (h.caps.isEmpty ? "" : "　能力：" + h.caps.map { AssistCaps.meta($0).name }.joined(separator: "、"))
         }.joined(separator: "\n")
     }
 
     static func coordinator() -> String? {
         guard let t = try? String(contentsOfFile: BotAdmin.effectivePath(BotAdmin.coordinatorKey), encoding: .utf8) else { return nil }
-        return fill(BotAdmin.renameBoss(t).replacingOccurrences(of: "{{HELPERS}}", with: roster())) + MemoryPrompt.boss(MainActor.assumeIsolated { Store.shared.data })
+        return fill(BotAdmin.renameBoss(t).replacingOccurrences(of: "{{HELPERS}}", with: roster())) + ExternalBots.bossRules() + MemoryPrompt.boss(MainActor.assumeIsolated { Store.shared.data })
     }
 
     /// bot 的提示：桌宠统一拼出来 = 通用规则 + 负责的事项 + 勾选能力的用法 + 怎么叫别的 bot（公共说明） + 补充。
     /// token 是这个会话在调用链上的令牌
-    static func helperSystem(_ h: HelperSpec, token: String, chain: [String], list: [HelperSpec] = all) -> String {
+    static func helperSystem(_ h: HelperSpec, token: String, chain: [String], list: [HelperSpec] = everyone) -> String {
         let cli = HubPaths.cliCommand
         let mine = h.caps.isEmpty
             ? "你没有直接读写数据的能力，要数据或要改东西就叫负责它的 bot。"
@@ -261,13 +267,13 @@ enum AssistFiles {
     /// 公共说明：别的 bot 是谁、怎么叫、什么时候叫（所有 bot 一样，由桌宠统一给）
     static func collab(token: String, list: [HelperSpec], except: String) -> String {
         let cli = HubPaths.cliCommand
-        let others = list.filter { $0.key != except }.map { "- \($0.key)（\($0.name)）：\(indent($0.brief))" }.joined(separator: "\n")
+        let others = list.filter { $0.key != except }.map { "- \($0.key)（\($0.name)\(ExternalBots.tag($0.source))）：\(indent($0.brief))" }.joined(separator: "\n")
         return """
         # 别的 bot
 
         桌宠里还有这些 bot，各管一块（名单是动态的，以这里为准；也可以用 \(cli) bot list 查）：
         \(others.isEmpty ? "（暂时没有别的 bot）" : others)
-
+        \(list.contains { $0.source != nil && $0.key != except } ? "标「外部」的是主人添加进来的别处的 bot，叫法一样；它们按自己那边的规矩做事，看不到你的上下文，task 要写全；只要它查、不要它改的写明「只读」。\n" : "")
         - 什么时候叫：只有自己的能力做不了、确实归别的 bot 负责的那部分才叫它；自己的能力就能做完的，不要叫别人。不要因为做不了其中一部分就放弃整个任务。
         - 怎么叫：\(cli) bot ask --from \(token) --to <bot 的键> --task '<交给它的具体任务>'
           - task 写清关键信息（内容、编号、关键词、数量），它看不到主人的原话和你的上下文。
@@ -651,14 +657,14 @@ final class AssistantStore: ObservableObject {
             var prompt = ""
             let roster = AssistFiles.roster()
             if !bs.primed { prompt += sys + "\n\n" }
-            else if roster != bossRoster { prompt += "（bot 名单有变化，以这份为准）\n" + roster + "\n\n" }
+            else if roster != bossRoster { prompt += "（bot 名单有变化，以这份为准）\n" + roster + ExternalBots.bossRules() + "\n\n" }
             bossRoster = roster
             // 新开的总管会话：带上最近几轮对话
             if freshBoss.remove(bs.session) != nil {
                 let rc = recap(thread: thread)
                 if !rc.isEmpty { prompt += "（之前在这个页签里的对话，供参考）\n" + rc + "\n\n" }
             }
-            prompt += await buildBossNote() + note + "主人说：" + text
+            prompt += await buildBossNote() + ExtMemory.bossNote(thread ?? "") + note + "主人说：" + text
             phase = "\(bossName)在判断归谁…"
             bossCapture = ""; bossVisible = nil
             active[bs.session] = c
@@ -753,7 +759,7 @@ final class AssistantStore: ObservableObject {
             guard let ag = opts.fallback else { throw ACPError(message: "灵基 Build 用不了：" + (opts.agentProblem ?? "没有可用的智能体")) }
             let rc = recap(thread: thread)
             let ctx = sys + (rc.isEmpty ? "" : "\n\n（灵基 Build 每一轮是新会话，下面是之前在这个页签里的对话，供参考）\n" + rc)
-            let msg = await buildBossNote() + note + "主人说：" + text
+            let msg = await buildBossNote() + ExtMemory.bossNote(thread ?? "") + note + "主人说：" + text
             phase = "\(bossName)在判断归谁…"
             let r1 = await buildChat(msg, context: ctx, agent: ag.id, model: bm, timeout: 300)
             if stopped { append(AsstMsg(role: .error, text: "已停止")); return }
@@ -800,7 +806,8 @@ final class AssistantStore: ObservableObject {
 
     enum Plan: Equatable { case tasks([PlanTask]), reply(String), ask(String) }
     /// agent / why：这个 bot 在灵基 Build 上跑时，总管挑的 Build 智能体（空 = 不指定）和一句理由
-    struct PlanTask: Equatable { var helper: String; var task: String; var agent: String? = nil; var why: String? = nil }
+    /// cont：分派给外部 bot 时，总管判断是接着它上次那件事（true = 续到上次那个对话；没写 = 新开）
+    struct PlanTask: Equatable { var helper: String; var task: String; var agent: String? = nil; var why: String? = nil; var cont: Bool? = nil }
 
     /// 从总管的回答里取出 JSON；取不出来就当作直接回答。known 是现有的 bot 键
     static func parsePlan(_ text: String, known: [String] = AssistFiles.keys) -> Plan {
@@ -812,7 +819,9 @@ final class AssistantStore: ObservableObject {
                     guard let h = (x["bot"] as? String) ?? (x["helper"] as? String), known.contains(h) else { return nil }
                     let ag = ((x["agent"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                     let why = ((x["why"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                    return PlanTask(helper: h, task: (x["task"] as? String) ?? "", agent: ag.isEmpty ? nil : ag, why: why.isEmpty ? nil : why)
+                    let cv = x["continue"]
+                    let cont = (cv as? Bool) ?? (cv as? String).map { ["true", "yes", "1", "续", "是"].contains($0.lowercased()) }
+                    return PlanTask(helper: h, task: (x["task"] as? String) ?? "", agent: ag.isEmpty ? nil : ag, why: why.isEmpty ? nil : why, cont: cont == true ? true : nil)
                 }
                 if !l.isEmpty { return .tasks(l) }
             }
@@ -854,6 +863,7 @@ final class AssistantStore: ObservableObject {
     /// 跑一个 bot。chain 是调用链（最后一个就是它自己）；第一层由总管分派，后面的是被别的 bot 叫来的
     private func runHelper(_ t: PlanTask, _ mid: String, chain: [String]) async -> HelperResult {
         let name = AssistFiles.name(t.helper)
+        if let x = ExternalBots.get(t.helper) { return await runExternal(t, mid, chain: chain, bot: x) }
         guard let spec = AssistFiles.load(t.helper) else {
             edit(mid) { $0.status = "failed"; $0.text = "缺少说明文件 assistant/helpers/\(t.helper).md" }
             return HelperResult(name: name, task: t.task, text: "缺少说明文件", ok: false, msg: mid)
@@ -960,6 +970,63 @@ final class AssistantStore: ObservableObject {
 
     // MARK: bot 之间互相叫（notchctl bot ask / bot wait 走到这里）
 
+    // MARK: 外部 bot（主人注册的 Orca bot / Build 智能体）
+
+    /// 跑一个外部 bot：Orca bot 续到上次那个对话或在它的工作区新开；Build 智能体每次新开（接着聊带前几轮摘要）。
+    /// 是续还是新开由总管在分派里说（continue）；被别的 bot 叫来的一律新开。每个对话（页签主对话 / 云之家每个线程）各记各的
+    private func runExternal(_ t: PlanTask, _ mid: String, chain: [String], bot x: ExtBot) async -> HelperResult {
+        let name = x.name
+        let scope = curThread ?? ""
+        let prev = chain.count == 1 ? ExtMemory.resolve(scope, x, cont: t.cont) : nil
+        let how = prev != nil ? "接着上次的对话" : (t.cont == true && chain.count == 1 ? "上次没有可接着的对话，新开" : "新开对话")
+        edit(mid) { $0.backend = nil; $0.model = nil; $0.own = nil; $0.ext = "外部 · \(x.source.label) · \(how)" }
+        func fail(_ m: String) -> HelperResult {
+            let st = stopped ? "stopped" : "failed"
+            let shown = stopped && !m.hasPrefix("已停止等待") ? "已停止" : m
+            edit(mid) { $0.status = st; $0.text = shown }
+            return HelperResult(name: name, task: t.task, text: shown, ok: false, msg: mid)
+        }
+        if stopped { return fail("已停止") }
+        let limit: TimeInterval = chain.count > 1 ? AssistChain.timeout : 900
+        let id = UUID().uuidString
+        let cc = BuildCancel()
+        buildCancels[id] = cc
+        defer { buildCancels[id] = nil }
+        switch x.source {
+        case .orca:
+            let msg = prev != nil ? t.task : "（主人通过桌宠「\(appName)」的\(bossName)转交给你的事，你的回复会交回给它再转述给主人）\n" + t.task
+            switch await OrcaBots.ask(x, message: msg, session: prev?.session, timeout: limit, cancel: cc) {
+            case .success(let r):
+                ExtMemory.record(scope, x.key, session: r.session, task: t.task, reply: r.text, fresh: prev == nil)
+                if let n = r.note { edit(mid) { $0.note = n } }
+                if stopped { return fail("已停止") }
+                edit(mid) { $0.status = "done"; $0.text = r.text.isEmpty ? "（没有交回结果）" : r.text }
+                return HelperResult(name: name, task: t.task, text: r.text.isEmpty ? "没有交回结果" : r.text, ok: true, msg: mid)
+            case .failure(let f):
+                // 开了对话但超时 / 停了：记下这个对话，下次还能接着
+                if let s = f.session { ExtMemory.record(scope, x.key, session: s, task: t.task, reply: "（没等到回复）", fresh: prev == nil) }
+                return fail("Orca bot「\(x.refName)」：" + f.message)
+            }
+        case .build:
+            guard BuildRuntime.exe != nil else { return fail("灵基 Build 用不了：本机没装 linky 命令行") }
+            guard BuildRuntime.on else { return fail("灵基 Build 用不了：设置 → 外部工具里关掉了「灵基 Build」") }
+            switch await BuildRuntime.options() {
+            case .failure(let f): return fail("灵基 Build 用不了：" + f.message)
+            case .success(let o):
+                guard o.agent(x.ref) != nil else { return fail("灵基 Build 里已经没有「\(x.refName)」这个智能体了：到客户端「助手」页把它移除，或重新添加") }
+            }
+            let r = await buildChat("任务：" + t.task, context: BuildExt.context(x, prev: prev), agent: x.ref, model: nil, timeout: limit)
+            switch r {
+            case .failure(let f): return fail("Build 智能体「\(x.refName)」：" + f.message)
+            case .success(let rep):
+                if stopped { return fail("已停止") }
+                ExtMemory.record(scope, x.key, session: nil, task: t.task, reply: rep.text, fresh: prev == nil)
+                edit(mid) { $0.status = "done"; $0.text = rep.text.isEmpty ? "（没有交回结果）" : rep.text }
+                return HelperResult(name: name, task: t.task, text: rep.text.isEmpty ? "没有交回结果" : rep.text, ok: true, msg: mid)
+            }
+        }
+    }
+
     /// 叫一个 bot：from 是叫人的 bot 的令牌。最多等 wait 秒，没做完就先返回调用编号，之后用 botWait 接着等
     func botAsk(from: String, to: String, task: String, wait: TimeInterval) async throws -> [String: Any] {
         guard let node = nodes[from] else { throw HubError(message: "bot ask 只能由「助手」页签里正在干活的 bot 使用（--from 不对，或那个 bot 已经做完）") }
@@ -994,7 +1061,11 @@ final class AssistantStore: ObservableObject {
 
     /// bot list：现在的 bot 名单
     static func rosterJSON() -> [[String: Any]] {
-        AssistFiles.all.map { ["key": $0.key, "name": $0.name, "brief": $0.brief, "caps": $0.caps, "builtin": $0.builtin] }
+        AssistFiles.everyone.map {
+            var d: [String: Any] = ["key": $0.key, "name": $0.name, "brief": $0.brief, "caps": $0.caps, "builtin": $0.builtin]
+            if let s = $0.source { d["source"] = s.label }
+            return d
+        }
     }
 
     // MARK: 底层发来的进展

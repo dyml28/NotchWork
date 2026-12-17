@@ -11,12 +11,15 @@ final class BotAdminModel: ObservableObject {
     @Published var newName = ""
     @Published var newError = ""
 
+    /// 右边显示「添加外部 bot」时选中的是这个
+    static let addExtKey = "__addext"
+
     init() { reload() }
 
     func reload() {
         BotMigrate.run()
         entries = BotAdmin.entries()
-        if !entries.contains(where: { $0.key == selected }) { selected = BotAdmin.coordinatorKey }
+        if selected != Self.addExtKey, !entries.contains(where: { $0.key == selected }) { selected = BotAdmin.coordinatorKey }
     }
 
     func create() {
@@ -54,13 +57,18 @@ struct BotsView: View {
                     } else {
                         Button("＋ 新建 bot") { creating = true }
                     }
+                    Button("＋ 添加外部 bot") { m.selected = BotAdminModel.addExtKey }
+                        .help("把 Orca 里的 bot 或灵基 Build 的智能体加进来，给\(bossName)和别的 bot 调度")
                 }.padding(.horizontal, cz(10)).padding(.bottom, cz(10))
             }
             .frame(width: cz(230))
             Divider()
             Group {
-                if let e = m.entries.first(where: { $0.key == m.selected }) {
+                if m.selected == BotAdminModel.addExtKey {
+                    ExtAddView(model: m)
+                } else if let e = m.entries.first(where: { $0.key == m.selected }) {
                     if let err = e.error { BrokenDetail(entry: e, error: err, model: m) }
+                    else if e.kind == .external { ExtDetail(key: e.key, model: m).id(e.key) }
                     else if e.kind == .coordinator { CoordinatorDetail(model: m).id("coordinator") }
                     else { BotDetail(key: e.key, model: m).id(e.key) }
                 } else {
@@ -74,7 +82,7 @@ struct BotsView: View {
 
     func row(_ e: BotAdmin.Entry) -> some View {
         HStack(spacing: cz(6)) {
-            Image(systemName: e.kind == .coordinator ? "person.crop.circle.badge.checkmark" : "person.crop.circle").font(.system(size: cz(13)))
+            Image(systemName: e.kind == .coordinator ? "person.crop.circle.badge.checkmark" : e.kind == .external ? "arrow.up.forward.app" : "person.crop.circle").font(.system(size: cz(13)))
                 .foregroundStyle(e.kind == .coordinator ? Pal.blue : .secondary)
             Text(e.name).font(.system(size: cz(13))).lineLimit(1).truncationMode(.tail).help(e.name)   // 侧栏列表自己定字号，要单独设
             Spacer()
@@ -84,6 +92,7 @@ struct BotsView: View {
             case .coordinator: Badge(text: "第一层", fg: Pal.blue, bg: Pal.blue.opacity(0.12))
             case .builtin: Badge(text: "内置", fg: .secondary, bg: Color.gray.opacity(0.15))
             case .custom: Badge(text: "自定义", fg: Pal.green, bg: Pal.green.opacity(0.12))
+            case .external: Badge(text: ExternalBots.get(e.key)?.source.short ?? "外部", fg: Color.purple, bg: Color.purple.opacity(0.12))
             }
         }
     }
@@ -386,5 +395,152 @@ struct BossRuntimeLine: View {
     var body: some View {
         Text("\(bossName)现在用 \(a.backend.label) · \(cat.name(a.backend, a.model))，在弹窗「助手」页签顶上的小胶囊里切换；每个 bot 默认跟着\(bossName)，也可以在左边选中它单独选。")
             .font(UI.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+// MARK: - 外部 bot：添加（挑来源、挑对象，点「添加」才注册）和详情（改名字、职责，移除）
+
+struct ExtAddView: View {
+    @ObservedObject private var zoom = ClientZoom.shared
+    @ObservedObject var model: BotAdminModel
+    @State private var source: ExtSource = .orca
+    @State private var items: [ExtCandidate] = []
+    @State private var loading = false
+    @State private var error = ""
+    @State private var addError = ""
+    @State private var tick = 0
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: cz(12)) {
+                Text("添加外部 bot").font(UI.title3.bold())
+                Text("把别处的 bot 加进来，\(bossName)和别的 bot 才能叫它；没加进来的谁都叫不到。加进来的按它自己那边的规矩和权限做事，桌宠只转交任务、把回复带回来。")
+                    .font(UI.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: cz(6)) {
+                    ForEach(ExtSource.allCases) { s in
+                        Button { source = s } label: {
+                            Text(s.label).font(.system(size: cz(13), weight: source == s ? .semibold : .regular))
+                                .padding(.horizontal, cz(12)).padding(.vertical, cz(5))
+                                .background(source == s ? Pal.blue.opacity(0.15) : Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: cz(6)))
+                                .foregroundStyle(source == s ? Pal.blue : .primary)
+                        }.buttonStyle(.plain)
+                    }
+                    Spacer()
+                    if loading { ProgressView().controlSize(UI.smallControl) }
+                    Button("刷新") { tick += 1 }.disabled(loading)
+                }
+                Text(source == .orca ? "名单是 Orca 里现有的 bot。\(bossName)派活给它时，接着它上次在做的事就续在上次那个 Orca 对话里，新的事新开一个对话。"
+                                     : "名单是本机灵基 Build 能选的智能体，每个智能体单独加。Build 不能接着原来的会话说，接着聊时桌宠会把前几轮的摘要带上新开。")
+                    .font(UI.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if !error.isEmpty {
+                    Label(error, systemImage: "exclamationmark.triangle.fill").font(UI.callout).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true)
+                } else if !loading && items.isEmpty {
+                    Text("没有可添加的对象").foregroundStyle(.secondary)
+                }
+                ForEach(items) { c in row(c) }
+                if !addError.isEmpty { Text(addError).font(UI.caption).foregroundStyle(Pal.red) }
+            }
+            .padding(UI.pad)
+        }
+        .task(id: "\(source.rawValue)-\(tick)") { await load() }
+    }
+
+    private func row(_ c: ExtCandidate) -> some View {
+        let reg = ExternalBots.registered(c)
+        return HStack(alignment: .top, spacing: cz(10)) {
+            VStack(alignment: .leading, spacing: cz(3)) {
+                Text(c.name).font(UI.headline)
+                if !c.desc.isEmpty { Text(c.desc).font(UI.caption).foregroundStyle(.secondary).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
+                if let n = c.note { Text(n).font(UI.caption).foregroundStyle(Pal.orange) }
+            }
+            Spacer(minLength: cz(8))
+            if let r = reg {
+                Button("已添加 · 查看") { model.selected = r.key }
+            } else {
+                Button("添加") {
+                    do { let k = try ExternalBots.add(c); addError = ""; model.reload(); model.selected = k }
+                    catch { addError = "没加上：" + BotAdmin.reason(error) }
+                }
+            }
+        }
+        .padding(cz(10))
+        .background(Color.gray.opacity(0.06), in: RoundedRectangle(cornerRadius: cz(8)))
+    }
+
+    private func load() async {
+        loading = true; error = ""
+        let r = source == .orca ? await OrcaBots.candidates() : await BuildExt.candidates()
+        switch r {
+        case .success(let l): items = l
+        case .failure(let f): items = []; error = f.message
+        }
+        loading = false
+    }
+}
+
+struct ExtDetail: View {
+    @ObservedObject private var zoom = ClientZoom.shared
+    let key: String
+    @ObservedObject var model: BotAdminModel
+    @State private var bot: ExtBot? = nil
+    @State private var name = ""
+    @State private var brief = ""
+    @State private var nameError = ""
+    @State private var saveError = ""
+
+    var body: some View {
+        ScrollView {
+            if let b = bot {
+                VStack(alignment: .leading, spacing: cz(14)) {
+                    HStack {
+                        Text(b.name).font(UI.title3.bold()).lineLimit(1).truncationMode(.tail)
+                        Badge(text: "外部 · " + b.source.label, fg: Color.purple, bg: Color.purple.opacity(0.12))
+                        Spacer()
+                        TwoClickButton(title: "移除", confirm: "再点一次移除") {
+                            do { try ExternalBots.remove(key); model.reload() } catch { saveError = BotAdmin.reason(error) }
+                        }
+                    }
+                    Text("来自\(b.source == .orca ? " Orca 的 bot" : "灵基 Build 的智能体")「\(b.refName)」。改了就存，助手页签下一轮就用上；移除后\(bossName)和别的 bot 都叫不到它了，Orca / Build 那边不受影响。")
+                        .font(UI.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: cz(4)) {
+                        HStack(alignment: .firstTextBaseline) { Text("名字").font(UI.headline); Text("\(bossName)和别的 bot 都按这个名字认它").font(UI.caption).foregroundStyle(.secondary) }
+                        TextField("名字", text: Binding(get: { name }, set: { name = $0; save() })).textFieldStyle(ZFieldStyle())
+                        if !nameError.isEmpty { Text(nameError).font(UI.caption).foregroundStyle(Pal.red) }
+                    }
+                    VStack(alignment: .leading, spacing: cz(4)) {
+                        HStack(alignment: .firstTextBaseline) { Text("职责").font(UI.headline); Text("\(bossName)按这个决定交不交给它；默认是它那边自己的介绍").font(UI.caption).foregroundStyle(.secondary) }
+                        TextField("它负责什么", text: Binding(get: { brief }, set: { brief = $0; save() }), axis: .vertical)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: cz(13)))
+                            .lineLimit(1...)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, cz(7)).padding(.vertical, cz(5))
+                            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: cz(5)))
+                            .overlay(RoundedRectangle(cornerRadius: cz(5)).stroke(Color.gray.opacity(0.35)))
+                    }
+                    Text(b.source == .orca
+                         ? "\(bossName)派活给它时自己判断：接着它上次在做的同一件事，就续在上次那个 Orca 对话里；新的事就新开一个对话。它要主人确认的，\(bossName)会转述给你，你回了再续到同一个对话。"
+                         : "每次在本机 Build 里用这个智能体新开一次对话（完全权限）；接着上次的事时，桌宠把前几轮的摘要带上。")
+                        .font(UI.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if !saveError.isEmpty { Text(saveError).font(UI.caption).foregroundStyle(Pal.red) }
+                }
+                .padding(UI.pad)
+            } else {
+                Label("这个外部 bot 已经移除了", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Pal.orange).padding(UI.pad)
+            }
+        }
+        .onAppear {
+            bot = ExternalBots.get(key)
+            name = bot?.name ?? ""; brief = bot?.brief ?? ""
+        }
+    }
+
+    private func save() {
+        do {
+            nameError = try ExternalBots.update(key, name: name, brief: brief) ?? ""
+            saveError = ""
+            bot = ExternalBots.get(key)
+            if nameError.isEmpty, let i = model.entries.firstIndex(where: { $0.key == key }), model.entries[i].name != name { model.entries[i].name = name }
+        } catch { saveError = "没存上：" + BotAdmin.reason(error) }
     }
 }

@@ -199,6 +199,7 @@ enum AssistantTest {
 
         print("\n[灵基 Build 来源（假的 linky）]")
         fails += await BuildTest.unit()
+        fails += await ExternalTest.unit()
 
         for f in ["weekly", "oldie", "bad name", "caller"] { try? fm.removeItem(atPath: dir + "/\(f).md") }
         print("\n[assist] unit：\(fails == 0 ? "全部通过" : "失败 \(fails) 项")")
@@ -376,14 +377,16 @@ enum AssistantTest {
         let h = AssistFiles.helpers
         try? "---\nname: 周报 bot\ncaps: note, conv\nformat: 2\n---\n每周五汇总待测和备忘，写一段本周进展。\n\n- 先看还有几条待测、挂了多久\n- 再看这周记过的备忘，按项目分组\n- 最后写三五句话，交给主人过目\n".write(toFile: h + "/weekly.md", atomically: true, encoding: .utf8)
         AssistRuntimes.set("weekly", BotRuntime(ai: "lingee", model: "fast"))
-        let shots: [(String, String)] = [("coordinator", "bots-coordinator.png"), ("note", "bots-builtin.png"), ("weekly", "bots-custom.png")]
+        let xk = (try? ExternalBots.add(ExtCandidate(source: .orca, ref: "demo-orca", name: "研发助手", desc: "读写需求、缺陷这些工作项"))) ?? ""
+        let shots: [(String, String)] = [("coordinator", "bots-coordinator.png"), ("note", "bots-builtin.png"), ("weekly", "bots-custom.png"),
+                                         (xk, "bots-external.png"), (BotAdminModel.addExtKey, "bots-addext.png")]
         func next(_ i: Int) {
-            guard i < shots.count else { try? FileManager.default.removeItem(atPath: h + "/weekly.md"); AssistRuntimes.remove("weekly"); done(0); return }
+            guard i < shots.count else { try? FileManager.default.removeItem(atPath: h + "/weekly.md"); AssistRuntimes.remove("weekly"); try? ExternalBots.remove(xk); done(0); return }
             let host = NSHostingView(rootView: BotsView(initial: shots[i].0).frame(width: 900, height: 820))
             let win = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: 900, height: 820), styleMask: [.borderless], backing: .buffered, defer: false)
             win.appearance = NSAppearance(named: .aqua)
             win.contentView = host; win.alphaValue = 0; win.orderFront(nil)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + (shots[i].0 == BotAdminModel.addExtKey ? 4.0 : 1.0)) {
                 host.layoutSubtreeIfNeeded()
                 if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
                     host.cacheDisplay(in: host.bounds, to: rep)

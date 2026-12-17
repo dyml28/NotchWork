@@ -238,6 +238,12 @@ struct AsstHelperCard: View {
                     .font(.system(size: FS.small)).foregroundStyle(Color(red: 0.62, green: 0.54, blue: 1))
                     .fixedSize(horizontal: false, vertical: true)
             }
+            // 外部 bot：来源，这次是接着上次的对话还是新开
+            if let x = m.ext, !x.isEmpty {
+                Label(x, systemImage: "arrow.up.forward.app")
+                    .font(.system(size: FS.small)).foregroundStyle(Color(red: 0.45, green: 0.75, blue: 0.95))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let t = m.task, !t.isEmpty {
                 Text("任务：" + t).font(.system(size: FS.small)).foregroundStyle(Color(white: 0.55)).fixedSize(horizontal: false, vertical: true)
             }
@@ -247,6 +253,9 @@ struct AsstHelperCard: View {
                 }.padding(8).background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: 8))
             } else if m.status == "running", let last = calls.last {
                 Text("正在跑：" + Self.short(last.command)).font(.system(size: FS.small, design: .monospaced)).foregroundStyle(Color(white: 0.5)).lineLimit(1)
+            } else if m.status == "running", let x = m.ext, !x.isEmpty {
+                Text(x.contains("Orca") ? "在 Orca 里它自己的对话中做，按它那边的规矩和权限，做完把回复交回这里" : "在本机 Build 里做，中间过程在灵基客户端里看得到，做完把结果交回这里")
+                    .font(.system(size: FS.small)).foregroundStyle(Color(white: 0.5)).fixedSize(horizontal: false, vertical: true)
             } else if m.status == "running", m.backend == AssistBackend.build.rawValue {
                 Text("在本机 Build 里做，中间过程在灵基客户端里看得到，做完把结果交回这里").font(.system(size: FS.small)).foregroundStyle(Color(white: 0.5)).fixedSize(horizontal: false, vertical: true)
             }

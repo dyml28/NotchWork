@@ -51,7 +51,10 @@ enum BuildTest {
         if "【bot 结果】" in m:
             reply = "汇报：备忘 bot 说有 3 条备忘。"
         elif "主人说：" in m:
-            if "介绍" in m:
+            pf = os.path.join(d, "plan.txt")
+            if os.path.exists(pf):
+                reply = open(pf).read()
+            elif "介绍" in m:
                 reply = json.dumps({"reply": "我是总管（假的 Build）"}, ensure_ascii=False)
             else:
                 reply = json.dumps({"tasks": [{"bot": "note", "task": "数一下备忘", "agent": "agent-b", "why": "数备忘，产品经理就够"}]}, ensure_ascii=False)
