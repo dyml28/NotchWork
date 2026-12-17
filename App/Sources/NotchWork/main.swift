@@ -66,6 +66,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let p = ProcessInfo.processInfo.environment["NOTCH_PAGE"], let pg = Page(rawValue: p) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.nav.page = pg; self?.openClient(work: nil) }
         }
+        // 程序坞图标常驻：正式启动就切成普通应用，关客户端窗口也不切回去，只有退出应用才消失
+        // （各种测试 / 截图模式在上面就返回了，仍是无图标的附属模式；Info.plist 里的 LSUIElement 也是为了它们）
+        NSApp.setActivationPolicy(.regular)
         // 找命令用的登录 shell PATH：后台问一次，问到了再刷新一遍工具状态
         // 问到了再检测装了的 AI 能不能用（后台、有缓存，弹窗只读结果）
         ToolFinder.warmUp { Task { @MainActor in ToolsStore.shared.tick += 1; ToolsStore.shared.checkHealth(); YzjSelfChat.shared.refresh() } }
@@ -82,15 +85,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                               onOpenNotes: { [weak self] in self?.nav.page = .notes; self?.openClient(work: nil) })
     }
 
-    /// 再次打开 App（比如在访达里双击）时，打开客户端
+    /// 点程序坞图标、或再次打开 App（比如在访达里双击）时：客户端没开就打开，开着就叫到前面
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         openClient(work: nil); return true
     }
 
+    /// 关掉最后一个窗口不退出：小龙照常在，程序坞图标也在
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
     /// 客户端窗口（记位置、叫到前面、拖动交给系统，见 ClientWindow.swift）
     private lazy var client: ClientWindowController = {
         let c = ClientWindowController { [nav] in AnyView(ClientRoot(nav: nav)) }
-        c.onClose = { NSApp.setActivationPolicy(.accessory) }
+        // 关窗口不动程序坞图标（事项189）：应用照常运行，小龙还在，点图标再打开
         return c
     }()
 
