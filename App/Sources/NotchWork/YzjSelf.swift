@@ -148,6 +148,8 @@ final class YzjSelfChat: ObservableObject {
         var summary: String? = nil
         /// 这条消息自己带的附件（还没下载）
         var files: [Attach] = []
+        /// 云之家上的发送时间（判断是不是连着发的）
+        var time: Date? = nil
     }
 
     /// 交给总管的一件事
@@ -165,6 +167,10 @@ final class YzjSelfChat: ObservableObject {
     static let talkWindow: TimeInterval = 10 * 60
     static let maxDownload = 30 * 1024 * 1024
     static let maxInline = 20000
+    /// 前后这么多秒内连着发的文字和附件算同一件事
+    static let joinWindow: TimeInterval = 10
+    /// 文字在说附件、附件还没到时，最多等几秒（测试时调短）
+    var attachWait: TimeInterval = 8
     static var filesDir: String { (Paths.home as NSString).appendingPathComponent("yzj-files") }
 
     /// 设置里那一项上显示的一句话；problem 为真时显示成提醒色
@@ -470,8 +476,8 @@ final class YzjSelfChat: ObservableObject {
                     let t = pick(m)
                     let fs = state.sent.contains(id) ? [] : Self.attachments(m)
                     let r = Self.reply(m)
-                    pending.append(Entry(id: id, text: t, finished: t == nil && fs.isEmpty, replyTo: r.to, replyRoot: r.root, summary: r.summary, files: fs))
                     let st = (m["sendTime"] as? String) ?? ""
+                    pending.append(Entry(id: id, text: t, finished: t == nil && fs.isEmpty, replyTo: r.to, replyRoot: r.root, summary: r.summary, files: fs, time: YzjLog.parse(st)))
                     let lag = YzjLog.parse(st).map { "，晚了 \(Int(Date().timeIntervalSince($0).rounded()))s" } ?? ""
                     let what = t != nil ? "交给总管" + (fs.isEmpty ? "" : "（带 \(fs.count) 个附件）") : fs.isEmpty ? "跳过" : "附件 \(fs.count) 个"
                     YzjLog.write("新消息 \(id) 发送于 \(st)\(lag) \(what)")
@@ -566,23 +572,69 @@ final class YzjSelfChat: ObservableObject {
     // MARK: 交给总管、发回去
 
     private func drain() {
-        guard !working, let e = pending.first(where: { !$0.finished }) else { return }
+        guard !working, let i0 = pending.firstIndex(where: { !$0.finished }) else { return }
         working = true
+        var ids = gather(from: i0)
         advance()
         // 刚遇到限流、登录过期的，那句提示留着，不盖掉
         if !problem && Date() >= notBefore { listening() }
         Task {
+            var e = self.combine(ids)
+            // 文字在说附件、附件还没到：短等一下，看附件会不会跟着到（下一次读取最多 5 秒后）
+            if let t = e.text, e.files.isEmpty, e.replyTo == nil, e.replyRoot == nil, Self.mentionsFile(t), self.waiting(self.now()).isEmpty {
+                let t0 = Date(), end = t0.addingTimeInterval(self.attachWait)
+                var got = false
+                while Date() < end, !self.halted {
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                    let more = self.lateFiles(after: ids, near: e.time)
+                    if !more.isEmpty { ids += more; e = self.combine(ids); got = true; break }
+                }
+                YzjLog.write("等附件 \(Int(Date().timeIntervalSince(t0) * 1000))ms \(got ? "到了，合成一件事" : "没到，照常处理")")
+            }
+            if ids.count > 1 { YzjLog.write("连着发的 \(ids.count) 条合成一件事交给总管") }
             let job = await self.prepare(e)
             if self.halted { return }
-            if let job { await self.run(e, job) }
+            if let job { await self.run(e, job); for id in ids where id != e.id { self.link(id, job.thread) } }
             if self.halted { return }
-            if let i = self.pending.firstIndex(where: { $0.id == e.id }) { self.pending[i].finished = true }
+            for id in ids { if let i = self.pending.firstIndex(where: { $0.id == id }) { self.pending[i].finished = true } }
             self.working = false
             self.tidyFiles()
             self.advance()
             if self.active && !self.problem && Date() >= self.notBefore { self.listening() }
             self.drain()
         }
+    }
+
+    /// 从排在最前面的这条起，前后 10 秒内连着发的文字和附件（最多一句文字）算同一件事
+    func gather(from i0: Int) -> [String] {
+        var ids = [pending[i0].id]
+        var texts = pending[i0].text == nil ? 0 : 1
+        var last = pending[i0].time
+        var j = i0 + 1
+        while j < pending.count {
+            let p = pending[j]; j += 1
+            if p.finished { continue }
+            guard let a = last, let b = p.time, abs(b.timeIntervalSince(a)) <= Self.joinWindow else { break }
+            if p.text != nil { if texts >= 1 { break }; texts += 1 }
+            ids.append(p.id); last = b
+        }
+        return ids
+    }
+    /// 等附件时，排队里新来的、和这句文字前后 10 秒内的附件
+    func lateFiles(after ids: [String], near t: Date?) -> [String] {
+        guard let t else { return [] }
+        return pending.filter { !$0.finished && !ids.contains($0.id) && $0.text == nil && !$0.files.isEmpty && $0.time.map { abs($0.timeIntervalSince(t)) <= Self.joinWindow } == true }.map(\.id)
+    }
+    /// 几条合成一条：用其中那句文字（没有就用第一条），附件按先后都带上
+    func combine(_ ids: [String]) -> Entry {
+        let es = ids.compactMap { id in pending.first { $0.id == id } }
+        guard var main = es.first(where: { $0.text != nil }) ?? es.first else { return Entry(id: ids.first ?? "", text: nil, finished: true) }
+        main.files = es.flatMap(\.files)
+        return main
+    }
+    /// 文字里在说附件（这个方案、文件、截图……）
+    static func mentionsFile(_ s: String) -> Bool {
+        s.range(of: #"(附件|文件|文档|截图|图片|照片|表格|日志|方案|报告|材料|pdf|PDF|word|Word|excel|Excel|发你|发给你|这张图|(看|瞧)(下|一下|看)?这(个|份|张|篇))"#, options: .regularExpression) != nil
     }
 
     /// 想好这条要交给总管什么；单独发来、先存着的附件返回 nil（不回消息）

@@ -209,6 +209,7 @@ enum YzjSelfTest {
                 return (true, "做好了：" + text)
             }
             y.ackDelay = 0.8
+            y.attachWait = 2
             return y
         }
 
@@ -429,6 +430,63 @@ enum YzjSelfTest {
         await y.tick(); await idle(y)
         check("读附件内容的规则：文字类直接读、扩展名认图片", YzjSelfChat.textExt.contains("md") && YzjSelfChat.imageExt.contains("png"))
         check("认得出回复在要文件", YzjSelfChat.asksForFile("请把文件发我") && YzjSelfChat.asksForFile("把截图贴过来看看") && !YzjSelfChat.asksForFile("做好了：备忘已记"))
+        print("[yzj] 连着发的文字和附件算一件事")
+        shift += 4 * 3600
+        await y.tick(); await idle(y)
+        // 先文字后附件，同一次读到
+        var g = got.count, sn0 = sent.count
+        say("你看下这个改造方案是否合理")
+        let tA = lastId
+        sayFile("方案A.md", "方案A的内容")
+        await y.tick(); await idle(y)
+        check("先文字后附件、同一次读到：只交给总管一次，带着附件", got.count == g + 1 && got.last == "你看下这个改造方案是否合理" && ((fns.last ?? nil) ?? "").contains("方案A的内容"), got[g...].joined(separator: " | "))
+        check("只回一次，引用那句文字", sent.count == sn0 + 1 && ((sent.last?["param"] as? [String: Any])?["replyMsgId"] as? String) == tA, "\(sent.count - sn0)")
+        await y.tick(); await idle(y)
+        // 先附件后文字，同一次读到
+        g = got.count; sn0 = sent.count
+        sayFile("方案B.md", "方案B的内容")
+        say("帮我评估下合不合理")
+        let tB = lastId
+        await y.tick(); await idle(y)
+        check("先附件后文字、同一次读到：只交给总管一次，带着附件", got.count == g + 1 && got.last == "帮我评估下合不合理" && ((fns.last ?? nil) ?? "").contains("方案B的内容") && !((fns.last ?? nil) ?? "").contains("之前单独发来"), got[g...].joined(separator: " | "))
+        check("只回一次，引用那句文字", sent.count == sn0 + 1 && ((sent.last?["param"] as? [String: Any])?["replyMsgId"] as? String) == tB, "\(sent.count - sn0)")
+        check("附件用过就不算待用", y.waiting(y.now()).isEmpty)
+        await y.tick(); await idle(y)
+        // 文字先到，附件下一次读取才到
+        g = got.count; sn0 = sent.count
+        YzjLog.memory = []
+        say("看下这个文件")
+        await y.tick()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        check("文字在说附件、附件还没到：先等着，不交给总管", got.count == g)
+        sayFile("方案C.md", "方案C的内容")
+        await y.tick(); await idle(y)
+        check("附件下一次读取才到：等到了合成一件事，只交给总管一次", got.count == g + 1 && got.last == "看下这个文件" && ((fns.last ?? nil) ?? "").contains("方案C的内容"), got[g...].joined(separator: " | "))
+        check("只回一次", sent.count == sn0 + 1, "\(sent.count - sn0)")
+        check("日志记了等附件和合并", (YzjLog.memory ?? []).joined().contains("等附件 ") && (YzjLog.memory ?? []).joined().contains("到了，合成一件事"))
+        await y.tick(); await idle(y)
+        // 说了附件但一直没来：等一小会儿照常处理
+        g = got.count
+        let tw = Date()
+        say("帮我看下这个方案")
+        await y.tick(); await idle(y)
+        let waited = Date().timeIntervalSince(tw)
+        check("说了附件但没来：短等后照常交给总管（不带附件）", got.count == g + 1 && fns.last! == nil && waited >= 2 && waited < 6, "等了 \(waited) 秒")
+        await y.tick(); await idle(y)
+        // 普通消息不等
+        YzjLog.memory = []
+        let tn = Date()
+        say("我有几条待测？")
+        await y.tick(); await idle(y)
+        check("普通消息不等附件，不变慢", !(YzjLog.memory ?? []).joined().contains("等附件") && Date().timeIntervalSince(tn) < 1.5, "\(Date().timeIntervalSince(tn))")
+        // 两句文字连着发，不合并
+        g = got.count
+        say("第一句话")
+        say("第二句话")
+        await y.tick(); await idle(y)
+        check("连着发的两句文字仍是两件事", Array(got[g...]) == ["第一句话", "第二句话"], got[g...].joined(separator: " | "))
+        await y.tick(); await idle(y)
+        check("能认出文字在说附件", YzjSelfChat.mentionsFile("你看下这个build改造方案是否合理") && YzjSelfChat.mentionsFile("看下这个") && !YzjSelfChat.mentionsFile("我有几条待测？"))
         let ra = YzjSelfChat.attachments(["msgId": "x", "msgType": "file", "param": ["file_id": "abc", "name": "a.md", "ext": "md", "size": "10756"]])
         check("真实格式的文件消息认得出附件（大小是文字）", ra.count == 1 && ra[0].fileId == "abc" && ra[0].name == "a.md" && ra[0].size == 10756 && ra[0].msg == "x")
         shift = 0
