@@ -19,15 +19,15 @@ struct WorkItemsClientView: View {
         let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
         let list = WorkItemJudge.sort(searching ? store.items.filter { $0.matches(query) } : (showArchived ? store.archived : store.visible))
         VStack(alignment: .leading, spacing: UI.gap) {
-            HStack(spacing: 10) {
+            HStack(spacing: cz(10)) {
                 SegTabs(items: [(false, "进行中 \(store.visible.count)"), (true, "已归档 \(store.archived.count)")], selection: $showArchived)
                     .opacity(searching ? 0.5 : 1)
-                HStack(spacing: 6) {
+                HStack(spacing: cz(6)) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("搜标题或编号（进行中和已归档一起搜）", text: $query).textFieldStyle(.plain).font(UI.body)
                     if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }.buttonStyle(.plain) }
                 }
-                .padding(.horizontal, 9).frame(height: 26).frame(maxWidth: 320)
+                .padding(.horizontal, cz(9)).frame(height: cz(26)).frame(maxWidth: cz(320))
                 .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: UI.chipRadius, style: .continuous))
                 Spacer()
             }.padding(.horizontal, UI.pad)
@@ -61,27 +61,27 @@ struct WorkItemClientRow: View {
     }
 
     func tag(_ t: String, _ c: Color) -> some View {
-        Text(t).font(.system(size: 11, weight: .medium)).lineLimit(1).fixedSize()
-            .padding(.horizontal, 6).padding(.vertical, 1)
-            .foregroundStyle(c).background(c.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
+        Text(t).font(.system(size: cz(11), weight: .medium)).lineLimit(1).fixedSize()
+            .padding(.horizontal, cz(6)).padding(.vertical, cz(1))
+            .foregroundStyle(c).background(c.opacity(0.14), in: RoundedRectangle(cornerRadius: cz(5)))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text(item.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                Spacer(minLength: 6)
+        VStack(alignment: .leading, spacing: cz(4)) {
+            HStack(spacing: cz(6)) {
+                Text(item.title).font(.system(size: cz(13), weight: .medium)).lineLimit(1)
+                Spacer(minLength: cz(6))
                 if archived { tag("已归档", .gray) }
                 if !item.typeName.isEmpty { tag(item.typeName, Self.typeColor(item.typeName)) }
                 tag(item.verdict, Self.verdictColor(item.verdict))
                 if let sc = item.score { tag("\(sc) 分", item.ready(WorkItemJudge.threshold) ? .green : .orange) }
             }
             Text(item.summary ?? item.reason).font(UI.body).foregroundStyle(.secondary).lineLimit(2)
-            HStack(spacing: 6) {
+            HStack(spacing: cz(6)) {
                 Button {
                     if let u = URL(string: item.url), !item.url.isEmpty { NSWorkspace.shared.open(u) }
                 } label: {
-                    HStack(spacing: 2) { Text(item.code); Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .semibold)) }
+                    HStack(spacing: cz(2)) { Text(item.code); Image(systemName: "arrow.up.right").font(.system(size: cz(9), weight: .semibold)) }
                         .font(UI.meta).foregroundStyle(UI.accent)
                 }.buttonStyle(.plain).help("在浏览器打开 Linky 里这条工作项")
                 Text(([item.status] + (item.updatedAt.map { ["最近更新 " + $0] } ?? []) + (item.mine ? ["我处理"] : []) + (item.created ? ["我提的"] : []))
@@ -90,6 +90,6 @@ struct WorkItemClientRow: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .uiCard(padding: 10)
+        .uiCard(padding: cz(10))
     }
 }

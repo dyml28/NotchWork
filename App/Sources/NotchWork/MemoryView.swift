@@ -18,12 +18,12 @@ struct MemoryView: View {
         let searching = !key.trimmingCharacters(in: .whitespaces).isEmpty
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                TextField("搜记忆", text: $key).textFieldStyle(.roundedBorder).padding(10)
+                TextField("搜记忆", text: $key).textFieldStyle(.roundedBorder).padding(cz(10))
                 List(selection: Binding(get: { searching ? nil : cur }, set: { group = $0; key = "" })) {
                     ForEach(groups, id: \.name) { g in
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: cz(2)) {
                             Text(g.name)
-                            Text("\(store.memCount(g.name)) 条" + (g.always == true ? " · 每次都带上" : "")).font(.caption).foregroundStyle(.secondary)
+                            Text("\(store.memCount(g.name)) 条" + (g.always == true ? " · 每次都带上" : "")).font(UI.caption).foregroundStyle(.secondary)
                         }.tag(g.name)
                     }
                 }
@@ -31,14 +31,14 @@ struct MemoryView: View {
                     Button("＋ 新分组") { newGroupName = ""; adding = true }.buttonStyle(.link)
                         .popover(isPresented: $adding) {
                             HStack {
-                                TextField("这组记什么主题", text: $newGroupName).frame(width: 200).onSubmit(addGroup)
+                                TextField("这组记什么主题", text: $newGroupName).frame(width: cz(200)).onSubmit(addGroup)
                                 Button("新建", action: addGroup).buttonStyle(.borderedProminent)
                                     .disabled(newGroupName.trimmingCharacters(in: .whitespaces).isEmpty)
-                            }.padding(12)
+                            }.padding(cz(12))
                         }
                     Spacer()
-                }.padding(10)
-            }.frame(width: 230)
+                }.padding(cz(10))
+            }.frame(width: cz(230))
             Divider()
             Group {
                 if searching { results(Store.searchMemories(store.memories, key), groups) }
@@ -58,8 +58,8 @@ struct MemoryView: View {
 
     func results(_ l: [Memory], _ groups: [MemGroup]) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("找到 \(l.count) 条").font(.callout).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: cz(8)) {
+                Text("找到 \(l.count) 条").font(UI.callout).foregroundStyle(.secondary)
                 ForEach(l) { m in MemoryCard(m: m, groups: groups, showGroup: true, onDelete: { confirmDelete = m }).id(m.id + (m.updatedAt ?? "")) }
             }.padding(UI.pad)
         }
@@ -70,7 +70,7 @@ struct MemoryView: View {
         let l = store.memories.filter { $0.group == g }
         let ordered = l.filter { $0.id == fresh } + l.filter { $0.id != fresh }
         return ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: cz(8)) {
                 GroupHeader(name: g, info: info, count: l.count, onRenamed: { group = $0 })
                 NewMemoryField(group: g, onAdded: { fresh = $0 })
                 if l.isEmpty {
@@ -97,11 +97,11 @@ struct NewMemoryField: View {
     @State private var msg = ""
     @FocusState private var focus: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: cz(4)) {
             TextField("新记一条，写完回车", text: $text).textFieldStyle(.roundedBorder)
                 .focused($focus).onSubmit(save)
                 .onChange(of: focus) { if !focus { save() } }
-            if !msg.isEmpty { Text(msg).font(.caption).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true) }
+            if !msg.isEmpty { Text(msg).font(UI.caption).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true) }
         }
         .onChange(of: group) { text = ""; msg = "" }
     }
@@ -131,10 +131,10 @@ struct GroupHeader: View {
     @FocusState private var nameFocus: Bool
     @FocusState private var descFocus: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                TextField("分组名", text: $text).font(.title3.weight(.semibold)).textFieldStyle(.plain)
-                    .focused($nameFocus).onSubmit(commit).frame(maxWidth: 320)
+        VStack(alignment: .leading, spacing: cz(6)) {
+            HStack(spacing: cz(10)) {
+                TextField("分组名", text: $text).font(UI.title3.weight(.semibold)).textFieldStyle(.plain)
+                    .focused($nameFocus).onSubmit(commit).frame(maxWidth: cz(320))
                     .onChange(of: nameFocus) { if !nameFocus { commit() } }
                 Text("\(count) 条").foregroundStyle(.secondary)
                 Spacer()
@@ -145,7 +145,7 @@ struct GroupHeader: View {
                 .focused($descFocus).onSubmit { store.setMemGroupDesc(name, desc) }
                 .onChange(of: descFocus) { if !descFocus { store.setMemGroupDesc(name, desc) } }
             if info?.always == true && count > MemoryPrompt.residentLimit {
-                Text("这组超过 \(MemoryPrompt.residentLimit) 条了：每周整合记忆时会把相近的合并，保持精简").font(.caption).foregroundStyle(Pal.orange)
+                Text("这组超过 \(MemoryPrompt.residentLimit) 条了：每周整合记忆时会把相近的合并，保持精简").font(UI.caption).foregroundStyle(Pal.orange)
             }
         }
         .onAppear { text = name; desc = info?.desc ?? "" }
@@ -177,25 +177,25 @@ struct MemoryCard: View {
     @FocusState private var textFocus: Bool
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 6) {
+        HStack(alignment: .top, spacing: cz(10)) {
+            VStack(alignment: .leading, spacing: cz(6)) {
                 TextField("内容", text: $text, axis: .vertical).textFieldStyle(.plain).lineLimit(1...20)
                     .focused($textFocus)
                     .onChange(of: text) { schedule() }
-                HStack(spacing: 4) {
-                    Text("适用场景").font(.caption).foregroundStyle(.secondary)
-                    TextField("（不写就是一直适用）", text: $scene).textFieldStyle(.plain).font(.caption)
+                HStack(spacing: cz(4)) {
+                    Text("适用场景").font(UI.caption).foregroundStyle(.secondary)
+                    TextField("（不写就是一直适用）", text: $scene).textFieldStyle(.plain).font(UI.caption)
                         .onChange(of: scene) { schedule() }
                 }
-                HStack(spacing: 8) {
-                    if showGroup { Text(m.group).font(.caption).foregroundStyle(.secondary) }
+                HStack(spacing: cz(8)) {
+                    if showGroup { Text(m.group).font(UI.caption).foregroundStyle(.secondary) }
                     Text([m.from ?? "", String((m.updatedAt ?? m.createdAt ?? "").prefix(10))].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.caption).foregroundStyle(.tertiary)
-                    if !saved.isEmpty { Text(saved).font(.caption).foregroundStyle(.tertiary) }
+                        .font(UI.caption).foregroundStyle(.tertiary)
+                    if !saved.isEmpty { Text(saved).font(UI.caption).foregroundStyle(.tertiary) }
                 }
             }
             Spacer(minLength: 0)
-            VStack(alignment: .trailing, spacing: 6) {
+            VStack(alignment: .trailing, spacing: cz(6)) {
                 Menu("改分组") {
                     ForEach(groups.filter { $0.name != m.group }, id: \.name) { g in Button(g.name) { move(g.name) } }
                     Divider()
@@ -203,16 +203,16 @@ struct MemoryCard: View {
                 }.fixedSize()
                 .popover(isPresented: $askGroup) {
                     HStack {
-                        TextField("新分组的名字", text: $newGroup).frame(width: 180)
+                        TextField("新分组的名字", text: $newGroup).frame(width: cz(180))
                         Button("确定") { if let n = store.addMemGroup(newGroup) { move(n) }; askGroup = false }
                             .buttonStyle(.borderedProminent).disabled(newGroup.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }.padding(12)
+                    }.padding(cz(12))
                 }
                 Button("删除", action: onDelete).buttonStyle(.link)
             }
         }
-        .padding(12)
-        .background(Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .padding(cz(12))
+        .background(Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: cz(10)))
         .onAppear {
             text = m.text; scene = m.scene ?? ""
             if focus { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { textFocus = true } }

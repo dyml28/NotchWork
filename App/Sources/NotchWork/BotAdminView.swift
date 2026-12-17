@@ -36,12 +36,12 @@ struct BotsView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: cz(8)) {
                 List(selection: Binding(get: { m.selected }, set: { if let k = $0 { m.selected = k } })) {
                     ForEach(m.entries) { e in row(e).tag(e.key) }
                 }
                 .listStyle(.sidebar)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: cz(4)) {
                     if creating {
                         HStack {
                             TextField("新 bot 的名字，回车建好", text: $m.newName)
@@ -49,13 +49,13 @@ struct BotsView: View {
                                 .onSubmit { m.create(); if m.newError.isEmpty { creating = false } }
                             Button("取消") { creating = false; m.newName = ""; m.newError = "" }
                         }
-                        if !m.newError.isEmpty { Text(m.newError).font(.caption).foregroundStyle(Pal.red).fixedSize(horizontal: false, vertical: true) }
+                        if !m.newError.isEmpty { Text(m.newError).font(UI.caption).foregroundStyle(Pal.red).fixedSize(horizontal: false, vertical: true) }
                     } else {
                         Button("＋ 新建 bot") { creating = true }
                     }
-                }.padding(.horizontal, 10).padding(.bottom, 10)
+                }.padding(.horizontal, cz(10)).padding(.bottom, cz(10))
             }
-            .frame(width: 230)
+            .frame(width: cz(230))
             Divider()
             Group {
                 if let e = m.entries.first(where: { $0.key == m.selected }) {
@@ -72,13 +72,13 @@ struct BotsView: View {
     }
 
     func row(_ e: BotAdmin.Entry) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: cz(6)) {
             Image(systemName: e.kind == .coordinator ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
                 .foregroundStyle(e.kind == .coordinator ? Pal.blue : .secondary)
             Text(e.name).lineLimit(1).truncationMode(.tail).help(e.name)
             Spacer()
             if e.error != nil { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Pal.orange) }
-            if BotAdmin.isModified(e.key) { Text("改过").font(.caption2).foregroundStyle(.secondary) }
+            if BotAdmin.isModified(e.key) { Text("改过").font(UI.caption).foregroundStyle(.secondary) }
             switch e.kind {
             case .coordinator: Badge(text: "第一层", fg: Pal.blue, bg: Pal.blue.opacity(0.12))
             case .builtin: Badge(text: "内置", fg: .secondary, bg: Color.gray.opacity(0.15))
@@ -112,8 +112,8 @@ struct BrokenDetail: View {
     var error: String
     @ObservedObject var model: BotAdminModel
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(entry.name).font(.title3.bold()).lineLimit(1).truncationMode(.tail).help(entry.name)
+        VStack(alignment: .leading, spacing: cz(10)) {
+            Text(entry.name).font(UI.title3.bold()).lineLimit(1).truncationMode(.tail).help(entry.name)
             Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Pal.orange)
             HStack {
                 Button("重新读一次") { model.reload() }
@@ -151,11 +151,11 @@ struct BotDetail: View {
     private var binding: Binding<BotDoc> { Binding(get: { doc ?? BotDoc(key: key, name: "", brief: "", caps: [], builtin: false) }, set: { doc = $0; save() }) }
 
     @ViewBuilder private var form: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: cz(14)) {
             HStack {
-                Text(doc?.name ?? key).font(.title3.bold())
+                Text(doc?.name ?? key).font(UI.title3.bold())
                 if builtin { Badge(text: "内置", fg: .secondary, bg: Color.gray.opacity(0.15)) } else { Badge(text: "自定义", fg: Pal.green, bg: Pal.green.opacity(0.12)) }
-                if modified { Text("改过，和内置那份不同").font(.caption).foregroundStyle(.secondary) }
+                if modified { Text("改过，和内置那份不同").font(UI.caption).foregroundStyle(.secondary) }
                 Spacer()
                 if builtin {
                     if modified { TwoClickButton(title: "恢复默认", confirm: "再点一次，改动不要了") { BotAdmin.restore(key); load(); model.reload() } }
@@ -167,7 +167,7 @@ struct BotDetail: View {
             }
             Text(builtin ? "改了就存，助手页签下一轮就用上；重装桌宠不会盖掉你的修改，想回到桌宠自带的那份就点「恢复默认」。"
                          : "改了就存，助手页签下一轮就用上。")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(UI.caption).foregroundStyle(.secondary)
 
             field("名字", hint: "\(bossName)和别的 bot 都按这个名字认它") {
                 TextField("名字", text: binding.name).textFieldStyle(.roundedBorder)
@@ -180,9 +180,9 @@ struct BotDetail: View {
                     .font(.body)
                     .lineLimit(1...)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 7).padding(.vertical, 5)
-                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
-                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.gray.opacity(0.35)))
+                    .padding(.horizontal, cz(7)).padding(.vertical, cz(5))
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: cz(5)))
+                    .overlay(RoundedRectangle(cornerRadius: cz(5)).stroke(Color.gray.opacity(0.35)))
             }
             field("拥有的能力", hint: "勾上的它能直接用，用法桌宠会自动告诉它；没勾的需要时会找负责的 bot 帮忙") {
                 ForEach(AssistFiles.groups, id: \.self) { g in
@@ -195,7 +195,7 @@ struct BotDetail: View {
                 }
             }
             Text("怎么叫别的 bot 不用写：桌宠会把别的 bot 是谁、怎么叫告诉每个 bot，它只在自己的能力做不了时才叫。")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(UI.caption).foregroundStyle(.secondary)
             BotRuntimeFields(key: key, field: field)
             if !saveError.isEmpty { err(saveError) }
         }
@@ -203,12 +203,12 @@ struct BotDetail: View {
     }
 
     func field<C: View>(_ title: String, hint: String, @ViewBuilder _ c: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline) { Text(title).font(.headline); Text(hint).font(.caption).foregroundStyle(.secondary) }
+        VStack(alignment: .leading, spacing: cz(4)) {
+            HStack(alignment: .firstTextBaseline) { Text(title).font(UI.headline); Text(hint).font(UI.caption).foregroundStyle(.secondary) }
             c()
         }
     }
-    func err(_ s: String) -> some View { Text(s).font(.caption).foregroundStyle(Pal.red).fixedSize(horizontal: false, vertical: true) }
+    func err(_ s: String) -> some View { Text(s).font(UI.caption).foregroundStyle(Pal.red).fixedSize(horizontal: false, vertical: true) }
 
     func load() {
         do {
@@ -241,31 +241,31 @@ struct CoordinatorDetail: View {
     @State private var modified = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: cz(12)) {
             HStack {
-                Text(bossName).font(.title3.bold()).lineLimit(1).truncationMode(.tail).help(bossName)
+                Text(bossName).font(UI.title3.bold()).lineLimit(1).truncationMode(.tail).help(bossName)
                 Badge(text: "第一层", fg: Pal.blue, bg: Pal.blue.opacity(0.12))
-                if modified { Text("改过，和内置那份不同").font(.caption).foregroundStyle(.secondary) }
+                if modified { Text("改过，和内置那份不同").font(UI.caption).foregroundStyle(.secondary) }
                 Spacer()
                 if modified { TwoClickButton(title: "恢复默认", confirm: "再点一次，改动不要了") { BotAdmin.restore(BotAdmin.coordinatorKey); load(); model.reload() } }
             }
             Label("这里是\(bossName)自己的分派规则：按它把主人的话分给 bot（bot 自己的定义在左边各个 bot 里）。分派规则改坏了，所有 bot 都会分不到活或分错；拿不准就点「恢复默认」。",
                   systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(Pal.orange).font(.callout)
-                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Pal.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+                .foregroundStyle(Pal.orange).font(UI.callout)
+                .padding(cz(10)).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Pal.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: cz(8)))
             Text("改了就存，助手页签下一句话起用新说明（\(bossName)会换个新会话）；重装桌宠不会盖掉你的修改。{{HELPERS}} 会换成现在的 bot 名单，{{CLI}} 换成桌宠的命令行。")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(UI.caption).foregroundStyle(.secondary)
             BossRuntimeLine()
             if loaded && !text.contains("{{HELPERS}}") {
-                Text("说明里没有 {{HELPERS}}：\(bossName)看不到 bot 名单，就不知道能分给谁").font(.caption).foregroundStyle(Pal.red)
+                Text("说明里没有 {{HELPERS}}：\(bossName)看不到 bot 名单，就不知道能分给谁").font(UI.caption).foregroundStyle(Pal.red)
             }
             TextEditor(text: Binding(get: { text }, set: { text = $0; save() }))
-                .font(.system(size: 12, design: .monospaced))
-                .padding(4)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.3)))
+                .font(.system(size: cz(12), design: .monospaced))
+                .padding(cz(4))
+                .overlay(RoundedRectangle(cornerRadius: cz(6)).stroke(Color.gray.opacity(0.3)))
                 .disabled(!loaded)
-            if !error.isEmpty { Text(error).font(.caption).foregroundStyle(Pal.red) }
+            if !error.isEmpty { Text(error).font(UI.caption).foregroundStyle(Pal.red) }
         }
         .padding(UI.pad)
         .onAppear(perform: load)
@@ -302,7 +302,7 @@ struct BotRuntimeFields<F: View>: View {
     var body: some View {
         _ = tools.tick
         let boss = AssistantStore.shared
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: cz(14)) {
             field("用哪个 AI", "默认跟着\(bossName)（在弹窗助手页签顶上切）") {
                 AnyView(Picker("", selection: Binding(get: { rt.ai ?? Self.followTag }, set: { v in
                     rt.ai = v == Self.followTag ? nil : v
@@ -315,7 +315,7 @@ struct BotRuntimeFields<F: View>: View {
                         Text(b.label + (AssistRuntimes.unusableWhy(b.rawValue).map { "（现在用不了：\($0)）" } ?? "")).tag(b.rawValue)
                     }
                     if let ai = rt.ai, AssistBackend(rawValue: ai) == nil { Text(ai + "（桌宠已经不支持了）").tag(ai) }
-                }.labelsHidden().pickerStyle(.menu).frame(maxWidth: 360, alignment: .leading))
+                }.labelsHidden().pickerStyle(.menu).frame(maxWidth: cz(360), alignment: .leading))
             }
             field("模型", rt.ai == nil ? "跟着\(bossName)用的模型" : "「默认」就是这个 AI 自己的默认模型；列表是从它那里取来的，没有的可以手填") {
                 AnyView(modelControl)
@@ -323,11 +323,11 @@ struct BotRuntimeFields<F: View>: View {
             if let ai = rt.ai {
                 if let why = AssistRuntimes.unusableWhy(ai) {
                     Label("\(AssistRuntimes.label(ai)) 现在用不了（\(why)）：派给它时会先用\(bossName)的，并在回复卡片上说一句", systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true)
+                        .font(UI.caption).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text((ai == AssistBackend.build.rawValue ? "用灵基 Build 时，\(bossName)分派给它时会看 Build 有哪些智能体，按事情替它挑一个（或不指定），并写一句为什么。" : "")
                          + "选的 AI 以后被关掉、卸掉或用不了时，这个 bot 会自动用\(bossName)的，并在它的回复卡片上说一句。")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .font(UI.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -343,8 +343,8 @@ struct BotRuntimeFields<F: View>: View {
     @ViewBuilder private var modelControl: some View {
         if let b = rt.ai.flatMap({ AssistBackend(rawValue: $0) }) {
             let opts = cat.options(b)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: cz(6)) {
+                HStack(spacing: cz(8)) {
                     Picker("", selection: Binding(get: { manual ? Self.manualTag : (rt.model ?? Self.defaultTag) }, set: { v in
                         if v == Self.manualTag { manual = true; typed = rt.model ?? ""; return }
                         manual = false; typed = ""
@@ -354,16 +354,16 @@ struct BotRuntimeFields<F: View>: View {
                         Text(cat.defaultLabel(b)).tag(Self.defaultTag)
                         ForEach(opts, id: \.id) { o in Text(o.name == o.id ? o.id : "\(o.name)（\(o.id)）").tag(o.id) }
                         Text("手填…").tag(Self.manualTag)
-                    }.labelsHidden().pickerStyle(.menu).frame(maxWidth: 360, alignment: .leading)
-                    if cat.isLoading(b) { ProgressView().controlSize(.small); Text("正在取模型列表…").font(.caption).foregroundStyle(.secondary) }
+                    }.labelsHidden().pickerStyle(.menu).frame(maxWidth: cz(360), alignment: .leading)
+                    if cat.isLoading(b) { ProgressView().controlSize(UI.smallControl); Text("正在取模型列表…").font(UI.caption).foregroundStyle(.secondary) }
                 }
                 if manual {
                     TextField("模型名，比如 \(opts.first?.id ?? "工具里显示的模型编号")", text: Binding(get: { typed }, set: { typed = $0; rt.model = $0; save() }))
-                        .textFieldStyle(.roundedBorder).frame(maxWidth: 360)
+                        .textFieldStyle(.roundedBorder).frame(maxWidth: cz(360))
                 }
                 if !cat.isLoading(b) && opts.isEmpty {
                     Text("没取到 \(b.label) 的模型列表" + (cat.error(b).map { "（\($0)）" } ?? "") + "，可以选「手填…」")
-                        .font(.caption).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true)
+                        .font(UI.caption).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true)
                 }
             }
         } else if rt.ai == nil {
@@ -382,6 +382,6 @@ struct BossRuntimeLine: View {
     @ObservedObject var cat = ModelCatalog.shared
     var body: some View {
         Text("\(bossName)现在用 \(a.backend.label) · \(cat.name(a.backend, a.model))，在弹窗「助手」页签顶上的小胶囊里切换；每个 bot 默认跟着\(bossName)，也可以在左边选中它单独选。")
-            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            .font(UI.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }

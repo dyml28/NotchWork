@@ -186,10 +186,10 @@ struct ReplyTextField: NSViewRepresentable {
         tv.textContainer?.lineFragmentPadding = 0
         tv.textContainer?.widthTracksTextView = true
         let color: NSColor = dark ? NSColor(white: 0.92, alpha: 1) : .labelColor
-        tv.font = .systemFont(ofSize: dark ? FS.body : 13)
+        tv.font = .systemFont(ofSize: dark ? FS.body : cz(13))
         tv.textColor = color
         tv.insertionPointColor = color
-        tv.typingAttributes = [.font: NSFont.systemFont(ofSize: dark ? FS.body : 13), .foregroundColor: color]
+        tv.typingAttributes = [.font: NSFont.systemFont(ofSize: dark ? FS.body : cz(13)), .foregroundColor: color]
         tv.string = text
         tv.onSubmit = onSubmit
         tv.onAttach = onAttach

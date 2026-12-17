@@ -145,7 +145,7 @@ final class RichEditorController: ObservableObject {
     private var created: [ImageToken] = []
 
     /// 弹窗里的编辑框 14（FS.body），客户端里仍是 13
-    var font: NSFont { .systemFont(ofSize: dark ? FS.body : 13) }
+    var font: NSFont { .systemFont(ofSize: dark ? FS.body : cz(13)) }
     var textColor: NSColor { dark ? .white : .labelColor }
     var attrs: [NSAttributedString.Key: Any] { [.font: font, .foregroundColor: textColor] }
 

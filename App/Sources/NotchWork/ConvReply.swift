@@ -592,8 +592,8 @@ struct ReplyArea: View {
     private var blocked: Bool { running && !isLingee }
     @State private var confirmStop = false
     private var composing: Bool { rs.composing.contains(c.id) }
-    private var fs: CGFloat { dark ? FS.small : 12 }
-    private var body_fs: CGFloat { dark ? FS.body : 13 }
+    private var fs: CGFloat { dark ? FS.small : cz(12) }
+    private var body_fs: CGFloat { dark ? FS.body : cz(13) }
     private var sub: Color { dark ? Color(white: 0.55) : .secondary }
     private var fg: Color { dark ? Color(white: 0.8) : .primary }
 
@@ -637,7 +637,7 @@ struct ReplyArea: View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topLeading) {
                 ReplyTextField(text: $text, dark: dark, onSubmit: { submit() }, onAttach: { files.append(contentsOf: $0) })
-                    .frame(height: 76)
+                    .frame(height: dark ? 76 : cz(76))
                     .background(dark ? Color(white: 0.16) : Color(white: 0.5).opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
                 if text.isEmpty {
                     Text("回车发送，Shift+回车换行，可粘贴或拖进图片").font(.system(size: body_fs)).foregroundStyle(sub.opacity(0.7)).padding(.top, 6).padding(.leading, 6).allowsHitTesting(false)

@@ -182,8 +182,9 @@ final class ClientWindowController: NSObject, NSWindowDelegate {
     static let frameKey = "clientWindowFrame"
     /// 以前用系统自动存的位置（setFrameAutosaveName），第一次升级时从这里接过来
     static let legacyKey = "NSWindow Frame ClientWindow"
-    static let defaultSize = NSSize(width: 1000, height: 660)
-    static let minSize = NSSize(width: 860, height: 560)
+    /// 默认大小、最小尺寸跟着设置里的「字体大小」放大（数字是「标准」档）
+    static var defaultSize: NSSize { NSSize(width: cz(1000), height: cz(660)) }
+    static var minSize: NSSize { NSSize(width: cz(860), height: cz(560)) }
     /// 判断「顶部还能抓到」用的标题栏高度
     static let dragStripHeight: CGFloat = 28
 
@@ -234,10 +235,37 @@ final class ClientWindowController: NSObject, NSWindowDelegate {
         w.setFrame(Self.restoredFrame(saved: Self.savedString(), visibleFrames: NSScreen.screens.map(\.visibleFrame),
                                       main: NSScreen.main?.visibleFrame ?? NSScreen.screens.first?.visibleFrame), display: false)
         w.delegate = self
+        // 设置里改了「字体大小」（存在系统偏好里）：最小尺寸跟着变
+        scaleSeen = ClientScale.current
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, ClientScale.current != self.scaleSeen else { return }
+                self.scaleSeen = ClientScale.current
+                self.applyScale()
+            }
+        }
         prepare?(w)
         window = w
         startTrace(w)
         return w
+    }
+
+    private var scaleSeen = ClientScale.fallback
+    /// 改了「字体大小」：最小尺寸跟着变；窗口比新的最小尺寸小就放大到刚好够（左上角不动，不超出所在屏幕）
+    func applyScale() {
+        guard let w = window else { return }
+        let min = Self.minSize
+        w.contentMinSize = min
+        let cur = w.contentRect(forFrameRect: w.frame).size
+        guard cur.width < min.width || cur.height < min.height else { return }
+        var f = w.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: max(cur.width, min.width), height: max(cur.height, min.height))))
+        f.origin = NSPoint(x: w.frame.minX, y: w.frame.maxY - f.height)
+        if let vf = w.screen?.visibleFrame {
+            if f.maxX > vf.maxX { f.origin.x = max(vf.minX, vf.maxX - f.width) }
+            if f.minY < vf.minY { f.origin.y = vf.minY }
+        }
+        w.setFrame(f, display: true)
+        save()
     }
 
     // MARK: 位置

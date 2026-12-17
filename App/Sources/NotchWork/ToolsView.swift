@@ -25,14 +25,14 @@ struct DefaultAISection: View {
             if inst.isEmpty {
                 Text(ToolSwitch.allOffButInstalled ? "外部工具里的 AI 都关掉了，这里没得选。在下面「外部工具」里打开一个。"
                                                    : "本机一个 AI 命令行都没找到。下面「外部工具」里选一个一键安装，装好登录后就能用。")
-                    .font(.caption).foregroundStyle(Pal.orange)
+                    .font(UI.caption).foregroundStyle(Pal.orange)
             } else if let c = AIRuntime(rawValue: pick), !c.installed {
-                Text("选的 \(c.label) " + (c.switchedOff ? "关掉了" : "没装") + "，暂时用 \(auto?.label ?? "")。").font(.caption).foregroundStyle(Pal.orange)
+                Text("选的 \(c.label) " + (c.switchedOff ? "关掉了" : "没装") + "，暂时用 \(auto?.label ?? "")。").font(UI.caption).foregroundStyle(Pal.orange)
             } else if let c = AIRuntime(rawValue: pick), let h = HealthCache.get(c), h.state == .unusable {
-                Text("选的 \(c.label) 现在不可用：\(h.reason)").font(.caption).foregroundStyle(Pal.orange)
+                Text("选的 \(c.label) 现在不可用：\(h.reason)").font(UI.caption).foregroundStyle(Pal.orange)
             } else {
                 Text("一键动作、新建动作时判断怎么做、找可固化的流程、每晚整合、主题卡片都用它。「助手」页签在页签上单独选；回复 Kiro 对话固定用 Kiro。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(UI.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -49,15 +49,15 @@ struct ExternalToolsSection: View {
         let groups = ToolRules.group(rules)
         Section {
             Text("桌宠用到的 AI 命令行和 Orca 都在这里：开着的才会被用到（默认 AI、助手页签、后台功能），关掉的哪里都选不到；开关改了马上生效。")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(UI.caption).foregroundStyle(.secondary)
             if store.status.isEmpty && store.checking {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("正在检测本机装了哪些…").font(.caption).foregroundStyle(.secondary) }
+                HStack(spacing: cz(8)) { ProgressView().controlSize(UI.smallControl); Text("正在检测本机装了哪些…").font(UI.caption).foregroundStyle(.secondary) }
             }
             if ToolFinder.find("npm") == nil {
                 NodeHintRow()
             }
             if !store.status.isEmpty && ToolSwitch.allOffButInstalled {
-                Text("AI 都关掉了：默认 AI 和助手页签现在没得用，打开下面任意一个就行。").font(.caption).foregroundStyle(Pal.orange)
+                Text("AI 都关掉了：默认 AI 和助手页签现在没得用，打开下面任意一个就行。").font(UI.caption).foregroundStyle(Pal.orange)
             }
             ForEach(ExtTool.all) { t in
                 ToolRow(tool: t, rules: groups[t.id] ?? [], ruleMsg: ruleMsg[t.id] ?? "", installRule: { r in installRule(r, t.id) })
@@ -65,17 +65,17 @@ struct ExternalToolsSection: View {
             ForEach(groups[""] ?? []) { r in
                 RuleRow(rule: r, title: r.name, install: { installRule(r, "") })
             }
-            if let m = ruleMsg[""], !m.isEmpty { Text(m).font(.caption).foregroundStyle(.secondary) }
+            if let m = ruleMsg[""], !m.isEmpty { Text(m).font(UI.caption).foregroundStyle(.secondary) }
         } header: {
             HStack {
                 Text("外部工具（桌宠用哪些 AI、规则装没装）")
                 Spacer()
                 if store.checking && !store.status.isEmpty { ProgressView().controlSize(.mini) }
-                Button("重新检测") { store.check(refreshShell: true); reloadRules() }.buttonStyle(.link).font(.caption).disabled(store.checking)
+                Button("重新检测") { store.check(refreshShell: true); reloadRules() }.buttonStyle(.link).font(UI.caption).disabled(store.checking)
             }
         } footer: {
             Text("「登记规则」是写进各工具全局规则里的对话跟进说明，工具按它把对话登记到桌宠。npm 包按本机 npm 自己的设置装（下载源、全局目录都不改），已经装过的照原来的位置更新；官方脚本装在各家默认位置。多数工具装好后要先在终端登录一次。")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(UI.caption).foregroundStyle(.secondary)
         }
         .onAppear { if store.status.isEmpty { store.check() }; reloadRules() }
     }
@@ -129,31 +129,31 @@ struct RuleRow: View {
     var title: String
     var install: () -> Void
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "doc.text").font(.caption).foregroundStyle(.secondary)
-            Text(title).font(.caption)
-            Text(rule.path).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+        HStack(spacing: cz(8)) {
+            Image(systemName: "doc.text").font(UI.caption).foregroundStyle(.secondary)
+            Text(title).font(UI.caption)
+            Text(rule.path).font(.system(size: cz(10), design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
             Spacer()
-            if !rule.parentExists { Text("本机没装这个客户端").font(.caption).foregroundStyle(.secondary) }
+            if !rule.parentExists { Text("本机没装这个客户端").font(UI.caption).foregroundStyle(.secondary) }
             else if rule.installed {
                 Badge(text: "规则已装", fg: Pal.green, bg: Pal.green.opacity(0.12))
-                Button("更新规则", action: install).controlSize(.small)
+                Button("更新规则", action: install).controlSize(UI.smallControl)
             } else {
                 Badge(text: "规则没装", fg: Pal.orange, bg: Pal.orange.opacity(0.12))
-                Button("装上规则", action: install).controlSize(.small).buttonStyle(.borderedProminent)
+                Button("装上规则", action: install).controlSize(UI.smallControl).buttonStyle(.borderedProminent)
             }
         }
-        .padding(.leading, 14)
+        .padding(.leading, cz(14))
     }
 }
 
 struct NodeHintRow: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: cz(4)) {
             Text("本机没找到 Node.js（npm），用 npm 装的工具要先装它。").foregroundStyle(Pal.orange)
-            HStack(spacing: 8) {
+            HStack(spacing: cz(8)) {
                 if ToolFinder.find("brew") != nil { CopyCommand(text: "brew install node") }
-                Link("到 nodejs.org 下载", destination: URL(string: "https://nodejs.org")!).font(.caption)
+                Link("到 nodejs.org 下载", destination: URL(string: "https://nodejs.org")!).font(UI.caption)
             }
         }
     }
@@ -164,14 +164,14 @@ struct CopyCommand: View {
     var text: String
     @State private var copied = false
     var body: some View {
-        HStack(spacing: 6) {
-            Text(text).font(.system(.caption, design: .monospaced)).textSelection(.enabled).lineLimit(2)
-                .padding(.horizontal, 6).padding(.vertical, 3).background(Color.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+        HStack(spacing: cz(6)) {
+            Text(text).font(.system(size: cz(10), design: .monospaced)).textSelection(.enabled).lineLimit(2)
+                .padding(.horizontal, cz(6)).padding(.vertical, cz(3)).background(Color.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: cz(4)))
             Button(copied ? "已复制" : "复制") {
                 NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
                 copied = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
-            }.font(.caption)
+            }.font(UI.caption)
         }
     }
 }
@@ -194,28 +194,28 @@ struct ToolRow: View {
         let health = tool.runtime.flatMap { HealthCache.get($0) }
         let unusable = on && health?.state == .unusable
         let checkingHealth = tool.runtime.map { store.healthChecking.contains($0) } ?? false
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: cz(6)) {
             HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: cz(2)) {
+                    HStack(spacing: cz(6)) {
                         Text(tool.name).foregroundStyle(inst && !on ? .secondary : .primary)
-                        Text(tool.cli).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
-                        if let rt = tool.runtime { Text(rt.acpArgs != nil ? "问答 · 助手" : "问答").font(.caption2).foregroundStyle(.secondary)
-                            .padding(.horizontal, 5).padding(.vertical, 1).background(Color.gray.opacity(0.12), in: Capsule()) }
+                        Text(tool.cli).font(.system(size: cz(10), design: .monospaced)).foregroundStyle(.secondary)
+                        if let rt = tool.runtime { Text(rt.acpArgs != nil ? "问答 · 助手" : "问答").font(UI.caption).foregroundStyle(.secondary)
+                            .padding(.horizontal, cz(5)).padding(.vertical, cz(1)).background(Color.gray.opacity(0.12), in: Capsule()) }
                     }
-                    Text(tool.what).font(.caption).foregroundStyle(.secondary)
+                    Text(tool.what).font(UI.caption).foregroundStyle(.secondary)
                     if let st, st.installed {
-                        Text((st.version.map { "版本 \($0) · " } ?? "") + (st.path ?? "")).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(2)
-                        if !st.note.isEmpty && on { Text(st.note).font(.caption).foregroundStyle(Pal.orange) }
-                        if !on { Text(tool.runtime == nil && tool.id != "orca" ? "关着：桌宠不用它" : "关着：桌宠不用它，默认 AI、助手页签里都选不到").font(.caption).foregroundStyle(.secondary) }
+                        Text((st.version.map { "版本 \($0) · " } ?? "") + (st.path ?? "")).font(UI.caption).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(2)
+                        if !st.note.isEmpty && on { Text(st.note).font(UI.caption).foregroundStyle(Pal.orange) }
+                        if !on { Text(tool.runtime == nil && tool.id != "orca" ? "关着：桌宠不用它" : "关着：桌宠不用它，默认 AI、助手页签里都选不到").font(UI.caption).foregroundStyle(.secondary) }
                         if unusable, let h = health {
-                            Text("不可用：" + h.reason).font(.caption).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                            Text("不可用：" + h.reason).font(UI.caption).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                         }
-                        if checkingHealth && on { Text("正在检测能不能用…").font(.caption).foregroundStyle(.secondary) }
+                        if checkingHealth && on { Text("正在检测能不能用…").font(UI.caption).foregroundStyle(.secondary) }
                     } else if st != nil {
-                        Text("没装，先装好才能打开开关").font(.caption).foregroundStyle(.secondary)
+                        Text("没装，先装好才能打开开关").font(UI.caption).foregroundStyle(.secondary)
                     }
-                    if !tryMsg.isEmpty { Text(tryMsg).font(.caption).foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled) }
+                    if !tryMsg.isEmpty { Text(tryMsg).font(UI.caption).foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled) }
                 }
                 Spacer()
                 if st == nil {
@@ -235,7 +235,7 @@ struct ToolRow: View {
                 buttons(st, job, on)
                 if st != nil {
                     Toggle("启用", isOn: Binding(get: { on }, set: { store.setEnabled(tool, $0) }))
-                        .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                        .toggleStyle(.switch).labelsHidden().controlSize(UI.smallControl)
                         .disabled(!inst)
                         .help(inst ? (on ? "开着：桌宠会用它。关掉后哪里都选不到" : "关着：打开后桌宠才会用它") : "没装，先装好才能打开")
                 }
@@ -244,9 +244,9 @@ struct ToolRow: View {
             if tool.id == "yzj-cli", st != nil { YzjSelfRow(toolOn: on) }
             if tool.id == BuildRuntime.toolId, st != nil { BuildStatusRow(installed: inst, on: on) }
             ForEach(rules) { r in RuleRow(rule: r, title: ToolRules.title(r, among: rules, tool: tool), install: { installRule(r) }) }
-            if !ruleMsg.isEmpty { Text(ruleMsg).font(.caption).foregroundStyle(.secondary).padding(.leading, 14).lineLimit(3) }
+            if !ruleMsg.isEmpty { Text(ruleMsg).font(UI.caption).foregroundStyle(.secondary).padding(.leading, cz(14)).lineLimit(3) }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, cz(2))
     }
 
     @ViewBuilder
@@ -289,46 +289,46 @@ struct JobView: View {
     var job: InstallJob
     @ObservedObject var store = ToolsStore.shared
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: cz(6)) {
+            HStack(spacing: cz(6)) {
                 switch job.phase {
                 case .running:
-                    ProgressView().controlSize(.small)
-                    Text(job.update ? "正在更新…" : "正在安装…").font(.caption)
+                    ProgressView().controlSize(UI.smallControl)
+                    Text(job.update ? "正在更新…" : "正在安装…").font(UI.caption)
                 case .ok:
-                    Text(job.update ? "更新好了" : "装好了").font(.caption).foregroundStyle(Pal.green)
-                    if let v = store.status[tool.id]?.version { Text("版本 \(v)").font(.caption).foregroundStyle(.secondary) }
-                    if let rt = tool.runtime, !job.update { Text("第一次用先在终端运行 \(rt.loginHint) 登录").font(.caption).foregroundStyle(.secondary) }
+                    Text(job.update ? "更新好了" : "装好了").font(UI.caption).foregroundStyle(Pal.green)
+                    if let v = store.status[tool.id]?.version { Text("版本 \(v)").font(UI.caption).foregroundStyle(.secondary) }
+                    if let rt = tool.runtime, !job.update { Text("第一次用先在终端运行 \(rt.loginHint) 登录").font(UI.caption).foregroundStyle(.secondary) }
                 case .failed:
-                    Text(job.update ? "没更新成" : "没装成").font(.caption).foregroundStyle(.red)
+                    Text(job.update ? "没更新成" : "没装成").font(UI.caption).foregroundStyle(.red)
                 }
                 Spacer()
-                if job.phase != .running { Button("收起") { store.dismiss(tool.id) }.buttonStyle(.link).font(.caption) }
+                if job.phase != .running { Button("收起") { store.dismiss(tool.id) }.buttonStyle(.link).font(UI.caption) }
             }
             if !job.command.isEmpty && job.phase == .running {
-                Text("$ " + job.command).font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
+                Text("$ " + job.command).font(.system(size: cz(10), design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
             }
             if !job.output.isEmpty {
                 ScrollViewReader { p in
                     ScrollView {
-                        Text(job.output).font(.system(.caption2, design: .monospaced)).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(job.output).font(.system(size: cz(10), design: .monospaced)).frame(maxWidth: .infinity, alignment: .leading)
                             .textSelection(.enabled).id("out")
                     }
-                    .frame(height: 96)
-                    .padding(6).background(Color.black.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                    .frame(height: cz(96))
+                    .padding(cz(6)).background(Color.black.opacity(0.05), in: RoundedRectangle(cornerRadius: cz(6)))
                     .onChange(of: job.output.count) { _, _ in p.scrollTo("out", anchor: .bottom) }
                 }
             }
             if job.phase == .failed {
-                if let e = job.error { Text(e).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
-                HStack(spacing: 8) {
-                    Text("手动安装：").font(.caption).foregroundStyle(.secondary)
+                if let e = job.error { Text(e).font(UI.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
+                HStack(spacing: cz(8)) {
+                    Text("手动安装：").font(UI.caption).foregroundStyle(.secondary)
                     CopyCommand(text: tool.manualCommand)
-                    if !tool.site.isEmpty, let u = URL(string: tool.site) { Link("官网说明", destination: u).font(.caption) }
+                    if !tool.site.isEmpty, let u = URL(string: tool.site) { Link("官网说明", destination: u).font(UI.caption) }
                 }
             }
         }
-        .padding(8).background(Color.gray.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .padding(cz(8)).background(Color.gray.opacity(0.06), in: RoundedRectangle(cornerRadius: cz(8)))
     }
 }
 
@@ -338,29 +338,29 @@ struct YzjSelfRow: View {
     @ObservedObject var yzj = YzjSelfChat.shared
     var body: some View {
         let on = yzj.switchOn
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 8) {
-                Image(systemName: "iphone").font(.caption).foregroundStyle(.secondary)
-                Text("手机上给自己发消息，交给\(bossName)").font(.caption)
+        VStack(alignment: .leading, spacing: cz(3)) {
+            HStack(spacing: cz(8)) {
+                Image(systemName: "iphone").font(UI.caption).foregroundStyle(.secondary)
+                Text("手机上给自己发消息，交给\(bossName)").font(UI.caption)
                 Spacer()
                 Toggle("给自己发消息交给\(bossName)", isOn: Binding(get: { on && toolOn }, set: { yzj.switchOn = $0 }))
-                    .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                    .toggleStyle(.switch).labelsHidden().controlSize(UI.smallControl)
                     .disabled(!toolOn)
                     .help(toolOn ? "" : "先打开上面的云之家命令行")
             }
             Text("在云之家里给自己发一句文字，\(bossName)照常处理（也会分给别的 bot），先回「收到」，做完把结果发回来；对话在「助手」页签里也看得到。桌宠自己发回的不算指令，图片和文件不管。")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(UI.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if on && toolOn && !yzj.status.isEmpty {
-                Text(yzj.status).font(.caption).foregroundStyle(yzj.problem ? Pal.orange : .secondary)
+                Text(yzj.status).font(UI.caption).foregroundStyle(yzj.problem ? Pal.orange : .secondary)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
             if on && toolOn && (yzj.lastOK != nil || yzj.rateUntil != nil) {
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                    Text(yzj.pulse(ctx.date)).font(.caption).foregroundStyle(.secondary)
+                    Text(yzj.pulse(ctx.date)).font(UI.caption).foregroundStyle(.secondary)
                 }
             }
         }
-        .padding(.leading, 14)
+        .padding(.leading, cz(14))
     }
 }
 
@@ -372,29 +372,29 @@ struct BuildStatusRow: View {
     var body: some View {
         let _ = store.tick
         let h = BuildRuntime.health
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: cz(3)) {
             if !installed {
-                Text("装好 linky 命令行、登录后才能打开。").font(.caption).foregroundStyle(.secondary)
+                Text("装好 linky 命令行、登录后才能打开。").font(UI.caption).foregroundStyle(.secondary)
             } else if on {
-                HStack(spacing: 8) {
-                    Image(systemName: "person.2.wave.2").font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: cz(8)) {
+                    Image(systemName: "person.2.wave.2").font(UI.caption).foregroundStyle(.secondary)
                     if store.buildChecking {
                         ProgressView().controlSize(.mini)
-                        Text("正在看 Build 能不能用…").font(.caption).foregroundStyle(.secondary)
+                        Text("正在看 Build 能不能用…").font(UI.caption).foregroundStyle(.secondary)
                     } else if let h, h.state == .unusable {
-                        Text("现在用不了：" + h.reason).font(.caption).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        Text("现在用不了：" + h.reason).font(UI.caption).foregroundStyle(Pal.orange).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     } else if let h, h.state == .ok {
-                        Text("能用：" + h.reason).font(.caption).foregroundStyle(Pal.green)
+                        Text("能用：" + h.reason).font(UI.caption).foregroundStyle(Pal.green)
                     } else {
-                        Text("还没检测过").font(.caption).foregroundStyle(.secondary)
+                        Text("还没检测过").font(UI.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("重新检测") { store.checkBuild(force: true) }.controlSize(.small).disabled(store.buildChecking)
+                    Button("重新检测") { store.checkBuild(force: true) }.controlSize(UI.smallControl).disabled(store.buildChecking)
                 }
                 Text("\(bossName)分派时先看 Build 有哪些智能体，按事情挑一个（或不指定、用第一个）；Build 的对话不能选智能体团队，团队只在工作项的一键执行里用。没登录或检测出用不了时，助手里选不到它。")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(UI.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.leading, 14)
+        .padding(.leading, cz(14))
     }
 }

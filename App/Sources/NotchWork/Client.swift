@@ -9,15 +9,15 @@ struct ConvCard<Ops: View>: View {
     var showWork = false
     @ViewBuilder var ops: () -> Ops
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
+        HStack(alignment: .top, spacing: cz(12)) {
+            VStack(alignment: .leading, spacing: cz(5)) {
+                HStack(spacing: cz(6)) {
                     whoBadge(c, dark: false)
                     if let b = stageBadge(c, dark: false) { b }
-                    Text(c.title).font(.system(size: 13, weight: .medium)).lineLimit(2)
+                    Text(c.title).font(.system(size: cz(13), weight: .medium)).lineLimit(2)
                 }
                 if let n = c.next, !n.isEmpty { Text("下一步：" + n).font(UI.body).foregroundStyle(.secondary).lineLimit(3) }
-                HStack(spacing: 6) {
+                HStack(spacing: cz(6)) {
                     if showWork { Text(c.work) ; Text("·") }
                     Text(c.tool); Text("·")
                     sizeText
@@ -25,11 +25,11 @@ struct ConvCard<Ops: View>: View {
                     Text(store.agoText(c))
                     if store.isStale(c) { Text("· 很久没动").foregroundStyle(Pal.red) }
                 }.font(UI.meta).foregroundStyle(.tertiary)
-                if c.isOpen { ReplyArea(c: c, dark: false).padding(.top, 2) }
+                if c.isOpen { ReplyArea(c: c, dark: false).padding(.top, cz(2)) }
             }
-            Spacer(minLength: 8)
-            HStack(spacing: 6) { if c.isOpen { ReplyButton(c: c, dark: false) }; Button("回到对话") { Actions.goBack(c) }; ops() }
-                .controlSize(.small)
+            Spacer(minLength: cz(8))
+            HStack(spacing: cz(6)) { if c.isOpen { ReplyButton(c: c, dark: false) }; Button("回到对话") { Actions.goBack(c) }; ops() }
+                .controlSize(UI.smallControl)
         }
         .uiCard()
     }
@@ -39,17 +39,17 @@ struct ConvCard<Ops: View>: View {
 struct SectionTitle: View {
     var t: String; var sub: String = ""
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: cz(6)) {
             Text(t).font(UI.section)
             if !sub.isEmpty { Text(sub).font(UI.meta).foregroundStyle(.secondary) }
-        }.padding(.top, 8)
+        }.padding(.top, cz(8))
     }
 }
 
 /// 空状态：一行灰字
 struct EmptyLine: View {
     var t: String
-    var body: some View { Text(t).font(UI.body).foregroundStyle(.secondary).padding(.vertical, 4) }
+    var body: some View { Text(t).font(UI.body).foregroundStyle(.secondary).padding(.vertical, cz(4)) }
 }
 
 // MARK: 今天
@@ -69,7 +69,7 @@ struct TodayView: View {
                     stat("\(stale.count)", "很久没动", .primary) { nav.whoFilter = "stale"; nav.page = .all }
                     stat("\(Set(open.map { $0.work }).count)", "进行中的工作", .primary) { nav.page = .work }
                     stat("\(today.count)", "今天结束", .primary) { nav.page = .done }
-                }.padding(.bottom, 4)
+                }.padding(.bottom, cz(4))
                 SectionTitle(t: "先处理这些", sub: "等我的对话，最久没动的排前面")
                 if me.isEmpty { EmptyLine(t: "没有在等你的对话") }
                 ForEach(me) { c in ConvCard(c: c, showWork: true) { Button("结束") { store.end(c.id) } } }
@@ -89,8 +89,8 @@ struct StatTile: View {
     @State private var hover = false
     var body: some View {
         Button(action: act) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(n).font(.system(size: 22, weight: .semibold)).monospacedDigit().foregroundStyle(color)
+            VStack(alignment: .leading, spacing: cz(2)) {
+                Text(n).font(.system(size: cz(22), weight: .semibold)).monospacedDigit().foregroundStyle(color)
                 Text(t).font(UI.meta).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -115,19 +115,19 @@ struct WorksView: View {
         let cur = nav.work.flatMap { names.contains($0) ? $0 : nil } ?? names.first
         HStack(spacing: 0) {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
+                LazyVStack(alignment: .leading, spacing: cz(2)) {
                     ForEach(names, id: \.self) { w in
                         let l = store.open.filter { $0.work == w }
                         let me = l.filter { $0.waitingMe }.count
                         ListPick(on: w == cur) { nav.work = w } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(w).font(.system(size: 13, weight: w == cur ? .semibold : .regular)).lineLimit(1)
+                            VStack(alignment: .leading, spacing: cz(2)) {
+                                Text(w).font(.system(size: cz(13), weight: w == cur ? .semibold : .regular)).lineLimit(1)
                                 Text("\(l.count) 个进行中" + (me > 0 ? " · 等我 \(me)" : "")).font(UI.meta).foregroundStyle(me > 0 ? Pal.red : .secondary)
                             }
                         }
                     }
-                }.padding(.horizontal, 10).padding(.vertical, 4)
-            }.frame(width: 220)
+                }.padding(.horizontal, cz(10)).padding(.vertical, cz(4))
+            }.frame(width: cz(220))
             Divider()
             if let w = cur { WorkDetail(w: w, names: names, nav: nav).id(w) } else { EmptyLine(t: "还没有工作").frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
@@ -143,8 +143,8 @@ struct ListPick<L: View>: View {
     var body: some View {
         Button(action: act) {
             label().frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(on ? UI.accent.opacity(0.12) : (hover ? UI.hover : .clear), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(.horizontal, cz(10)).padding(.vertical, cz(7))
+                .background(on ? UI.accent.opacity(0.12) : (hover ? UI.hover : .clear), in: RoundedRectangle(cornerRadius: cz(8), style: .continuous))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).onHover { hover = $0 }
     }
@@ -169,8 +169,8 @@ struct WorkDetail: View {
         let aliases = store.data.works.first { $0.name == w }?.aliases ?? []
         ScrollView {
             LazyVStack(alignment: .leading, spacing: UI.row) {
-                HStack(spacing: 10) {
-                    TextField("工作名", text: $name).textFieldStyle(.plain).font(.system(size: 17, weight: .semibold))
+                HStack(spacing: cz(10)) {
+                    TextField("工作名", text: $name).textFieldStyle(.plain).font(.system(size: cz(17), weight: .semibold))
                         .focused($nameFocus)
                         .onSubmit(commitName)
                         .onChange(of: nameFocus) { _, f in if !f { commitName() } }
@@ -185,7 +185,7 @@ struct WorkDetail: View {
                 TextField("这组管什么（一句话，AI 挑分组时看这个）", text: $desc, axis: .vertical)
                     .textFieldStyle(.plain).font(UI.body).foregroundStyle(.secondary)
                     .onChange(of: desc) { _, v in scheduleDesc(v) }
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: cz(8)) {
                     Text("别名：" + (aliases.isEmpty ? "没有" : aliases.joined(separator: "、"))).font(UI.meta).foregroundStyle(.secondary)
                     if !aliases.isEmpty {
                         Menu("去掉别名") { ForEach(aliases, id: \.self) { a in Button(a) { store.removeAlias(w, a) } } }
@@ -203,7 +203,7 @@ struct WorkDetail: View {
                 SectionTitle(t: "已结束", sub: "\(done.count)")
                 if done.isEmpty { EmptyLine(t: "没有") }
                 ForEach(done) { c in ConvCard(c: c) { Button("重新打开") { store.reopen(c.id) } } }
-            }.padding(.horizontal, UI.pad).padding(.bottom, UI.pad).padding(.top, 4)
+            }.padding(.horizontal, UI.pad).padding(.bottom, UI.pad).padding(.top, cz(4))
         }
         .onAppear { name = w; desc = store.data.works.first { $0.name == w }?.desc ?? "" }
         .onDisappear { flushDesc() }
@@ -246,9 +246,9 @@ struct MoveMenu: View {
         .popover(isPresented: $asking) {
             let t = name.trimmingCharacters(in: .whitespaces)
             HStack {
-                TextField("新工作的名字", text: $name).frame(width: 200)
+                TextField("新工作的名字", text: $name).frame(width: cz(200))
                 Button("确定") { store.move(c.id, to: t); asking = false }.disabled(t.isEmpty).buttonStyle(.borderedProminent)
-            }.padding(12)
+            }.padding(cz(12))
         }
     }
 }
@@ -275,28 +275,28 @@ struct AllView: View {
         if !key.isEmpty { l = l.filter { ($0.title + ($0.next ?? "") + $0.work).localizedCaseInsensitiveContains(key) } }
         let tools = Array(Set(store.data.conversations.map { $0.tool })).sorted()
         return VStack(alignment: .leading, spacing: UI.gap) {
-            HStack(spacing: 8) {
-                Picker("", selection: $work) { Text("全部工作").tag(""); ForEach(store.workNames, id: \.self) { Text($0).tag($0) } }.frame(width: 190)
-                Picker("", selection: $tool) { Text("全部工具").tag(""); ForEach(tools, id: \.self) { Text($0).tag($0) } }.frame(width: 130)
-                Picker("", selection: $nav.whoFilter) { Text("谁在动").tag(""); Text("等我").tag("me"); Text("AI 在做").tag("ai"); Text("很久没动").tag("stale") }.frame(width: 120)
-                Picker("", selection: $size) { Text("大小").tag(""); Text("复杂").tag("big"); Text("小").tag("small") }.frame(width: 90)
+            HStack(spacing: cz(8)) {
+                Picker("", selection: $work) { Text("全部工作").tag(""); ForEach(store.workNames, id: \.self) { Text($0).tag($0) } }.frame(width: cz(190))
+                Picker("", selection: $tool) { Text("全部工具").tag(""); ForEach(tools, id: \.self) { Text($0).tag($0) } }.frame(width: cz(130))
+                Picker("", selection: $nav.whoFilter) { Text("谁在动").tag(""); Text("等我").tag("me"); Text("AI 在做").tag("ai"); Text("很久没动").tag("stale") }.frame(width: cz(120))
+                Picker("", selection: $size) { Text("大小").tag(""); Text("复杂").tag("big"); Text("小").tag("small") }.frame(width: cz(90))
                 TextField("搜对话", text: $key).textFieldStyle(.roundedBorder)
-            }.controlSize(.small).labelsHidden()
+            }.controlSize(UI.smallControl).labelsHidden()
             Table(l) {
-                TableColumn("工作") { c in Text(c.work) }
-                TableColumn("对话") { c in HStack { Text(c.title); sizeBadge(c, dark: false) } }
-                TableColumn("工具") { c in Text(c.tool) }.width(90)
-                TableColumn("谁在动") { c in whoBadge(c, dark: false) }.width(70)
-                TableColumn("下一步") { c in Text((c.next ?? "").isEmpty ? "—" : c.next!) }
+                TableColumn("工作") { c in Text(c.work) }.width(min: cz(60), ideal: cz(60))
+                TableColumn("对话") { c in HStack { Text(c.title); sizeBadge(c, dark: false) } }.width(min: cz(80), ideal: cz(80))
+                TableColumn("工具") { c in Text(c.tool) }.width(cz(60))
+                TableColumn("谁在动") { c in whoBadge(c, dark: false) }.width(cz(64))
+                TableColumn("下一步") { c in Text((c.next ?? "").isEmpty ? "—" : c.next!) }.width(min: cz(60), ideal: cz(60))
                 TableColumn("更新") { c in
                     VStack(alignment: .leading) {
                         Text(store.agoText(c))
-                        if store.isStale(c) { Text("很久没动").font(.caption).foregroundStyle(Pal.red) }
+                        if store.isStale(c) { Text("很久没动").font(UI.caption).foregroundStyle(Pal.red) }
                     }
-                }.width(80)
+                }.width(cz(72))
                 TableColumn("") { c in
                     HStack { Button("回到对话") { Actions.goBack(c) }.buttonStyle(.link); ReplyLink(c: c); Button("结束") { store.end(c.id) }.buttonStyle(.link) }
-                }.width(150)
+                }.width(cz(140))
             }
             .clipShape(RoundedRectangle(cornerRadius: UI.radius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: UI.radius, style: .continuous).stroke(UI.line))
@@ -324,7 +324,7 @@ struct DoneView: View {
                         ForEach(l) { c in ConvCard(c: c) { Button("重新打开") { store.reopen(c.id) } } }
                     } header: {
                         SectionTitle(t: w, sub: "\(l.count)").frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.bottom, 4).background(Color(nsColor: .windowBackgroundColor))
+                            .padding(.bottom, cz(4)).background(Color(nsColor: .windowBackgroundColor))
                     }
                 }
             }.padding(.horizontal, UI.pad).padding(.bottom, UI.pad)
@@ -362,18 +362,18 @@ struct ItemsView: View {
 
     func card(_ c: Conv) -> some View {
         HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: cz(4)) {
+                HStack(spacing: cz(6)) {
                     if let b = stageBadge(c, dark: false) { b }
-                    Text(c.item?.isEmpty == false ? c.item! : c.title).font(.system(size: 13, weight: .medium))
+                    Text(c.item?.isEmpty == false ? c.item! : c.title).font(.system(size: cz(13), weight: .medium))
                 }
                 if c.stageValue == .test || c.stageValue == .tested, let t = c.testWhat, !t.isEmpty {
                     Text("要测：" + t).font(UI.body)
                 }
                 Text(c.tool + " · " + c.work + " · " + c.title).lineLimit(1).font(UI.meta).foregroundStyle(.tertiary)
             }
-            Spacer(minLength: 8)
-            HStack(spacing: 6) {
+            Spacer(minLength: cz(8))
+            HStack(spacing: cz(6)) {
                 if c.stageValue == .test { Button("测完了") { store.setStage(c.id, .tested) }.buttonStyle(.borderedProminent) }
                 Menu("改阶段") {
                     ForEach([Stage.design, .todo, .dev, .test, .tested]) { s in Button(s.label) { store.setStage(c.id, s) } }
@@ -381,7 +381,7 @@ struct ItemsView: View {
                     Button("不算需求") { store.setStage(c.id, nil) }
                 }.fixedSize()
                 Button("回到对话") { Actions.goBack(c) }
-            }.controlSize(.small)
+            }.controlSize(UI.smallControl)
         }
         .uiCard()
     }
@@ -398,12 +398,12 @@ struct NotesView: View {
     var body: some View {
         let l = store.notes.filter { $0.id != draftID && (key.isEmpty || NoteMD.plain($0.text).localizedCaseInsensitiveContains(key)) }
         return VStack(alignment: .leading, spacing: UI.gap) {
-            HStack(spacing: 10) {
+            HStack(spacing: cz(10)) {
                 Button("＋ 新建备忘") { drafting = true; draftID = nil }.disabled(drafting)
                 Text("共 \(store.notes.count) 条，新的在上面；直接改，自动保存").font(UI.meta).foregroundStyle(.secondary)
                 Spacer()
-                TextField("搜备忘", text: $key).textFieldStyle(.roundedBorder).frame(width: 200)
-            }.controlSize(.small).padding(.horizontal, UI.pad)
+                TextField("搜备忘", text: $key).textFieldStyle(.roundedBorder).frame(width: cz(200))
+            }.controlSize(UI.smallControl).padding(.horizontal, UI.pad)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: UI.row) {
                     if drafting {
@@ -425,10 +425,18 @@ struct SettingsView: View {
     @AppStorage("replyAllowWrite") private var replyWrite = false
     @AppStorage(CrewStore.trustKey) private var crewTrust = true
     @AppStorage(WorkItemJudge.thresholdKey) private var workThreshold = 80
+    @AppStorage(ClientScale.key) private var scale = ClientScale.fallback.rawValue
     @State private var boot = Actions.launchAtLogin
     @State private var msg = ""
     var body: some View {
         Form {
+            Section("客户端窗口") {
+                Picker("字体大小", selection: $scale) {
+                    ForEach(ClientScale.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+                .pickerStyle(.segmented).fixedSize()
+                Text("客户端里的文字、间距、图标一起放大，选了马上生效；小龙弹窗不受影响。").font(UI.caption).foregroundStyle(.secondary)
+            }
             Section("桌面小龙") {
                 Picker("多久没动算「很久没动」", selection: $store.staleHours) {
                     Text("2 小时").tag(2); Text("4 小时").tag(4); Text("8 小时").tag(8); Text("1 天").tag(24)
@@ -440,27 +448,27 @@ struct SettingsView: View {
                     if let err = Actions.setLaunchAtLogin(v) { msg = "开机启动没设成：" + err }
                     boot = Actions.launchAtLogin
                 }))
-                if !msg.isEmpty { Text(msg).font(.caption).foregroundStyle(Pal.orange) }
+                if !msg.isEmpty { Text(msg).font(UI.caption).foregroundStyle(Pal.orange) }
             }
             Section("对话回复") {
                 Toggle("后台回复允许改文件和跑命令", isOn: $replyWrite)
                 Text(replyWrite ? "现在：Kiro 对话的后台回复可以改文件、跑命令，请只在信得过这条对话时用。"
                                 : "现在：Kiro 对话的后台回复只能读文件和搜索。Orca 对话是发到原聊天，不受这个开关影响。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(UI.caption).foregroundStyle(.secondary)
             }
             Section("Kiro Crew") {
                 Toggle("桌宠新开的 Kiro Crew 会话自动批准工具调用", isOn: $crewTrust)
                 Text(crewTrust ? "现在：桌宠里新开的会话，工具调用自动批准（Kiro Crew 会留审计记录）。"
                                : "现在：桌宠里新开的会话，遇到工具调用要批准时，这一轮会停下，卡片上提示你去 Kiro Crew 批准。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(UI.caption).foregroundStyle(.secondary)
                 Text("接着已有会话说话时，沿用那个会话自己在 Kiro Crew 里的审批设置，不受这个开关影响。")
-                    .font(.caption).foregroundStyle(.secondary)
-                if !CrewCLI.installed { Text(CrewCLI.notInstalled).font(.caption).foregroundStyle(Pal.orange) }
+                    .font(UI.caption).foregroundStyle(.secondary)
+                if !CrewCLI.installed { Text(CrewCLI.notInstalled).font(UI.caption).foregroundStyle(Pal.orange) }
             }
             Section("工作项") {
                 Stepper("一键执行阈值：\(workThreshold) 分", value: $workThreshold, in: 0...100, step: 5)
                 Text("工作项 bot 给每条没做完的工作项打信心分（AI 能不能直接做完并验证通过，满分 100）。达到这个分数的，在小龙面板「工作项」里点开就能一键执行；没达到的显示要补哪些信息。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(UI.caption).foregroundStyle(.secondary)
             }
             DefaultAISection()
             ExternalToolsSection()
@@ -486,10 +494,10 @@ struct ReplyLink: View {
     var body: some View {
         Button("回复") { show = true }.buttonStyle(.link)
             .popover(isPresented: $show, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(c.title).font(.headline).lineLimit(2)
+                VStack(alignment: .leading, spacing: cz(8)) {
+                    Text(c.title).font(UI.headline).lineLimit(2)
                     ReplyArea(c: c, dark: false)
-                }.padding(14).frame(width: 380)
+                }.padding(cz(14)).frame(width: cz(380))
                 .onAppear { ReplyStore.shared.composing.insert(c.id) }
             }
     }
@@ -501,13 +509,13 @@ struct DigestSettingsRow: View {
     @State private var msg = ""
     var body: some View {
         HStack {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: cz(2)) {
                 Text("每晚 23:00 把同一需求的对话和待测项合成一条；没有变化就跳过，不调 AI")
-                Text("记忆每 7 天整合一次（相近的合并）" + (engine.memNext.map { "，下次约 " + dayFmt.string(from: $0) } ?? "")).font(.caption).foregroundStyle(.secondary)
-                Text(msg.isEmpty ? (engine.note.isEmpty ? "还没整理过" : engine.note) : msg).font(.caption).foregroundStyle(.secondary)
+                Text("记忆每 7 天整合一次（相近的合并）" + (engine.memNext.map { "，下次约 " + dayFmt.string(from: $0) } ?? "")).font(UI.caption).foregroundStyle(.secondary)
+                Text(msg.isEmpty ? (engine.note.isEmpty ? "还没整理过" : engine.note) : msg).font(UI.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            if engine.running { ProgressView().controlSize(.small) }
+            if engine.running { ProgressView().controlSize(UI.smallControl) }
             Button("现在整理一次") {
                 msg = "整理中…"
                 Task {

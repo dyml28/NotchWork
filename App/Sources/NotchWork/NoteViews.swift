@@ -333,23 +333,23 @@ struct ClientNoteCard: View {
 
     var body: some View {
         let n = noteID.flatMap { id in store.notes.first { $0.id == id } }
-        HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 6) {
-                RichNoteEditor(c: c, placeholder: "写点什么…（⌘V 粘贴、拖入图片都插在光标处，自动保存）", maxHeight: 360, minHeight: 60)
-                    .background(Color.gray.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
-                HStack(spacing: 8) {
-                    Text(n.map { store.noteAgo($0) } ?? "新备忘").font(.caption).foregroundStyle(.secondary)
-                    if !saver.status.isEmpty { Text(saver.status).font(.caption).foregroundStyle(.tertiary) }
+        HStack(alignment: .top, spacing: cz(10)) {
+            VStack(alignment: .leading, spacing: cz(6)) {
+                RichNoteEditor(c: c, placeholder: "写点什么…（⌘V 粘贴、拖入图片都插在光标处，自动保存）", maxHeight: cz(360), minHeight: cz(60))
+                    .background(Color.gray.opacity(0.1), in: RoundedRectangle(cornerRadius: cz(8)))
+                HStack(spacing: cz(8)) {
+                    Text(n.map { store.noteAgo($0) } ?? "新备忘").font(UI.caption).foregroundStyle(.secondary)
+                    if !saver.status.isEmpty { Text(saver.status).font(UI.caption).foregroundStyle(.tertiary) }
                 }
             }
-            VStack(spacing: 6) {
+            VStack(spacing: cz(6)) {
                 Button("复制") { c.export { t, _ in NSPasteboard.general.clearContents(); NSPasteboard.general.setString(NoteMD.plain(t), forType: .string) } }
                 if let onClose { Button("完成") { saver.close(); onClose() } }
                 else { Button("删") { saver.deleteNote(); if let id = noteID { store.deleteNote(id) } } }
             }
         }
-        .padding(12)
-        .background(Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .padding(cz(12))
+        .background(Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: cz(10)))
         .onAppear {
             saver.attach(noteID)
             saver.onCreated = onCreated

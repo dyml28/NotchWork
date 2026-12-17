@@ -45,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let d = ProcessInfo.processInfo.environment["NOTCH_DRAGON_SNAP"] { DragonSnap.run(d) { NSApp.terminate(nil) }; return }
         if let d = ProcessInfo.processInfo.environment["NOTCH_QUICK_SNAP"] { QuickNoteSnap.run(d) { NSApp.terminate(nil) }; return }
         if let d = ProcessInfo.processInfo.environment["NOTCH_SNAP"] { NoteSnap.run(d) { NSApp.terminate(nil) }; return }
+        if let d = ProcessInfo.processInfo.environment["NOTCH_CLIENTSCALE_TEST"] { ClientScaleTest.run(d) { code in fflush(stdout); exit(code) }; return }
         if ProcessInfo.processInfo.environment["NOTCH_CLIENTWIN_TEST"] == "1" { ClientWinTest.run { code in fflush(stdout); exit(code) }; return }
         if ProcessInfo.processInfo.environment["NOTCH_DRAG_TEST"] == "1" { DragTest.run { NSApp.terminate(nil) }; return }
         if ProcessInfo.processInfo.environment["NOTCH_REPLY_KEYS"] == "1" { ReplyKeysTest.run { NSApp.terminate(nil) }; return }
