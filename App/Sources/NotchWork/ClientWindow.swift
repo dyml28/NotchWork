@@ -10,24 +10,85 @@ import SwiftUI
 //    以前界面铺满整个窗口、盖住标题栏，拖窗口要经过界面或自己加的拖动条再转给系统，
 //    系统日志里每次拖完都报「窗口移动没开始就结束了」，应用和系统对窗口在哪对不上。现在不再盖一层。
 // 4. 窗口大小只由这里管：界面（SwiftUI）不再自动改窗口的大小和最小尺寸，拖动中途不会被它改位置。
-// 5. 鼠标按着的时候不让系统「把窗口压到菜单栏下面」（只有主屏有菜单栏，跨屏时会来回抢），松手后照常。
+// 5. 跨屏拖动（拖动记录查实的原因）：系统会记住窗口在每块屏上最后待过的位置。拖着窗口一换屏，
+//    系统自己（NSWindow 的 NSScreenLayout 部分）就调一次 setFrame，把窗口摆回它上次在这块屏上的位置；
+//    系统拖动随后按「鼠标 + 新位置」接着拖，于是每换一次屏，窗口相对鼠标就整体错开一段
+//    （12-17 10:09 那次：错开 +661,+50，回到原屏又变 +611,−102，每次都正好等于「上次在这块屏的位置 − 当时的位置」）。
+//    换屏那一下系统其实调两次（都走 setFrame(_:display:animate:)）：先按它自己算的「挪到新屏」摆一次，再按屏幕记忆摆一次。
+//    现在按着标题栏拖的时候，大小不变、只换位置的改动一律挡掉；松手后把应用记的位置对齐到系统实际位置，
+//    对齐时系统又会按屏幕记忆摆一次，所以对齐后半秒内也挡。拉边框、双击缩放（会改大小）照常。
+//    无界面对照（用 WindowServer 接口在两块屏之间来回挪 318 步，和系统拖动一样不经过应用）：
+//    不挡时每换一次屏错开 40~1800 点，挡了以后 0 步错开，松手后应用记的位置和屏幕都对。
 // 6. 拖动记录：每次按住标题栏拖，把鼠标、系统实际摆的窗口位置、应用以为的窗口位置每秒 30 次记进
 //    ~/Library/Logs/个人工作台/客户端窗口拖动.log（系统日志会把内容打码，看不到数）。还飘时看这份。
 
-/// 客户端窗口本身：按住鼠标拖动 / 改大小的过程中，不让系统「把窗口挪回菜单栏下面」（见文件头第 5 条）；
+/// 客户端窗口本身：按住标题栏拖的过程中，挡掉系统换屏时自己摆的位置（见文件头第 5 条）；
 /// 拖动记录开着时，谁改了窗口位置都记一笔
 final class ClientNSWindow: NSWindow {
-    /// 鼠标左键是不是按着（拖动、拉边框都按着）；核对时替换
-    static var userDragging: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
+    /// 鼠标左键是不是按着；核对时替换
+    static var buttonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
+    /// 这次按下是不是按在标题栏上（客户端窗口控制器在按下时调 titleDown）
+    var titlePressed = false
+    /// 不看「是不是在拉边框」：系统换屏摆位置时，自己也标成了在调整大小（实测）；拉边框会改大小，下面按大小区分
+    var titleDragging: Bool { titlePressed && Self.buttonDown() }
     weak var tracer: DragTracer?
-    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
-        let sys = super.constrainFrameRect(frameRect, to: screen)
-        guard Self.userDragging() else { return sys }
-        if sys != frameRect { tracer?.note("系统想把窗口从 \(DragTracer.r(frameRect)) 挪到 \(DragTracer.r(sys))，已忽略") }
-        return frameRect
+    /// 松手对齐之后的那一小会儿：只认这个位置
+    private var holdOrigin: NSPoint?
+    private var holdUntil = Date.distantPast
+    private var watch: Timer?
+    /// 松手对齐后调（控制器拿来存位置）
+    var onSynced: () -> Void = {}
+
+    /// 按在标题栏上：开始挡；松手时把应用记的位置对齐到系统实际摆的位置
+    func titleDown() {
+        titlePressed = true
+        watch?.invalidate()
+        let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !Self.buttonDown() else { return }
+                self.watch?.invalidate(); self.watch = nil
+                self.titlePressed = false
+                self.syncToServer()
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        watch = t
     }
-    override func setFrame(_ r: NSRect, display: Bool) { tracer?.note("setFrame \(DragTracer.r(r))", stack: true); super.setFrame(r, display: display) }
-    override func setFrameOrigin(_ p: NSPoint) { tracer?.note("setFrameOrigin \(Int(p.x)),\(Int(p.y))", stack: true); super.setFrameOrigin(p) }
+
+    /// 拖动中挡掉了系统的摆放，应用记的位置可能还停在旧处；松手后按系统实际位置改回来。
+    /// 改的时候系统又会按屏幕记忆摆一次，所以接下来半秒内只认这个位置
+    func syncToServer() {
+        guard let ws = DragTracer.serverOrigin(self) else { return }
+        holdOrigin = ws; holdUntil = Date().addingTimeInterval(0.5)
+        tracer?.note("松手对齐：应用记的 \(DragTracer.r(frame)) → 系统实际 \(Int(ws.x)),\(Int(ws.y))")
+        if ws != frame.origin { super.setFrame(NSRect(origin: ws, size: frame.size), display: true) }
+        onSynced()
+    }
+
+    /// 拖着标题栏时（以及松手对齐后的半秒），大小不变、只换位置的改动都不是主人要的（拖动由系统自己挪，不经过这里），挡掉
+    private func blocked(_ r: NSRect, _ how: String) -> Bool {
+        guard r.size == frame.size, r.origin != frame.origin else { return false }
+        guard titleDragging || (Date() < holdUntil && r.origin != holdOrigin) else { return false }
+        tracer?.note("挡掉 \(how) \(DragTracer.r(r))（拖动中只改位置）", stack: true)
+        return true
+    }
+    override func setFrame(_ r: NSRect, display: Bool) {
+        if blocked(r, "setFrame") { return }
+        tracer?.note("setFrame \(DragTracer.r(r))", stack: true); super.setFrame(r, display: display)
+    }
+    // 换屏时系统走这一个：先按它自己算的「挪到新屏」摆一次，再按「上次在这块屏的位置」摆一次（实测两次都是只改位置）
+    override func setFrame(_ r: NSRect, display: Bool, animate: Bool) {
+        if blocked(r, "setFrame(animate)") { return }
+        super.setFrame(r, display: display, animate: animate)
+    }
+    override func setFrameTopLeftPoint(_ p: NSPoint) {
+        if blocked(NSRect(x: p.x, y: p.y - frame.height, width: frame.width, height: frame.height), "setFrameTopLeftPoint") { return }
+        super.setFrameTopLeftPoint(p)
+    }
+    override func setFrameOrigin(_ p: NSPoint) {
+        if blocked(NSRect(origin: p, size: frame.size), "setFrameOrigin") { return }
+        tracer?.note("setFrameOrigin \(Int(p.x)),\(Int(p.y))", stack: true); super.setFrameOrigin(p)
+    }
 }
 
 /// 拖动记录（见文件头第 6 条）：按下标题栏开始，松开鼠标结束，结束时写一行汇总
@@ -97,7 +158,7 @@ final class DragTracer {
         if screens.last != sc { screens.append(sc) }
         note(String(format: "鼠标 %.0f,%.0f [%@] 系统窗口 %.0f,%.0f 错开 %+.0f,%+.0f | 应用记的 %.0f,%.0f 错开 %+.0f,%+.0f",
                     m.x, m.y, sc, ws.x, ws.y, offWS.x, offWS.y, ak.x, ak.y, offAK.x, offAK.y))
-        if NSEvent.pressedMouseButtons & 1 == 0 { end() }
+        if !ClientNSWindow.buttonDown() { end() }
     }
 
     private func end() {
@@ -211,7 +272,7 @@ final class ClientWindowController: NSObject, NSWindowDelegate {
 
     func windowDidMove(_ n: Notification) { tracer?.event("didMove"); save() }
     func windowWillMove(_ n: Notification) { tracer?.event("willMove") }
-    func windowDidChangeScreen(_ n: Notification) { tracer?.event("换屏") }
+    func windowDidChangeScreen(_ n: Notification) { tracer?.event("换屏"); save() }
 
     // MARK: 拖动记录（见文件头第 6 条）
     private(set) var tracer: DragTracer?
@@ -220,10 +281,14 @@ final class ClientWindowController: NSObject, NSWindowDelegate {
         let t = DragTracer(window: w)
         tracer = t
         (w as? ClientNSWindow)?.tracer = t
+        (w as? ClientNSWindow)?.onSynced = { [weak self] in self?.save() }
         // 在标题栏（界面上面那一行）按下才开始记；只看不改，事件照常往下走
         downMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak w, weak t] e in
             MainActor.assumeIsolated {
-                if let w, e.window === w, e.locationInWindow.y > w.contentLayoutRect.maxY { t?.begin() }
+                guard let w, e.window === w else { return }
+                let onTitle = e.locationInWindow.y > w.contentLayoutRect.maxY
+                if onTitle { (w as? ClientNSWindow)?.titleDown() } else { (w as? ClientNSWindow)?.titlePressed = false }
+                if onTitle { t?.begin() }
             }
             return e
         }

@@ -62,22 +62,24 @@ enum ClientWinTest {
                 v.layoutSubtreeIfNeeded(); v.cacheDisplay(in: v.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
             }
-            // 跨屏拖动：鼠标按着时一路从左挪到右，窗口顶边高过主屏菜单栏也不被系统往下压
-            if let mainVF = NSScreen.screens.first?.visibleFrame, let mainF = NSScreen.screens.first?.frame, mainVF.maxY < mainF.maxY {
-                let high = NSRect(x: mainVF.minX + 100, y: mainF.maxY - w.frame.height, width: w.frame.width, height: w.frame.height)
-                ClientNSWindow.userDragging = { false }
-                let sys = w.constrainFrameRect(high, to: NSScreen.screens.first)
-                check(sys.minY < high.minY, "原因核对：鼠标没按着时，系统会把顶边高过菜单栏的窗口往下推 \(Int(high.minY - sys.minY)) 点")
-                ClientNSWindow.userDragging = { true }
-                check(w.constrainFrameRect(high, to: NSScreen.screens.first) == high, "鼠标按着（拖动中）：系统不再往下推")
-                var off = 0
-                let lo = NSScreen.screens.map(\.frame.minX).min() ?? 0, hi = (NSScreen.screens.map(\.frame.maxX).max() ?? 1920) - w.frame.width / 2
-                var x = lo
-                while x < hi { let p = NSPoint(x: x, y: high.minY); w.setFrameOrigin(p); if w.frame.origin != p { off += 1 }; x += 24 }
-                check(off == 0, "拖动中横跨\(NSScreen.screens.count)块屏一路挪过去：每一步都在鼠标要的位置（错开 \(off) 次）")
-                ClientNSWindow.userDragging = { NSEvent.pressedMouseButtons & 1 != 0 }
+            // 跨屏拖动：拖着标题栏时，系统换屏自己摆的那种只改位置的 setFrame 被挡掉
+            if let cw = w as? ClientNSWindow {
+                let before = w.frame
+                cw.titlePressed = true
+                ClientNSWindow.buttonDown = { true }
+                w.setFrame(NSRect(origin: NSPoint(x: before.minX + 661, y: before.minY + 50), size: before.size), display: false, animate: false)
+                check(w.frame == before, "拖着标题栏换屏：系统要把窗口摆回旧位置（+661,+50）被挡掉")
+                let bigger = NSRect(x: before.minX, y: before.minY, width: before.width + 40, height: before.height)
+                w.setFrame(bigger, display: false)
+                check(w.frame == bigger, "拖动中改大小的（比如双击缩放）照常生效")
+                w.setFrame(before, display: false)
+                cw.titlePressed = false
+                let moved = NSRect(origin: NSPoint(x: before.minX + 30, y: before.minY), size: before.size)
+                w.setFrame(moved, display: false)
+                check(w.frame == moved, "没按在标题栏上（比如拉边框、平时摆位置）：照常生效")
+                ClientNSWindow.buttonDown = { NSEvent.pressedMouseButtons & 1 != 0 }
                 w.setFrame(start, display: false)
-            } else { print("跳过跨屏核对：主屏没有菜单栏占位") }
+            }
             // 拖动记录：开始记、松手（这里鼠标本来就没按着）写一段汇总
             let tmp = NSTemporaryDirectory() + "clientwin-trace-\(getpid()).log"
             DragTracer.file = tmp
@@ -102,11 +104,71 @@ enum ClientWinTest {
             let c2 = makeController()
             c2.show()
             check(c2.window?.frame == moved, "重启后打开：在上次关窗时的位置和尺寸")
-            c2.window?.close()
-            print(fails == 0 ? "[clientwin] 全部通过" : "[clientwin] 有 \(fails) 项没通过")
-            done(fails == 0 ? 0 : 1)
+            serverSweep(c2) { name, ok in check(ok, name) } finish: {
+                c2.window?.close()
+                print(fails == 0 ? "[clientwin] 全部通过" : "[clientwin] 有 \(fails) 项没通过")
+                done(fails == 0 ? 0 : 1)
+            }
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: next)
+    }
+
+    /// 和系统拖动一样「不经过应用」地挪窗口：直接让 WindowServer 挪（私有接口，只在核对里用），
+    /// 在各块屏之间来回挪几趟，看每一步系统实际摆的位置是不是就是要摆的位置
+    static func serverSweep(_ c: ClientWindowController, _ check: @escaping (String, Bool) -> Void, finish: @escaping () -> Void) {
+        guard let w = c.window as? ClientNSWindow, NSScreen.screens.count > 1 else { print("跳过跨屏对照：只有一块屏"); finish(); return }
+        typealias ConnFn = @convention(c) () -> Int32
+        typealias MoveFn = @convention(c) (Int32, UInt32, UnsafePointer<CGPoint>) -> Int32
+        let h = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW)
+        guard let cs = dlsym(h, "SLSMainConnectionID"), let ms = dlsym(h, "SLSMoveWindow") else { print("跳过跨屏对照：没有 WindowServer 接口"); finish(); return }
+        let conn = unsafeBitCast(cs, to: ConnFn.self)(), move = unsafeBitCast(ms, to: MoveFn.self)
+        let H = NSScreen.screens[0].frame.height
+        let y = (NSScreen.screens.map(\.visibleFrame.minY).max() ?? 0) + 100
+        let lo = (NSScreen.screens.map(\.frame.minX).min() ?? 0) + 100
+        let hi = (NSScreen.screens.map(\.frame.maxX).max() ?? 1920) - w.frame.width - 100
+        w.setFrame(NSRect(x: lo, y: y, width: w.frame.width, height: w.frame.height), display: false)
+        func sweep(guarded: Bool, _ next: @escaping (Int, Int) -> Void) {
+            var path: [CGFloat] = []
+            var x = lo
+            for _ in 0..<2 { while x < hi { path.append(x); x += 40 }; while x > lo { path.append(x); x -= 40 } }
+            ClientNSWindow.buttonDown = { guarded }
+            if guarded { w.titleDown() }
+            var k = 0, bad = 0, changes = 0
+            var lastScreen = w.screen
+            func step() {
+                guard k < path.count else { next(bad, changes); return }
+                let px = path[k]; k += 1
+                var p = CGPoint(x: px, y: H - y - w.frame.height)
+                _ = move(conn, UInt32(w.windowNumber), &p)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+                    if let ws = DragTracer.serverOrigin(w), abs(ws.x - px) > 2 || abs(ws.y - y) > 2 { bad += 1 }
+                    if w.screen != lastScreen { changes += 1; lastScreen = w.screen }
+                    step()
+                }
+            }
+            step()
+        }
+        sweep(guarded: false) { bad0, _ in
+            print("[clientwin] 对照：不挡时来回挪，系统实际位置被改走 \(bad0) 步")
+            sweep(guarded: true) { bad1, _ in
+                check("对照：不挡时换屏会被系统改走位置（\(bad0) 步），挡了以后来回跨屏每一步都在要的位置（错开 \(bad1) 步）", bad1 == 0)
+                // 停在另一块屏上松手：应用记的位置和所在屏幕要跟上
+                let target = CGPoint(x: hi, y: H - y - w.frame.height)
+                var p = target
+                _ = move(conn, UInt32(w.windowNumber), &p)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                    ClientNSWindow.buttonDown = { false }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                        let ws = DragTracer.serverOrigin(w) ?? .zero
+                        let scr = NSScreen.screens.first { $0.frame.contains(NSPoint(x: ws.x + w.frame.width / 2, y: ws.y + w.frame.height / 2)) }
+                        check("松手后：窗口留在松手处（\(Int(ws.x)),\(Int(ws.y))），应用记的位置一致（\(Int(w.frame.minX)),\(Int(w.frame.minY))），屏幕是 \(w.screen?.localizedName ?? "?")",
+                              abs(ws.x - hi) <= 2 && w.frame.origin == ws && w.screen == scr)
+                        ClientNSWindow.buttonDown = { NSEvent.pressedMouseButtons & 1 != 0 }
+                        finish()
+                    }
+                }
+            }
+        }
     }
 }
