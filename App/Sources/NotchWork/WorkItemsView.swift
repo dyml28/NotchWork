@@ -226,6 +226,7 @@ struct WorkItemRow: View {
     var archived = false
     var toggle: () -> Void
     @State private var hover = false
+    @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -248,6 +249,7 @@ struct WorkItemRow: View {
                 Text(item.title).font(.system(size: FS.body, weight: .medium)).lineLimit(expanded ? 3 : 1)
                 Spacer(minLength: 6)
                 if archived { Badge(text: "已归档", fg: Color(white: 0.6), bg: Color(white: 0.2), fs: FS.small) }
+                codeBadge
                 if !item.typeName.isEmpty {
                     let tc = typeColors(item.typeName)
                     Badge(text: item.typeName, fg: tc.fg, bg: tc.bg, fs: FS.small)
@@ -259,6 +261,24 @@ struct WorkItemRow: View {
             Text(line).font(.system(size: FS.small)).foregroundStyle(Color(white: 0.7)).lineLimit(expanded ? nil : 1)
                 .fixedSize(horizontal: false, vertical: true)
             if let l = item.launch { launchLine(l) }
+        }
+    }
+
+    /// 编号标签：灰色、等宽字，完整显示不被标题挤掉；点一下复制编号，标签上短暂显示「已复制」
+    @ViewBuilder var codeBadge: some View {
+        let code = item.code.trimmingCharacters(in: .whitespaces)
+        if !code.isEmpty {
+            Button {
+                NSPasteboard.general.clearContents(); NSPasteboard.general.setString(code, forType: .string)
+                copied = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
+            } label: {
+                Text(copied ? "已复制" : code)
+                    .font(.system(size: FS.small, design: .monospaced)).lineLimit(1).fixedSize()
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .foregroundStyle(copied ? Color(red: 0.45, green: 0.85, blue: 0.62) : Color(white: 0.6))
+                    .background(Color(white: 0.17), in: RoundedRectangle(cornerRadius: 6))
+            }.buttonStyle(.plain).help("点一下复制编号")
         }
     }
 
