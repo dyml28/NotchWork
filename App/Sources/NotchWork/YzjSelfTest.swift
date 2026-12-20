@@ -5,7 +5,7 @@ import Foundation
 ///   unit：总管换成假的，检查认出自聊对话（会话列表翻页）、第一次以最后一条为起点、只收文字、跳过自己发的（按编号，没拿到编号按原文；以前带【桌宠】开头的旧消息也跳过），发回的不带固定开头、
 ///         排队按顺序、简单的只发一条结果、总管判断要转交的先回「收到，处理中」（不贴原话）再发结果、总管迟迟没做完时兜底补发「收到」、长结果截断并用 Markdown、失败发原因、限流按 15/30/60 秒拉长等待、成功就恢复、且不漏消息、
 ///         读超时 10 秒且下一轮照常查、发消息占着锁时检查不被跳过、日志记用时/结果/延迟/等待且不记内容、「上次查询」状态、
-///         登录过期停下给提示、重启后接着游标读（没做完的再做、做完的不重做）、开关关掉不查。
+///         登录过期停下给提示、重启后接着游标读（没做完的再做、做完的不重做）、开关关掉不查、关掉时正在做的做完排队的丢掉、重新打开只收之后的。
 ///   kiro / lingee：总管用真的（这个底层），跑通「读到新消息 → 交给总管 → 结果发回 → 下一轮跳过自己发的」。
 @MainActor
 enum YzjSelfTest {
@@ -693,6 +693,33 @@ enum YzjSelfTest {
         await y2.tick()
         check("云之家命令行关着也不查", calls.count == nk && !y2.active)
         ToolSwitch.memory = [:]
+
+        print("[yzj] 关掉再打开")
+        await y2.tick(); await idle(y2)
+        let gz = got.count
+        block = true
+        say("关前正在做的"); say("关前排队的")
+        await y2.tick()
+        _ = await Hub.wait(5) { y2.working }
+        YzjSelfChat.memoryEnabled = false
+        y2.refresh()
+        check("关掉后排队里没开始的不做了", y2.queued == 0)
+        block = false
+        _ = await Hub.wait(10) { !y2.working }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        check("关掉时正在做的那条做完", Array(got.suffix(from: gz)) == ["关前正在做的"], got.suffix(from: gz).joined(separator: " | "))
+        say("关着期间发的1"); say("关着期间发的2")
+        let nk2 = calls.count
+        await y2.tick()
+        check("关着不查也不交给总管", calls.count == nk2 && got.count == gz + 1)
+        YzjSelfChat.memoryEnabled = true
+        y2.restartFromNow()
+        await y2.tick(); await idle(y2)
+        let lastId = (read()["msgs"] as? [[String: Any]])?.last?["msgId"] as? String
+        check("重新打开：以那一刻最后一条为起点，关着期间的不补", y2.state.cursor == lastId && got.count == gz + 1, y2.state.cursor ?? "nil")
+        say("打开后发的")
+        await y2.tick(); await idle(y2)
+        check("重新打开后新发的照常处理", got.last == "打开后发的" && got.count == gz + 2, got.suffix(2).joined(separator: " | "))
     }
 
     /// 真的总管：kiro / lingee

@@ -244,7 +244,6 @@ struct ToolRow: View {
                 }
             }
             if let job { JobView(tool: tool, job: job) }
-            if tool.id == "yzj-cli", st != nil { YzjSelfRow(toolOn: on) }
             if tool.id == BuildRuntime.toolId, st != nil { BuildStatusRow(installed: inst, on: on) }
             ForEach(rules) { r in RuleRow(rule: r, title: ToolRules.title(r, among: rules, tool: tool), install: { installRule(r) }) }
             if !ruleMsg.isEmpty { Text(ruleMsg).font(UI.caption).foregroundStyle(.secondary).padding(.leading, cz(14)).lineLimit(3) }
@@ -336,24 +335,21 @@ struct JobView: View {
     }
 }
 
-/// 云之家命令行下面的子行：在手机云之家里给自己发消息，交给总管处理。默认关，改了马上生效
-struct YzjSelfRow: View {
+/// 设置里的「云之家」：在云之家里发给自己的消息交给总管处理。改了马上生效，关掉就不再查云之家
+struct YzjSection: View {
     @ObservedObject private var zoom = ClientZoom.shared
-    var toolOn: Bool
     @ObservedObject var yzj = YzjSelfChat.shared
+    @ObservedObject var tools = ToolsStore.shared
     var body: some View {
+        let _ = tools.tick
+        let toolOn = ToolSwitch.isOn("yzj-cli")
         let on = yzj.switchOn
-        VStack(alignment: .leading, spacing: cz(3)) {
-            HStack(spacing: cz(8)) {
-                Image(systemName: "iphone").font(UI.caption).foregroundStyle(.secondary)
-                Text("手机上给自己发消息，交给\(bossName)").font(UI.caption)
-                Spacer()
-                Toggle("给自己发消息交给\(bossName)", isOn: Binding(get: { on && toolOn }, set: { yzj.switchOn = $0 }))
-                    .toggleStyle(.switch).labelsHidden().controlSize(UI.smallControl)
-                    .disabled(!toolOn)
-                    .help(toolOn ? "" : "先打开上面的云之家命令行")
-            }
-            Text("在云之家里给自己发一句文字，\(bossName)照常处理（也会分给别的 bot），先回「收到」，做完把结果发回来；对话在「助手」页签里也看得到。桌宠自己发回的不算指令，图片和文件不管。")
+        Section("云之家") {
+            Toggle("云之家接入", isOn: Binding(get: { on && toolOn }, set: { yzj.switchOn = $0 }))
+                .disabled(!toolOn)
+            Text(!toolOn ? "要先在下面「外部工具」里装好并打开云之家命令行，才能打开。"
+                 : on ? "开着：你在云之家里发给自己的消息，交给\(bossName)处理，结果发回同一个对话；对话在「助手」页签里也看得到。随时可以关掉。"
+                      : "关着：不查云之家，发给自己的消息不接收、不回复。再打开时只收打开之后发的，关着期间发的不补。")
                 .font(UI.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if on && toolOn && !yzj.status.isEmpty {
                 Text(yzj.status).font(UI.caption).foregroundStyle(yzj.problem ? Pal.orange : .secondary)
@@ -365,7 +361,6 @@ struct YzjSelfRow: View {
                 }
             }
         }
-        .padding(.leading, cz(14))
     }
 }
 

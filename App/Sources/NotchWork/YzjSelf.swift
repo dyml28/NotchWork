@@ -265,7 +265,9 @@ final class YzjSelfChat: ObservableObject {
     var switchOn: Bool {
         get { Self.memoryEnabled ?? UserDefaults.standard.bool(forKey: Self.enabledKey) }
         set {
+            let old = switchOn
             if Self.memoryEnabled != nil { Self.memoryEnabled = newValue } else { UserDefaults.standard.set(newValue, forKey: Self.enabledKey) }
+            if newValue && !old { needsFresh = true }
             objectWillChange.send()
             refresh()
         }
@@ -273,10 +275,34 @@ final class YzjSelfChat: ObservableObject {
     /// 真正开着：开关开、yzj-cli 这个外部工具也开着
     var active: Bool { switchOn && ToolSwitch.isOn("yzj-cli") }
 
+    /// 关过一次、再打开时要从那一刻往后收（关着期间发的不补）
+    private var needsFresh = false
+    /// 正在交给总管做的那几条（关掉时让它做完，排队里其余的不再做）
+    private var inFlight: [String] = []
+
+    /// 再打开时：忘掉游标和排队，下一次读以当时最后一条为起点
+    func restartFromNow() {
+        needsFresh = false
+        state.cursor = nil; fetchCursor = nil
+        pending.removeAll()
+        queued = 0
+        save()
+        YzjLog.write("重新打开：从现在起收新消息，关着期间发的不补")
+    }
+
+    /// 关掉时：排队里还没开始做的丢掉，正在做的让它做完
+    private func dropQueued() {
+        let n = pending.filter { !$0.finished && !inFlight.contains($0.id) }.count
+        pending.removeAll { !$0.finished && !inFlight.contains($0.id) }
+        queued = 0
+        if n > 0 { YzjLog.write("关掉：排队里没开始的 \(n) 条不做了") }
+    }
+
     /// 开关或外部工具变了：马上开始或停下
     func refresh() {
         if active {
             if loop == nil {
+                if needsFresh { restartFromNow() }
                 notBefore = .distantPast
                 problem = false; status = "开着：正在连云之家…"
                 YzjLog.write("开始：每 \(Int(Self.interval)) 秒查一次")
@@ -293,8 +319,9 @@ final class YzjSelfChat: ObservableObject {
                 }
             }
         } else {
-            if loop != nil { YzjLog.write("停下：开关关了") }
+            if loop != nil { YzjLog.write("停下：开关关了"); needsFresh = true }
             loop?.cancel(); loop = nil
+            dropQueued()
             problem = false
             status = switchOn ? "yzj-cli 在上面关掉了，打开它才能用" : ""
         }
@@ -462,6 +489,7 @@ final class YzjSelfChat: ObservableObject {
                 switch await call(["im", "group", "recent", "--limit", "20", "--page", "\(page)"]) {
                 case .failure(let f): fail(f); return
                 case .success(let j):
+                    guard active else { return }
                     if let g = Self.list(j).first(where: Self.isSelfChat) { found = g["groupId"] as? String }
                     let more = ((j["data"] as? [String: Any])?["more"] as? Bool) == true
                     if found != nil || !more { break pages }
@@ -482,6 +510,7 @@ final class YzjSelfChat: ObservableObject {
             switch await call(["im", "message", "list", "--group-id", gid, "--type", "newest", "--limit", "10"]) {
             case .failure(let f): fail(f); return
             case .success(let j):
+                guard active else { return }
                 guard let last = Self.sorted(Self.list(j)).last?["msgId"] as? String else { problem = false; listening(); return }
                 state.cursor = last; save()
                 fetchCursor = last
@@ -497,6 +526,7 @@ final class YzjSelfChat: ObservableObject {
             switch await call(["im", "message", "list", "--group-id", gid, "--type", "new", "--msg-id", from, "--limit", "10"]) {
             case .failure(let f): failed = f; break pages
             case .success(let j):
+                guard active else { return }
                 var moved = false
                 for m in Self.sorted(Self.list(j)) {
                     guard let id = m["msgId"] as? String, !id.isEmpty, id != from else { continue }
@@ -602,9 +632,10 @@ final class YzjSelfChat: ObservableObject {
     // MARK: 交给总管、发回去
 
     private func drain() {
-        guard !working, let i0 = pending.firstIndex(where: { !$0.finished }) else { return }
+        guard !working, active, let i0 = pending.firstIndex(where: { !$0.finished }) else { return }
         working = true
         var ids = gather(from: i0)
+        inFlight = ids
         advance()
         // 刚遇到限流、登录过期的，那句提示留着，不盖掉
         if !problem && Date() >= notBefore { listening() }
@@ -617,7 +648,7 @@ final class YzjSelfChat: ObservableObject {
                 while Date() < end, !self.halted {
                     try? await Task.sleep(nanoseconds: 200_000_000)
                     let more = self.lateFiles(after: ids, near: e.time)
-                    if !more.isEmpty { ids += more; e = self.combine(ids); got = true; break }
+                    if !more.isEmpty { ids += more; self.inFlight = ids; e = self.combine(ids); got = true; break }
                 }
                 YzjLog.write("等附件 \(Int(Date().timeIntervalSince(t0) * 1000))ms \(got ? "到了，合成一件事" : "没到，照常处理")")
             }
@@ -628,6 +659,7 @@ final class YzjSelfChat: ObservableObject {
             if self.halted { return }
             for id in ids { if let i = self.pending.firstIndex(where: { $0.id == id }) { self.pending[i].finished = true } }
             self.working = false
+            self.inFlight = []
             self.tidyFiles()
             self.advance()
             if self.active && !self.problem && Date() >= self.notBefore { self.listening() }

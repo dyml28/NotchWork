@@ -510,6 +510,7 @@ struct SettingsView: View {
                 Text("工作项 bot 给每条没做完的工作项打信心分（AI 能不能直接做完并验证通过，满分 100）。达到这个分数的，在小龙面板「工作项」里点开就能一键执行；没达到的显示要补哪些信息。")
                     .font(UI.caption).foregroundStyle(.secondary)
             }
+            YzjSection()
             DefaultAISection()
             ExternalToolsSection()
             Section("每晚整合（23:00，用默认 AI 只读整理）") {

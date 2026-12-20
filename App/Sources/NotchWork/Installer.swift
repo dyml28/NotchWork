@@ -41,7 +41,7 @@ struct ExtTool: Identifiable, Hashable, Sendable {
                 how: .app("https://zcode.z.ai/"), site: "https://zcode.z.ai/en/docs/install", runtime: .zcode),
         ExtTool(id: BuildRuntime.toolId, name: "灵基 Build", cli: "linky", what: "助手里\(bossName)和 bot 可以选它来跑：用本机 Linky 命令行让灵基客户端里的 Build 发起对话（这个开关只管助手，不影响工作项页签）",
                 how: .manual("按 Linky 的说明装好 linky 命令行，在终端运行 linky login 登录，并打开灵基客户端"), site: "", selfUpdate: ["update"]),
-        ExtTool(id: "yzj-cli", name: "云之家命令行", cli: "yzj-cli", what: "在手机云之家里给自己发消息，交给\(bossName)处理（下面单独开）；装好后先在终端运行 yzj-cli auth login 登录",
+        ExtTool(id: "yzj-cli", name: "云之家命令行", cli: "yzj-cli", what: "在手机云之家里给自己发消息，交给\(bossName)处理（在上面「云之家」里开关）；装好后先在终端运行 yzj-cli auth login 登录",
                 how: .npm("@yunzhijia/cli"), site: "https://www.npmjs.com/package/@yunzhijia/cli"),
     ]
 
