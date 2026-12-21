@@ -225,7 +225,7 @@ enum AIRuntime: String, CaseIterable, Codable, Identifiable, Sendable {
         var pre: [String] = []
         /// 界面上显示的位置
         var shown: String
-        /// 用的是兜底程序（灵基客户端自带的）
+        /// 用的是兜底程序（灵基或 ChatGPT 客户端自带的）
         var fallback = false
     }
 
@@ -243,6 +243,11 @@ enum AIRuntime: String, CaseIterable, Codable, Identifiable, Sendable {
             // 新版装出来的命令叫 agent：只认确实是 Cursor 的那个
             if let p = ToolFinder.find("agent"), ToolFinder.realPath(p).lowercased().contains("cursor") { return Resolved(exe: p, shown: p) }
             return nil
+        case .codex:
+            if let p = ToolFinder.find(cli) { return Resolved(exe: p, shown: p) }
+            let bundled = Self.appsRoot + "/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"
+            guard FileManager.default.isExecutableFile(atPath: bundled) else { return nil }
+            return Resolved(exe: bundled, shown: bundled, fallback: true)
         case .zcode:
             let entry = Self.zcodeApp + "/Contents/Resources/glm/zcode.cjs"
             guard FileManager.default.fileExists(atPath: entry), let node = Self.zcodeNode() else { return nil }

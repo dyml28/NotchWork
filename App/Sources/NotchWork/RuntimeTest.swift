@@ -76,6 +76,22 @@ enum RuntimeTest {
             check("没有 npm 时不装，提示先装 Node", e.msg.contains("Node") && e.msg.contains("nodejs.org"), e.msg)
         } else { check("没有 npm 时不装，提示先装 Node", false, "居然给了安装命令") }
 
+        let codexTool = ExtTool.all.first { $0.id == "codex" }!
+        let bundledBin = apps + "/ChatGPT.app/Contents/Resources/codex-cli/bin"
+        try? fm.createDirectory(atPath: bundledBin, withIntermediateDirectories: true)
+        fake(bundledBin, "codex", "echo 'codex-cli 0.179.0-alpha.5.1'")
+        let bundledStatus = Installer.status(codexTool)
+        check("ChatGPT 内置 Codex：设置和执行路径一致", bundledStatus.managedByChatGPT && bundledStatus.version == "0.179.0-alpha.5.1" && bundledStatus.path == bundledBin + "/codex" && AIRuntime.codex.resolve()?.exe == bundledStatus.path)
+        chmod(bundledBin + "/codex", 0o644)
+        check("不可执行的内置 Codex 不算已装", !Installer.status(codexTool).installed)
+        chmod(bundledBin + "/codex", 0o755)
+        fake(bin, "codex")
+        ToolFinder.clearCache()
+        let globalStatus = Installer.status(codexTool)
+        check("全局 Codex 优先于 ChatGPT 内置版本", globalStatus.path == bin + "/codex" && !globalStatus.managedByChatGPT)
+        try? fm.removeItem(atPath: bundledBin + "/codex")
+        try? fm.removeItem(atPath: bin + "/codex")
+        ToolFinder.clearCache()
         print("[runtime] 统一查找")
         fake(bin, "claude", "echo '2.1.211 (Claude Code)'")
         fake(bin, "gemini")
