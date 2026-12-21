@@ -60,8 +60,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let d = ProcessInfo.processInfo.environment["NOTCH_LINGEE_SNAP"] { LingeeSnap.run(d) { NSApp.terminate(nil) }; return }
         if let m = ProcessInfo.processInfo.environment["NOTCH_TOPIC_TEST"] { TopicTest.run(m) { NSApp.terminate(nil) }; return }
         if let d = ProcessInfo.processInfo.environment["NOTCH_QUOTE_SNAP"] { QuoteSnap.run(d) { NSApp.terminate(nil) }; return }
-        if let d = ProcessInfo.processInfo.environment["NOTCH_RUN_SNAP"] { RunSnap.run(d) { NSApp.terminate(nil) }; return }
         if let d = ProcessInfo.processInfo.environment["NOTCH_CONV_SNAP"] { ConvSnap.run(d) { NSApp.terminate(nil) }; return }
+        if let d = ProcessInfo.processInfo.environment["NOTCH_RUN_SNAP"] { RunSnap.run(d) { NSApp.terminate(nil) }; return }
         // 调试用：带 NOTCH_PAGE=页面名 启动时直接打开客户端的这一页，方便截图核对
         if let p = ProcessInfo.processInfo.environment["NOTCH_PAGE"], let pg = Page(rawValue: p) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.nav.page = pg; self?.openClient(work: nil) }
