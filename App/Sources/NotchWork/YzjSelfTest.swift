@@ -178,7 +178,7 @@ enum YzjSelfTest {
         check("群不是", !YzjSelfChat.isSelfChat(["groupId": "ab-ab", "groupType": 2]))
         let long = YzjSelfChat.fit(String(repeating: "长", count: 3000))
         check("太长的截断并提示去应用里看", long.count < 1600 && long.contains(appName + "「助手」页签里看全文") && !long.contains("桌宠"))
-        check("总管分派里写了 quick 的认成马上有结果", AssistantStore.isQuick(#"{"tasks":[{"bot":"conv","task":"查待测"}],"quick":true}"#)
+        check("总管分派里写了 quick 的认成马上有结果", AssistantStore.isQuick(#"{"tasks":[{"bot":"conv","task":"查进行中的对话"}],"quick":true}"#)
               && !AssistantStore.isQuick(#"{"tasks":[{"bot":"conv","task":"改三条"}]}"#) && !AssistantStore.isQuick("随便一句"))
         check("给总管的说明里写了怎么判断要不要先回「收到」", AssistantStore.yzjNote.contains("\"quick\":true") && AssistantStore.yzjNote.contains("收到，处理中"))
         check("多行的用 Markdown 发", YzjSelfChat.looksMarkdown("一\n二") && !YzjSelfChat.looksMarkdown("一句话"))
@@ -344,7 +344,7 @@ enum YzjSelfTest {
 
         print("[yzj] 引用回复：接着聊还是新任务")
         shift += 3600
-        say("转交：帮我查一下待测")
+        say("转交：帮我查一下进行中的对话")
         let a1 = lastId
         await y.tick(); await idle(y)
         let t1 = threads.last ?? ""
@@ -453,9 +453,9 @@ enum YzjSelfTest {
         await y.tick(); await idle(y)
         // 7. 过期不带
         shift += 4 * 3600
-        say("新的事：查下待测")
+        say("新的事：查下进行中的对话")
         await y.tick(); await idle(y)
-        check("超过 3 小时的待用附件不再自动带上", got.last == "新的事：查下待测" && fns.last! == nil, (fns.last ?? nil) ?? "nil")
+        check("超过 3 小时的待用附件不再自动带上", got.last == "新的事：查下进行中的对话" && fns.last! == nil, (fns.last ?? nil) ?? "nil")
         check("过期的本机文件清掉", !filesLeft().contains { $0.hasSuffix("随手.txt") }, filesLeft().joined(separator: ","))
         await y.tick(); await idle(y)
         // 8. 下载失败、太大、读不了：用到时在回复里说一句
@@ -520,7 +520,7 @@ enum YzjSelfTest {
         // 普通消息不等
         YzjLog.memory = []
         let tn = Date()
-        say("我有几条待测？")
+        say("我有几条进行中的对话？")
         await y.tick(); await idle(y)
         check("普通消息不等附件，不变慢", !(YzjLog.memory ?? []).joined().contains("等附件") && Date().timeIntervalSince(tn) < 1.5, "\(Date().timeIntervalSince(tn))")
         // 两句文字连着发，不合并
@@ -530,7 +530,7 @@ enum YzjSelfTest {
         await y.tick(); await idle(y)
         check("连着发的两句文字仍是两件事", Array(got[g...]) == ["第一句话", "第二句话"], got[g...].joined(separator: " | "))
         await y.tick(); await idle(y)
-        check("能认出文字在说附件", YzjSelfChat.mentionsFile("你看下这个build改造方案是否合理") && YzjSelfChat.mentionsFile("看下这个") && !YzjSelfChat.mentionsFile("我有几条待测？"))
+        check("能认出文字在说附件", YzjSelfChat.mentionsFile("你看下这个build改造方案是否合理") && YzjSelfChat.mentionsFile("看下这个") && !YzjSelfChat.mentionsFile("我有几条进行中的对话？"))
         let ra = YzjSelfChat.attachments(["msgId": "x", "msgType": "file", "param": ["file_id": "abc", "name": "a.md", "ext": "md", "size": "10756"]])
         check("真实格式的文件消息认得出附件（大小是文字）", ra.count == 1 && ra[0].fileId == "abc" && ra[0].name == "a.md" && ra[0].size == 10756 && ra[0].msg == "x")
         print("[yzj] 没引用时按上下文判断是不是接着聊")
@@ -538,7 +538,7 @@ enum YzjSelfTest {
         await y.tick(); await idle(y)
         YzjLog.memory = []
         func th(_ id: String) -> String { y.thread(of: id) ?? "" }
-        say("帮我查一下待测有几条")
+        say("帮我查一下进行中的对话有几条")
         let q1 = lastId
         await y.tick(); await idle(y)
         check("30 分钟内没聊过：直接开新对话，不请总管判断", th(q1) == q1 && bossJudged.last == false, th(q1))
@@ -771,7 +771,7 @@ enum YzjSelfTest {
         print("[yzj] ===== \(b.label)：第一次打开")
         await y.tick()
         check("认出自聊、定好起点", y.state.groupId == "me-me" && y.state.cursor == "m2")
-        let ask = env("NOTCH_YZJ_PROMPT") ?? "我有几条待测？"
+        let ask = env("NOTCH_YZJ_PROMPT") ?? "我有几条进行中的对话？"
         say(ask)
         let t0 = Date()
         await y.tick()

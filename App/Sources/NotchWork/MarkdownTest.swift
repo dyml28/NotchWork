@@ -5,13 +5,13 @@ import AppKit
 
 enum MarkdownTest {
     static let sample = """
-    ## 本周待测
+    ## 本周进行中的对话
 
     共 **3 条**，其中 *1 条* 已过期，详情见 [示例链接](https://example.com)，也可以看 https://example.com/docs 。
 
     | 编号 | 标题 | 状态 |
     |---|---|:---:|
-    | A-101 | 登录页在窄屏下按钮被挤到第二行，需要调整布局并补一条截图对比 | 待测 |
+    | A-101 | 登录页在窄屏下按钮被挤到第二行，需要调整布局并补一条截图对比 | 进行中的对话 |
     | A-102 | 导出 `csv` 少一列 | 已修 |
 
     1. 先跑 `make test`
@@ -36,7 +36,7 @@ enum MarkdownTest {
         func check(_ ok: Bool, _ what: String) { print((ok ? "  ✓ " : "  ✗ ") + what); if !ok { fails += 1 } }
 
         let b = MD.parse(sample)
-        check(b.first == .heading(2, "本周待测"), "标题")
+        check(b.first == .heading(2, "本周进行中的对话"), "标题")
         if let t = b.first(where: { if case .table = $0 { return true }; return false }), case .table(let h, let rows, let al) = t {
             check(h == ["编号", "标题", "状态"], "表头三列")
             check(rows.count == 2 && rows[1][1] == "导出 `csv` 少一列", "表格两行、行内代码里不拆格")

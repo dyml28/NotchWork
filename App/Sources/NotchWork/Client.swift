@@ -381,13 +381,11 @@ struct DoneView: View {
 struct ItemsView: View {
     @ObservedObject private var zoom = ClientZoom.shared
     @EnvironmentObject var store: Store
-    @State private var showTested = false
 
     var body: some View {
-        let order: [Stage] = showTested ? [.tested] : [.test, .dev, .todo, .design]
+        let order: [Stage] = [.dev, .todo, .design]
         return VStack(alignment: .leading, spacing: UI.gap) {
             HStack {
-                SegTabs(items: [(false, "进行中"), (true, "已测完 \(store.items(.tested).count)")], selection: $showTested)
                 Text("AI 每次回复后按对话里实际做的事判断阶段，判断错了在这里改").font(UI.meta).foregroundStyle(.secondary)
                 Spacer()
             }.padding(.horizontal, UI.pad)
@@ -413,16 +411,12 @@ struct ItemsView: View {
                     if let b = stageBadge(c, dark: false) { b }
                     Text(c.item?.isEmpty == false ? c.item! : c.title).font(.system(size: cz(13), weight: .medium))
                 }
-                if c.stageValue == .test || c.stageValue == .tested, let t = c.testWhat, !t.isEmpty {
-                    Text("要测：" + t).font(UI.body)
-                }
                 Text(c.tool + " · " + c.work + " · " + c.title).lineLimit(1).font(UI.meta).foregroundStyle(.tertiary)
             }
             Spacer(minLength: cz(8))
             HStack(spacing: cz(6)) {
-                if c.stageValue == .test { Button("测完了") { store.setStage(c.id, .tested) }.buttonStyle(.borderedProminent) }
                 ZMenu("改阶段") {
-                    [Stage.design, .todo, .dev, .test, .tested].map { s in ZMenuItem(title: s.label, checked: c.stageValue == s) { store.setStage(c.id, s) } }
+                    [Stage.design, .todo, .dev].map { s in ZMenuItem(title: s.label, checked: c.stageValue == s) { store.setStage(c.id, s) } }
                         + [.divider, ZMenuItem(title: "不算需求") { store.setStage(c.id, nil) }]
                 }.fixedSize()
                 Button("回到对话") { Actions.goBack(c) }
@@ -549,7 +543,7 @@ struct DigestSettingsRow: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: cz(2)) {
-                Text("每晚 23:00 把同一需求的对话和待测项合成一条；没有变化就跳过，不调 AI")
+                Text("每晚 23:00 把同一需求的对话合成一条；没有变化就跳过，不调 AI")
                 Text("记忆每 7 天整合一次（相近的合并）" + (engine.memNext.map { "，下次约 " + dayFmt.string(from: $0) } ?? "")).font(UI.caption).foregroundStyle(.secondary)
                 Text(msg.isEmpty ? (engine.note.isEmpty ? "还没整理过" : engine.note) : msg).font(UI.caption).foregroundStyle(.secondary)
             }
@@ -562,7 +556,7 @@ struct DigestSettingsRow: View {
                     switch r {
                     case .skipped(let s): msg = s
                     case .failed(let s): msg = "没整理成：" + s + "（什么都没改）"
-                    case .done(let rec): msg = "整理好了：收起 \(rec.collapsed.count) 个对话，合并 \(rec.merged.count) 条待测。在小龙面板「对话」里看「今晚小结」"
+                    case .done(let rec): msg = "整理好了：收起 \(rec.collapsed.count) 个对话。在小龙面板「对话」里看「今晚小结」"
                     }
                 }
             }.disabled(engine.running)

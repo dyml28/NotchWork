@@ -45,7 +45,7 @@ enum BotMigrate {
             let t = l.trimmingCharacters(in: .whitespaces)
             return !(t.hasPrefix("# ") || t.hasPrefix(">"))
         }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        let kept = secs.filter { !k.contains(norm($0)) }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let kept = secs.filter { !k.contains(norm($0)) && !BotLegacy.retired(norm($0)) }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         return ([p] + kept).filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
@@ -84,7 +84,9 @@ enum BotMigrate {
                     let base = BotDoc.from(key: key, text: bt)
                     var d = BotDoc.from(key: key, text: m)
                     // 负责的事项开头还是旧版内置那句：换成现在内置的，后面接着的（主人加的）照留
-                    if let old = BotLegacy.briefs.filter({ d.brief == $0 || d.brief.hasPrefix($0 + "\n") }).max(by: { $0.count < $1.count }) {
+                    if let first = d.brief.components(separatedBy: "\n").first, BotLegacy.retired(first) {
+                        d.brief = base.brief + d.brief.dropFirst(first.count)
+                    } else if let old = BotLegacy.briefs.filter({ d.brief == $0 || d.brief.hasPrefix($0 + "\n") }).max(by: { $0.count < $1.count }) {
                         d.brief = base.brief + d.brief.dropFirst(old.count)
                     }
                     if BotLegacy.names.contains(d.name) && !names(except: key).contains(base.name) { d.name = base.name }

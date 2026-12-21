@@ -71,15 +71,8 @@ extension ChatQuote {
         lines.append((c.waitingMe ? "在等我" : "AI 在跑") + (c.work.isEmpty ? "" : " · " + c.work))
         if let n = c.next, !n.isEmpty { lines.append("下一步：" + n) }
         if let i = c.item, !i.isEmpty { lines.append("需求：" + i) }
-        if let t = c.testWhat, !t.isEmpty { lines.append("要测：" + t) }
         return ChatQuote(key: "conv:" + c.id, kind: "对话", title: c.title, body: lines.joined(separator: "\n"),
                          context: "对话编号 \(c.id)（notchctl conv reply/end --id 用；\(c.tool) 会话 \(c.session)）")
-    }
-
-    static func pending(_ p: PendingItem) -> ChatQuote {
-        var ctx = "待测清单 notchctl conv tests"
-        if let c = p.convId { ctx += "；对应对话 --id \(c)" } else { ctx += "；清单原文：" + (p.raw ?? p.text) }
-        return ChatQuote(key: "pending:" + p.id, kind: "待测", title: clip(p.text, 60), body: p.text.count > 60 ? p.text : "", context: ctx)
     }
 
     static func topic(_ card: TopicCard, items: [TopicItem]) -> ChatQuote {
@@ -88,9 +81,9 @@ extension ChatQuote {
         for (i, it) in items.prefix(8).enumerated() { lines.append("\(i + 1). " + it.title) }
         if items.count > 8 { lines.append("……共 \(items.count) 条") }
         let ids = items.compactMap { $0.conv?.id }
-        return ChatQuote(key: "topic:" + card.id, kind: card.kind == .conv ? "对话主题" : "待测主题", title: card.title,
+        return ChatQuote(key: "topic:" + card.id, kind: "对话主题", title: card.title,
                          body: lines.joined(separator: "\n"),
-                         context: "主题卡片 notchctl conv topics --kind \(card.kind == .conv ? "conv" : "test")" + (ids.isEmpty ? "" : "；里面的对话编号 " + ids.joined(separator: "、")))
+                         context: "主题卡片 notchctl conv topics" + (ids.isEmpty ? "" : "；里面的对话编号 " + ids.joined(separator: "、")))
     }
 
     static func workItem(_ it: WorkItem) -> ChatQuote {

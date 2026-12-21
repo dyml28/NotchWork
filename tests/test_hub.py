@@ -21,7 +21,6 @@ import hashlib, json, os, shutil, subprocess, sys, tempfile, time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(ROOT, "App/.build/debug/NotchWork")
 REAL = os.path.expanduser("~/Documents/个人工作台")
-REAL_CHECKLIST = os.path.expanduser("~/Documents/待测试清单.md")
 
 passed, failed = [], []
 
@@ -52,20 +51,12 @@ def make_home():
     os.makedirs(os.path.join(t, "assistant"))
     shutil.copytree(os.path.join(ROOT, "assistant/helpers"), os.path.join(t, "assistant/helpers"))
     shutil.copytree(os.path.join(ROOT, "assistant/caps"), os.path.join(t, "assistant/caps"))
-    cl = os.path.join(t, "checklist.md")
-    if os.path.exists(REAL_CHECKLIST):
-        shutil.copy2(REAL_CHECKLIST, cl)
-    # 保证有一条可勾的测试行
-    text = open(cl).read() if os.path.exists(cl) else "# 待测试清单\n\n## 待测试\n\n## 已测完\n"
-    line = "- [ ] 2026-12-12 NW146TEST 测试用的一行，勾掉看看"
-    text = text.replace("## 待测试\n", "## 待测试\n" + line + "\n", 1)
-    open(cl, "w").write(text)
-    return t, cl
+    return t
 
 
-def env_for(home, cl):
+def env_for(home):
     e = dict(os.environ)
-    e.update({"NOTCH_HOME": home, "NOTCH_CHECKLIST": cl, "NOTCH_HUB_DRYRUN": os.path.join(home, "dryrun.jsonl"),
+    e.update({"NOTCH_HOME": home, "NOTCH_HUB_DRYRUN": os.path.join(home, "dryrun.jsonl"),
               "NOTCH_FAKE_TODO": "1", "NOTCH_TODO_DRYRUN": os.path.join(home, "todo-dryrun.txt")})
     return e
 
@@ -76,8 +67,8 @@ def reset_debug_defaults():
         subprocess.run(["defaults", "delete", "NotchWork", k], capture_output=True)
 
 
-def start_hub(home, cl):
-    e = env_for(home, cl)
+def start_hub(home):
+    e = env_for(home)
     e["NOTCH_HUB_ONLY"] = "1"
     log = open(os.path.join(home, "hub.log"), "w")
     p = subprocess.Popen([EXE], env=e, stdout=log, stderr=subprocess.STDOUT)
@@ -111,8 +102,8 @@ def err(j):
     return (j.get("error") or {}).get("message", "")
 
 
-def test_cli(home, cl):
-    real_data, real_cl = sha(os.path.join(REAL, "data.json")), sha(REAL_CHECKLIST)
+def test_cli(home):
+    real_data = sha(os.path.join(REAL, "data.json"))
     print("\n[基础]")
     check("ping 通", ok(ctl(home, "ping")) and res(ctl(home, "ping")).get("home") == home)
     # 暗号不对要拒绝
@@ -175,22 +166,16 @@ def test_cli(home, cl):
     check("删掉后搜不到了", ok(j) and res(j)["matched"] == 0, j)
     check("note add 缺内容会报错", not ok(ctl(home, "note", "add")))
 
-    print("\n[对话 / 待测]")
+    print("\n[对话]")
     j = ctl(home, "conv", "list")
     convs = res(j).get("conversations", [])
     check("conv list 列出进行中的对话", ok(j) and res(j)["open"] == len(convs), j)
     j = ctl(home, "conv", "list", "--waiting")
     check("conv list --waiting 只有等我的", ok(j) and all(c["who"] == "等我" for c in res(j)["conversations"]), j)
-    j = ctl(home, "conv", "topics", "--kind", "test")
+    j = ctl(home, "conv", "topics")
     check("conv topics 列出主题卡片", ok(j) and "cards" in res(j), j)
-    j = ctl(home, "conv", "tests")
-    tests = res(j).get("tests", [])
-    mine = next((x for x in tests if "NW146TEST" in x["text"]), None)
-    check("conv tests 列出待测（含测试行）", ok(j) and mine is not None, j)
-    if mine:
-        j = ctl(home, "conv", "tested", "--id", mine["id"])
-        text = open(cl).read()
-        check("conv tested 勾掉：挪到「已测完」并写日期", ok(j) and "- [x] 2026-12-12 NW146TEST" in text and "测完）" in text, j)
+    for obsolete in [("tests",), ("tested", "--id", "missing"), ("topics", "--kind", "test")]:
+        check("不支持旧命令 " + str(obsolete), not ok(ctl(home, "conv", *obsolete)))
     if convs:
         c = convs[-1]
         j = ctl(home, "conv", "end", "--id", c["id"])
@@ -256,23 +241,22 @@ def test_cli(home, cl):
     print("\n[没碰真实数据]")
     rd = open(os.path.join(REAL, "data.json")).read()
     check("真实数据里没有测试备忘", "nw146 测试备忘" not in rd)
-    check("真实待测清单没变", sha(REAL_CHECKLIST) == real_cl)
     _ = real_data
 
 
 def e2e(backend):
     """真实底层跑两句话：只读一句、写一句（在测试数据副本上新建一条备忘再删掉）"""
-    home, cl = make_home()
-    e = env_for(home, cl)
+    home = make_home()
+    e = env_for(home)
     e["NOTCH_ASSIST_TEST"] = backend
-    e["NOTCH_ASSIST_PROMPTS"] = "我有几条待测？||帮我记一条备忘：nw146 端到端测试，然后把这条备忘删掉"
+    e["NOTCH_ASSIST_PROMPTS"] = "我有几条进行中的对话？||帮我记一条备忘：nw146 端到端测试，然后把这条备忘删掉"
     e["NOTCH_ASSIST_SNAP"] = home
     print("\n[助手 · %s] 测试目录 %s" % (backend, home))
     r = subprocess.run([EXE], env=e, capture_output=True, text=True, timeout=1800)
     print(r.stdout[-8000:])
     out = r.stdout
     check(backend + "：第一句分派给对话 bot", "bot[conv]" in out, out[-500:])
-    check(backend + "：第一句调到了 conv tests", "notchctl conv tests" in out)
+    check(backend + "：第一句调到了 conv list", "notchctl conv list" in out)
     check(backend + "：第二句分派给备忘 bot", "bot[note]" in out)
     check(backend + "：调了 note add 和 note delete", "notchctl note add" in out and "notchctl note delete" in out)
     d = json.load(open(os.path.join(home, "data.json")))
@@ -285,8 +269,8 @@ def e2e(backend):
 
 def unit():
     """不跑 AI：bot 名单读取、调用链拒绝绕圈和超层数、授权判断、bot ask 令牌校验"""
-    home, cl = make_home()
-    e = env_for(home, cl)
+    home = make_home()
+    e = env_for(home)
     e["NOTCH_ASSIST_TEST"] = "unit"
     print("\n[助手 · 无 AI 检查]")
     r = subprocess.run([EXE], env=e, capture_output=True, text=True, timeout=120)
@@ -297,8 +281,8 @@ def unit():
 
 def workitems_unit():
     """不连 Linky、不跑 AI：工作项页签的同步流程、结论解析、失败原因、notchctl issue（演示数据）"""
-    home, cl = make_home()
-    e = env_for(home, cl)
+    home = make_home()
+    e = env_for(home)
     e["NOTCH_WORKITEMS_TEST"] = "unit"
     e["NOTCH_WORKITEMS_FAKE"] = "1"
     print("\n[工作项 · 无 AI 检查]")
@@ -310,8 +294,8 @@ def workitems_unit():
 
 def yzj(mode):
     """云之家自聊入口：假的 yzj-cli（不连云之家）。unit 用假总管；kiro / lingee 用真总管跑一句"""
-    home, cl = make_home()
-    e = env_for(home, cl)
+    home = make_home()
+    e = env_for(home)
     e["NOTCH_YZJ_TEST"] = mode
     print("\n[云之家自聊 · %s] 测试目录 %s" % (mode, home))
     r = subprocess.run([EXE], env=e, capture_output=True, text=True, timeout=1800 if mode != "unit" else 180)
@@ -324,10 +308,10 @@ def yzj(mode):
 
 def chain(backend):
     """真实底层：总管交给对话 bot，对话 bot 用 bot ask 叫备忘 bot 记一条备忘（在测试数据副本上）"""
-    home, cl = make_home()
-    e = env_for(home, cl)
+    home = make_home()
+    e = env_for(home)
     e["NOTCH_ASSIST_TEST"] = backend
-    e["NOTCH_ASSIST_PROMPTS"] = "数一下我现在有几条待测，记成一条备忘，开头写「nw158 待测数」||我有几条待测？"
+    e["NOTCH_ASSIST_PROMPTS"] = "数一下我现在有几条进行中的对话，记成一条备忘，开头写「nw158 进行中的对话数」||我有几条进行中的对话？"
     e["NOTCH_ASSIST_SNAP"] = home
     print("\n[助手 · %s · bot 叫 bot] 测试目录 %s" % (backend, home))
     r = subprocess.run([EXE], env=e, capture_output=True, text=True, timeout=1800)
@@ -352,19 +336,19 @@ def runtime(backend):
     other = "lingee" if backend == "kiro" else "kiro"
     boss_model = {"kiro": "claude-haiku-4.5", "lingee": "fast"}[backend]
     bot_model = {"kiro": "claude-haiku-4.5", "lingee": "fast"}[other]
-    home, cl = make_home()
-    e = env_for(home, cl)
+    home = make_home()
+    e = env_for(home)
     e["NOTCH_ASSIST_TEST"] = backend
     e["NOTCH_ASSIST_MODEL"] = boss_model
     e["NOTCH_ASSIST_BOTRT"] = "conv=%s:%s,note=gemini" % (other, bot_model)
-    e["NOTCH_ASSIST_PROMPTS"] = "我有几条待测？||记一条备忘：nw165 选模型测试，然后把这条备忘删掉"
+    e["NOTCH_ASSIST_PROMPTS"] = "我有几条进行中的对话？||记一条备忘：nw165 选模型测试，然后把这条备忘删掉"
     print("\n[助手 · %s · 各用各的 AI 和模型] 测试目录 %s" % (backend, home))
     r = subprocess.run([EXE], env=e, capture_output=True, text=True, timeout=1800)
     print(r.stdout[-8000:])
     out = r.stdout
     check(backend + "：总管用指定模型回答", "〔%s · %s〕" % (backend, boss_model) in out, out[-500:])
     check(backend + "：对话 bot 用它自己选的 AI 和模型", "bot[conv] done 用 %s · %s（它自己选的）" % (other, bot_model) in out, out[-800:])
-    check(backend + "：对话 bot 调到了 conv tests", "notchctl conv tests" in out)
+    check(backend + "：对话 bot 调到了 conv list", "notchctl conv list" in out)
     check(backend + "：备忘 bot 选的用不了，退回总管的 AI 和模型", "bot[note] done 用 %s · %s（跟随总管）" % (backend, boss_model) in out, out[-800:])
     check(backend + "：退回时卡片上有提示", "卡片提示：选的 gemini 现在用不了" in out)
     check(backend + "：没有换不成模型的提示", "换不成模型" not in out)
@@ -378,8 +362,8 @@ def build():
     out_all = ""
     for boss, botrt, prompt in [("kiro", "note=build", "列出我最近 3 条备忘的开头一句（只看，不要改任何东西）"),
                                 ("build", "", "用一句话介绍你自己")]:
-        home, cl = make_home()
-        e = env_for(home, cl)
+        home = make_home()
+        e = env_for(home)
         e["NOTCH_ASSIST_TEST"] = boss
         e["NOTCH_ASSIST_BOTRT"] = botrt
         e["NOTCH_ASSIST_PROMPTS"] = prompt
@@ -412,11 +396,11 @@ def main():
         yzj(sys.argv[sys.argv.index("--yzj") + 1])
     else:
         reset_debug_defaults()
-        home, cl = make_home()
+        home = make_home()
         print("测试目录：" + home)
-        p = start_hub(home, cl)
+        p = start_hub(home)
         try:
-            test_cli(home, cl)
+            test_cli(home)
             unit()
             workitems_unit()
             yzj("unit")

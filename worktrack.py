@@ -42,8 +42,8 @@ class Store:
         self.lf.close()
 
 
-STAGES = ("design", "todo", "dev", "test", "tested")
-STAGE_LABEL = {"design": "设计中", "todo": "待开发", "dev": "开发中", "test": "待测试", "tested": "已测完"}
+STAGES = ("design", "todo", "dev")
+STAGE_LABEL = {"design": "设计中", "todo": "待开发", "dev": "开发中"}
 
 
 def conv_key(tool, session):
@@ -242,8 +242,6 @@ def cmd_upsert(a):
                 c["stage"], c["stageAt"] = a.stage, now()
         if a.item:
             c["item"] = a.item
-        if a.test:
-            c["testWhat"] = a.test
         if a.done:
             c["status"], c["doneAt"] = "done", now()
         else:
@@ -547,9 +545,8 @@ def main():
     u.add_argument("--done", action="store_true")
     u.add_argument("--new-work", action="store_true", help="确实没有合适的分组时，新建一个（要同时给 --desc）")
     u.add_argument("--desc", default="", help="新分组管什么，一句话")
-    u.add_argument("--stage", default="", help="design/todo/dev/test/tested")
+    u.add_argument("--stage", default="", help="design/todo/dev")
     u.add_argument("--item", default="", help="这个需求是什么，带编号的一句话")
-    u.add_argument("--test", default="", help="要测什么，一句话")
     u.set_defaults(f=cmd_upsert)
     dn = sp.add_parser("done", help="把对话标成已结束")
     dn.add_argument("--tool", required=True)

@@ -4,57 +4,14 @@ import SwiftUI
 
 struct AgeTag: View {
     var minutes: Double
-    var dayOnly = false
     var body: some View {
         let lv = Age.level(minutes)
         let fg: Color = lv == 2 ? Color(red: 1, green: 0.5, blue: 0.5) : (lv == 1 ? Color(red: 1, green: 0.82, blue: 0.4) : Color(white: 0.6))
         let bg: Color = lv == 2 ? Color(red: 0.33, green: 0.12, blue: 0.13) : (lv == 1 ? Color(red: 0.30, green: 0.23, blue: 0.07) : Color(white: 0.15))
-        Text(Age.label(minutes, dayOnly: dayOnly))
+        Text(Age.label(minutes))
             .font(.system(size: FS.small)).lineLimit(1).fixedSize()
             .padding(.horizontal, 6).padding(.vertical, 1)
             .foregroundStyle(fg).background(bg, in: RoundedRectangle(cornerRadius: 6))
-    }
-}
-
-// MARK: - 待测列表
-
-struct PendingList: View {
-    @ObservedObject var pending = PendingStore.shared
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 4) {
-                Text("待测 \(pending.items.count) 件")
-                if pending.overdue > 0 { Text("· \(pending.overdue) 件超过 3 天").foregroundStyle(Color(red: 1, green: 0.54, blue: 0.54)) }
-            }.font(.system(size: FS.small)).foregroundStyle(.secondary)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    if pending.items.isEmpty { Text("没有待测的").font(.system(size: FS.body)).foregroundStyle(.secondary) }
-                    ForEach(pending.items) { it in PendingRow(it: it) }
-                }
-            }
-        }
-    }
-}
-
-/// 待测的一条：挂了多久 + 说明（主题卡片里展开时也用这个）
-struct PendingRow: View {
-    var it: PendingItem
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            AgeTag(minutes: it.minutes, dayOnly: it.dayOnly)
-            Text(it.text).font(.system(size: FS.body)).foregroundStyle(Color(white: 0.88))
-                .lineLimit(3).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 10).padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(red: 0.10, green: 0.10, blue: 0.11), in: RoundedRectangle(cornerRadius: 10))
-        .contentShape(RoundedRectangle(cornerRadius: 10))
-        .quoteMenu { [it] in .pending(it) }
-        .overlay(alignment: .leading) {
-            if Age.level(it.minutes) == 2 { RoundedRectangle(cornerRadius: 2).fill(Color(red: 1, green: 0.42, blue: 0.42)).frame(width: 3).padding(.vertical, 4) }
-            else if Age.level(it.minutes) == 1 { RoundedRectangle(cornerRadius: 2).fill(Color(red: 1, green: 0.78, blue: 0.3)).frame(width: 3).padding(.vertical, 4) }
-        }
     }
 }
 
@@ -69,7 +26,7 @@ struct DigestEntry: View {
         let today = dayFmt.string(from: now)
         let yesterday = dayFmt.string(from: Calendar.current.date(byAdding: .day, value: -1, to: now) ?? now)
         guard r.date == today || r.date == yesterday else { return nil }
-        let m = r.merged.filter { !$0.undone }.count, c = r.collapsed.filter { !$0.undone }.count
+        let m = (r.memMerged ?? []).filter { !$0.undone }.count, c = r.collapsed.filter { !$0.undone }.count
         return m + c > 0 ? (m, c) : nil
     }
     var body: some View {
@@ -78,7 +35,7 @@ struct DigestEntry: View {
                 HStack(spacing: 8) {
                     Image(systemName: "moon.stars").font(.system(size: FS.iconSmall))
                     Text("今晚小结").font(.system(size: FS.small, weight: .semibold))
-                    Text([n.collapsed > 0 ? "收起 \(n.collapsed) 个对话" : nil, n.merged > 0 ? "合并 \(n.merged) 条待测" : nil].compactMap { $0 }.joined(separator: " · "))
+                    Text([n.collapsed > 0 ? "收起 \(n.collapsed) 个对话" : nil, n.merged > 0 ? "合并 \(n.merged) 处记忆" : nil].compactMap { $0 }.joined(separator: " · "))
                         .font(.system(size: FS.small)).foregroundStyle(Color(white: 0.6))
                     Spacer()
                     Image(systemName: "chevron.right").font(.system(size: FS.iconSmall)).foregroundStyle(Color(white: 0.45))
@@ -97,9 +54,7 @@ struct DigestEntry: View {
 struct DigestDetailView: View {
     @ObservedObject var model: NotchModel
     @ObservedObject var engine = DigestEngine.shared
-    @ObservedObject var pending = PendingStore.shared
     @ObservedObject var store = Store.shared
-    @State private var undoMsg = ""
 
     func close() { withAnimation(.easeOut(duration: 0.15)) { model.detail = nil } }
 
@@ -159,32 +114,6 @@ struct DigestDetailView: View {
                     .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 8))
                 }
             }
-            if !r.merged.isEmpty || !r.removed.isEmpty {
-                section("待测项整合")
-                ForEach(r.merged, id: \.newLine) { m in
-                    VStack(alignment: .leading, spacing: 4) {
-                        para(Checklist.parse(m.newLine).body)
-                        small("合成一条，替代了清单里的 \(m.oldLines.count) 行" + (m.note.isEmpty ? "" : "（\(m.note)）"))
-                        ForEach(m.oldLines, id: \.self) { o in small("原：" + Checklist.parse(o).body) }
-                    }
-                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 8))
-                }
-                ForEach(r.removed, id: \.line) { x in
-                    VStack(alignment: .leading, spacing: 4) {
-                        para("移除：" + Checklist.parse(x.line).body, Color(white: 0.7))
-                        small(x.reason)
-                    }
-                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 8))
-                }
-                HStack(spacing: 10) {
-                    if r.fileHashAfter != nil && !r.checklistUndone { btn("撤销这次对待测试清单的改写") { undoMsg = engine.undoChecklist() } }
-                    else if r.checklistUndone { small("清单的改写已撤销") }
-                    if let b = r.backup { small("备份：" + (b as NSString).lastPathComponent) }
-                }
-                if !undoMsg.isEmpty { small(undoMsg) }
-            }
             if let mm = r.memMerged, !mm.isEmpty {
                 section("记忆整合")
                 ForEach(mm, id: \.log) { m in
@@ -198,22 +127,8 @@ struct DigestDetailView: View {
                     .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 8))
                 }
             }
-            if !r.unmatched.isEmpty {
-                section("没对上原文、没动的")
-                ForEach(r.unmatched, id: \.self) { u in small(u) }
-            }
         } else {
             para("还没有整理过。每晚 23:00 自动整理一次，也可以在设置里点「现在整理一次」。", Color(white: 0.6))
-        }
-        section("现在还没处理的")
-        let rest = Array(pending.items.prefix(8))
-        if rest.isEmpty { small("没有待测的") }
-        ForEach(rest) { it in
-            HStack(alignment: .top, spacing: 8) {
-                AgeTag(minutes: it.minutes, dayOnly: it.dayOnly)
-                Text(it.text).font(.system(size: FS.body)).foregroundStyle(Color(white: 0.85)).lineLimit(2)
-                Spacer(minLength: 0)
-            }
         }
         let waiting = store.remindList().sorted { $0.why < $1.why }.prefix(6)
         if !waiting.isEmpty {

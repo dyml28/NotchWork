@@ -45,9 +45,7 @@ def make_home(tag):
     os.makedirs(os.path.join(t, "assistant"))
     shutil.copytree(os.path.join(ROOT, "assistant/helpers"), os.path.join(t, "assistant/helpers"))
     shutil.copytree(os.path.join(ROOT, "assistant/caps"), os.path.join(t, "assistant/caps"))
-    cl = os.path.join(t, "checklist.md")
-    open(cl, "w").write("# 待测试清单\n\n## 待测试\n\n## 已测完\n")
-    return t, cl
+    return t
 
 
 def wt(home, *a):
@@ -60,7 +58,7 @@ def data(home):
 
 def test_worktrack():
     print("\n[worktrack 记忆命令]")
-    home, _ = make_home("wt")
+    home = make_home("wt")
     try:
         r = wt(home, "mem-search", "sit")
         check("mem-search 找到相关的", r.returncode == 0 and "m00000000001" in r.stdout and "偏好和规则" in r.stdout, r.stdout + r.stderr)
@@ -98,9 +96,9 @@ def test_worktrack():
 
 def test_app_unit():
     print("\n[桌宠里的记忆：查重、撤销、常驻记忆、每晚整合]")
-    home, cl = make_home("unit")
+    home = make_home("unit")
     try:
-        e = {**os.environ, "NOTCH_HOME": home, "NOTCH_CHECKLIST": cl, "NOTCH_MEMORY_TEST": "unit"}
+        e = {**os.environ, "NOTCH_HOME": home, "NOTCH_MEMORY_TEST": "unit"}
         r = subprocess.run([EXE], env=e, capture_output=True, text=True, timeout=120)
         for l in r.stdout.splitlines():
             if l.startswith("[PASS] "):
@@ -122,8 +120,8 @@ def ctl(home, *args):
 
 def test_hub():
     print("\n[notchctl memory]")
-    home, cl = make_home("hub")
-    e = {**os.environ, "NOTCH_HOME": home, "NOTCH_CHECKLIST": cl, "NOTCH_HUB_ONLY": "1"}
+    home = make_home("hub")
+    e = {**os.environ, "NOTCH_HOME": home, "NOTCH_HUB_ONLY": "1"}
     log = open(os.path.join(home, "hub.log"), "w")
     p = subprocess.Popen([EXE], env=e, stdout=log, stderr=subprocess.STDOUT)
     try:

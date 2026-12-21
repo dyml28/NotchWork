@@ -370,7 +370,7 @@ enum Hub {
         ["id": n.id, "text": n.text, "createdAt": n.createdAt ?? "", "ago": Store.shared.noteAgo(n), "images": (n.images ?? []).count]
     }
 
-    // MARK: 对话（含主题卡片、待测）
+    // MARK: 对话（含主题卡片）
     static func conv(_ cmd: String, _ a: [String: Any]) async throws -> Any {
         let st = Store.shared
         switch cmd {
@@ -381,34 +381,13 @@ enum Hub {
             let groups = st.openGroups().map { g in ["work": g.work, "count": g.list.count, "waitingMe": g.list.filter { $0.waitingMe }.count] as [String: Any] }
             return ["open": st.open.count, "waitingMe": st.open.filter { $0.waitingMe }.count, "groups": groups, "conversations": l.map(convJSON)] as [String: Any]
         case "topics":
-            let k = TopicKind(rawValue: str(a, "kind") ?? "conv") ?? .conv
+            guard let k = TopicKind(rawValue: str(a, "kind") ?? "conv") else { throw HubError(message: "仅支持对话主题") }
             let ts = TopicStore.shared
             let byKey = Dictionary(ts.items(k).map { ($0.key, $0) }, uniquingKeysWith: { x, _ in x })
             return ["kind": k.rawValue, "cards": ts.cards(k).map { c in
                 ["id": c.id, "title": c.title, "summary": c.summary,
-                 "items": c.items.compactMap { byKey[$0] }.map { ["key": $0.key, "title": $0.title, "convId": $0.conv?.id ?? $0.pending?.convId ?? ""] }] as [String: Any]
+                 "items": c.items.compactMap { byKey[$0] }.map { ["key": $0.key, "title": $0.title, "convId": $0.conv?.id ?? ""] }] as [String: Any]
             }, "error": ts.error(k) ?? ""] as [String: Any]
-        case "tests":
-            PendingStore.shared.reload()
-            let l = PendingStore.shared.items
-            return ["count": l.count, "overdue": PendingStore.shared.overdue, "tests": l.map { p in
-                ["id": p.id, "text": p.text, "age": Age.label(p.minutes, dayOnly: p.dayOnly), "from": p.convId == nil ? "清单" : "对话", "convId": p.convId ?? ""] as [String: Any]
-            }] as [String: Any]
-        case "tested":
-            let id = try need(a, "id", "待测项编号（conv tests 里的 id）或对话编号")
-            PendingStore.shared.reload()
-            let its = TopicStore.shared.items(.test)
-            if let it = its.first(where: { $0.pending?.id == id || $0.key == id }) {
-                let r = TopicStore.markTested([it])
-                guard r.first?.ok == true else { throw HubError(message: "没勾上：清单刚被改过或找不到这一行") }
-                return ["done": true, "text": it.title]
-            }
-            if let c = st.data.conversations.first(where: { $0.id == id }) {
-                if let it = its.first(where: { $0.pending?.convId == c.id }) { _ = TopicStore.markTested([it]) } else { st.setStage(c.id, .tested) }
-                PendingStore.shared.reload()
-                return ["done": true, "text": c.title]
-            }
-            throw HubError(message: "没找到待测项 \(id)；先跑 conv tests 看 id")
         case "end":
             let id = try need(a, "id", "对话编号")
             guard let c = st.data.conversations.first(where: { $0.id == id }) else { throw HubError(message: "没找到对话 \(id)") }
@@ -439,7 +418,7 @@ enum Hub {
             case .sentLingee?: return ["sent": true, "message": "已发到灵基里的这个会话" + ((s?.answer ?? "").isEmpty ? "" : "（\(s!.answer)）")]
             default: return ["sent": true, "message": "已发到 Orca 里的原聊天"]
             }
-        default: throw unknown("conv", cmd, "list topics tests tested end reply")
+        default: throw unknown("conv", cmd, "list topics end reply")
         }
     }
 
@@ -448,7 +427,7 @@ enum Hub {
         return [
             "id": c.id, "tool": c.tool, "work": c.work, "title": c.title, "next": c.next ?? "",
             "who": c.waitingMe ? "等我" : "AI 在做", "open": c.isOpen, "stage": c.stageValue?.label ?? "",
-            "item": c.item ?? "", "testWhat": c.testWhat ?? "", "hang": Age.label(st.hangMinutes(c)), "lastMoved": st.agoText(c),
+            "item": c.item ?? "", "hang": Age.label(st.hangMinutes(c)), "lastMoved": st.agoText(c),
         ]
     }
 
@@ -627,7 +606,6 @@ enum HubOnly {
         ActionStore.shared.quiet = true
         TopicStore.shared.paused = true
         if let e = HubServer.shared.start() { print("[hub] 起不来：\(e)"); exit(1) }
-        PendingStore.shared.reload()
         print("[hub] ready " + HubPaths.socket); fflush(stdout)
     }
 }

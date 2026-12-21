@@ -111,13 +111,13 @@ func sizeBadge(_ c: Conv, dark: Bool, fs: CGFloat = cz(11)) -> Badge {
 
 /// 需求阶段：由 AI 在每次回复后按规则判断，也可以在客户端里手动改
 enum Stage: String, CaseIterable, Identifiable {
-    case test, dev, todo, design, tested
+    case dev, todo, design
     var id: String { rawValue }
     var label: String {
-        switch self { case .design: "设计中"; case .todo: "待开发"; case .dev: "开发中"; case .test: "待测试"; case .tested: "已测完" }
+        switch self { case .design: "设计中"; case .todo: "待开发"; case .dev: "开发中" }
     }
     var color: Color {
-        switch self { case .design: Pal.blue; case .todo: .gray; case .dev: Pal.orange; case .test: Pal.red; case .tested: Pal.green }
+        switch self { case .design: Pal.blue; case .todo: .gray; case .dev: Pal.orange }
     }
 }
 

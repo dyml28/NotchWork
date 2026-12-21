@@ -3,7 +3,7 @@ import SwiftUI
 
 /// 调试用：NOTCH_MEMORY_TEST=unit 时不开界面，在临时数据目录里把「记忆」走一遍：
 /// 查重、归组、改场景、撤销、给总管和 bot 的常驻记忆、每晚整合合并记忆和撤销。
-/// 必须同时把 NOTCH_HOME 和 NOTCH_CHECKLIST 指到路径里带 nw166-test 的临时目录，绝不碰真实数据。
+/// 必须把 NOTCH_HOME 指到路径里带 nw166-test 的临时目录，绝不碰真实数据。
 @MainActor
 enum MemoryTest {
     static var fails = 0
@@ -13,8 +13,8 @@ enum MemoryTest {
     }
 
     static func run(_ mode: String, done: @escaping (Int32) -> Void) {
-        guard Paths.home.contains("nw166-test"), Checklist.path.contains("nw166-test") else {
-            print("[memory-test] 拒绝运行：数据目录和清单路径必须在 nw166-test 临时目录里"); done(2); return
+        guard Paths.home.contains("nw166-test") else {
+            print("[memory-test] 拒绝运行：数据目录必须在 nw166-test 临时目录里"); done(2); return
         }
         Task { @MainActor in
             if let d = ProcessInfo.processInfo.environment["NOTCH_SNAP_OUT"] { await snap(d); done(0); return }

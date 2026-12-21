@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - 主题卡片页：对话 / 待测都用这一个
+// MARK: - 对话主题卡片
 
 struct TopicBoard: View {
     var kind: TopicKind
@@ -11,7 +11,6 @@ struct TopicBoard: View {
     var convRow: (Conv) -> AnyView
     @ObservedObject private var ts = TopicStore.shared
     @ObservedObject private var store = Store.shared
-    @ObservedObject private var pending = PendingStore.shared
 
     var body: some View {
         let all = ts.items(kind).filter { focus == nil || $0.conv?.work == focus }
@@ -23,7 +22,7 @@ struct TopicBoard: View {
             statusLine(cards.count, loose.count)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
-                    if all.isEmpty { Text(kind == .conv ? "没有进行中的对话" : "没有待测的").font(.system(size: FS.body)).foregroundStyle(.secondary) }
+                    if all.isEmpty { Text("没有进行中的对话").font(.system(size: FS.body)).foregroundStyle(.secondary) }
                     ForEach(cards, id: \.0.id) { c, its in TopicCardView(card: c, items: its, model: model, convRow: convRow) }
                     if !loose.isEmpty {
                         Text(cards.isEmpty ? "下面按逐条显示" : "还没归进卡片的 \(loose.count) 条")
@@ -36,7 +35,7 @@ struct TopicBoard: View {
     }
 
     @ViewBuilder func raw(_ it: TopicItem) -> some View {
-        if let c = it.conv { convRow(c) } else if let p = it.pending { PendingRow(it: p) }
+        if let c = it.conv { convRow(c) }
     }
 
     func statusLine(_ n: Int, _ loose: Int) -> some View {
@@ -76,12 +75,12 @@ struct TopicCardView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(card.title).font(.system(size: FS.title, weight: .semibold)).lineLimit(1)
-                Text("\(items.count) 条" + (card.kind == .conv && me > 0 ? " · 等我 \(me)" : ""))
+                Text("\(items.count) 条" + (me > 0 ? " · 等我 \(me)" : ""))
                     .font(.system(size: FS.small)).foregroundStyle(Color(white: 0.55))
                 Spacer(minLength: 4)
                 if d == nil {
                     Button { ts.setDraft(card.id, TopicDraft()); model.onWantKey() } label: {
-                        Text(card.kind == .conv ? "一起回复" : "回复测试结果").font(.system(size: FS.button)).padding(.vertical, 4).padding(.horizontal, 10)
+                        Text("一起回复").font(.system(size: FS.button)).padding(.vertical, 4).padding(.horizontal, 10)
                             .foregroundStyle(.white).background(Color(red: 0.49, green: 0.36, blue: 0.96), in: RoundedRectangle(cornerRadius: 6))
                     }.buttonStyle(.plain).help("写一段话，AI 拆给卡片里的各条，确认后才发")
                 }
@@ -115,7 +114,6 @@ struct TopicCardView: View {
                     Text("\(n)").font(.system(size: FS.small, weight: .semibold)).frame(width: 20, height: 20)
                         .foregroundStyle(accent).background(accent.opacity(0.15), in: Circle())
                     if let c = it.conv { whoBadge(c, dark: true, fs: FS.small) }
-                    else if let p = it.pending { AgeTag(minutes: p.minutes, dayOnly: p.dayOnly) }
                     Text(it.title).font(.system(size: FS.body)).foregroundStyle(Color(white: 0.9)).lineLimit(1)
                     Spacer(minLength: 4)
                     Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: FS.iconSmall, weight: .semibold)).foregroundStyle(Color(white: 0.45))
@@ -123,24 +121,19 @@ struct TopicCardView: View {
             }.buttonStyle(.plain).help(open ? "收起" : "展开看原来的这一条")
             .quoteMenu { [it, card, items] in
                 if let c = it.conv { return .conv(c) }
-                if let p = it.pending { return .pending(p) }
                 return .topic(card, items: items)
             }
             if open {
-                if let c = it.conv { convRow(c) } else if let p = it.pending { PendingRow(it: p) }
+                if let c = it.conv { convRow(c) }
             }
         }
     }
 
     func sentView(_ b: TopicSentBatch) -> some View {
         let t = DateFormatter.localizedString(from: b.at, dateStyle: .none, timeStyle: .short)
-        let to = b.list.filter { $0.to != "勾掉" }.map { $0.to }
-        let ticked = b.list.filter { $0.to == "勾掉" && $0.ok }.count
-        let miss = b.list.filter { $0.to == "勾掉" && !$0.ok }.count
+        let to = b.list.map { $0.to }
         var s = t + " "
         if !to.isEmpty { s += "已发给：" + to.map { "「\(TopicStore.clip($0, 18))」" }.joined(separator: "、") }
-        if ticked > 0 { s += (to.isEmpty ? "" : "；") + "勾掉 \(ticked) 条待测" }
-        if miss > 0 { s += "；\(miss) 条没对上清单原文，没勾" }
         return HStack(alignment: .top, spacing: 6) {
             Image(systemName: "paperplane").font(.system(size: FS.iconSmall))
             Text(s).fixedSize(horizontal: false, vertical: true)
@@ -182,8 +175,7 @@ struct TopicReplyBox: View {
     }
 
     var hint: String {
-        card.kind == .conv ? "一段话回这张卡片里的几条，比如「1 按方案二做；3 先别合，等我看完」"
-                           : "比如「1、3 测完了；2 有问题：拖动后还会闪一下」"
+        "一段话回这张卡片里的几条，比如「1 按方案二做；3 先别合，等我看完」"
     }
 
     var composer: some View {
@@ -238,50 +230,27 @@ struct TopicReplyBox: View {
     }
 
     func confirmTitle(_ ps: [TopicPart]) -> String {
-        let send = Set(ps.filter { $0.action != .done }.compactMap { $0.conv }).count
-        let tick = ps.filter { $0.action == .done }.count
+        let send = Set(ps.compactMap { $0.conv }).count
         var s: [String] = []
         if send > 0 { s.append("发给 \(send) 个对话") }
-        if tick > 0 { s.append("勾掉 \(tick) 条") }
         return "确认：" + (s.isEmpty ? "发出" : s.joined(separator: "、"))
     }
-
-    func itemNo(_ key: String?) -> String {
-        guard let key, let i = items.firstIndex(where: { $0.key == key }) else { return "" }
-        return "第 \(i + 1) 条"
-    }
-    func itemTitle(_ key: String?) -> String { items.first { $0.key == key }?.title ?? "" }
 
     @ViewBuilder func partRow(_ p: TopicPart) -> some View {
         let why = ts.blockReason(p)
         let warn = Color(red: 1, green: 0.75, blue: 0.4)
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                switch p.action {
-                case .done:
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(red: 0.5, green: 0.85, blue: 0.65))
-                    Text("勾掉 \(itemNo(p.item))：").font(.system(size: FS.body))
-                    itemMenu(p)
-                case .issue:
-                    Image(systemName: "exclamationmark.bubble").foregroundStyle(warn)
-                    Text(p.item == nil ? "问题" : "\(itemNo(p.item)) 有问题").font(.system(size: FS.body))
-                    if p.item == nil || p.unclear { itemMenu(p) }
                     Text("发给").font(.system(size: FS.body)).foregroundStyle(Color(white: 0.6))
                     convMenu(p)
-                case .reply:
-                    Text("发给").font(.system(size: FS.body)).foregroundStyle(Color(white: 0.6))
-                    convMenu(p)
-                }
                 Spacer(minLength: 4)
                 Button { remove(p) } label: { Image(systemName: "xmark").font(.system(size: FS.iconSmall, weight: .semibold)).foregroundStyle(Color(white: 0.5)) }
                     .buttonStyle(.plain).help("删掉这一条，不发")
             }
-            if p.action != .done {
                 TextField("要发的话", text: binding(p), axis: .vertical)
                     .textFieldStyle(.plain).font(.system(size: FS.body)).lineLimit(1...6)
                     .padding(6).background(Color(white: 0.16), in: RoundedRectangle(cornerRadius: 6))
-            }
-            if p.unclear { Text("这句 AI 拆不清是对谁说的，请选一下" + (p.action == .issue ? "是哪一条、发给哪个对话" : "发给哪个对话")).font(.system(size: FS.small)).foregroundStyle(warn) }
+            if p.unclear { Text("这句 AI 拆不清是对谁说的，请选择要回复的对话").font(.system(size: FS.small)).foregroundStyle(warn) }
             if let why, !(p.unclear && p.conv == nil) { Text(why).font(.system(size: FS.small)).foregroundStyle(Color(red: 1, green: 0.6, blue: 0.6)) }
         }
         .padding(8)
@@ -303,14 +272,9 @@ struct TopicReplyBox: View {
 
     /// 能发去的对话：卡片里的排前面，再是别的
     var targets: (inCard: [Conv], others: [Conv]) {
-        if card.kind == .conv {
             let mine = items.compactMap { $0.conv }
             let ids = Set(mine.map { $0.id })
             return (mine, Store.shared.sorted(Store.shared.open.filter { !ids.contains($0.id) }))
-        }
-        let cand = ts.issueCandidates(card)
-        let linked = Set(items.compactMap { $0.pending?.convId })
-        return (cand.filter { linked.contains($0.id) }, cand.filter { !linked.contains($0.id) })
     }
 
     func convMenu(_ p: TopicPart) -> some View {
@@ -318,9 +282,9 @@ struct TopicReplyBox: View {
         let name = p.conv.flatMap { ts.convById($0)?.title }
         return Menu {
             if !t.inCard.isEmpty {
-                Section(card.kind == .conv ? "这张卡片里的" : "这些待测项的对话") {
+                Section("这张卡片里的") {
                     ForEach(Array(t.inCard.enumerated()), id: \.1.id) { i, c in
-                        Button((card.kind == .conv ? "\(i + 1). " : "") + c.title) { update(p) { $0.conv = c.id; $0.unclear = false } }
+                        Button("\(i + 1). " + c.title) { update(p) { $0.conv = c.id; $0.unclear = false } }
                     }
                 }
             }
@@ -330,21 +294,6 @@ struct TopicReplyBox: View {
         } label: {
             Text(name.map { "「\(TopicStore.clip($0, 22))」" } ?? "选一个对话…").font(.system(size: FS.body))
                 .foregroundStyle(name == nil ? Color(red: 1, green: 0.75, blue: 0.4) : Color(red: 0.78, green: 0.72, blue: 1))
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize()
-    }
-
-    func itemMenu(_ p: TopicPart) -> some View {
-        let name = p.item.map { itemTitle($0) }
-        return Menu {
-            ForEach(Array(items.enumerated()), id: \.1.key) { i, it in
-                Button("\(i + 1). " + TopicStore.clip(it.title, 40)) {
-                    update(p) { $0.item = it.key; if $0.action == .issue, let cid = it.pending?.convId { $0.conv = cid } }
-                }
-            }
-        } label: {
-            Text(name.map { TopicStore.clip($0, 26) } ?? "选是哪一条…").font(.system(size: FS.body))
-                .foregroundStyle(name == nil ? Color(red: 1, green: 0.75, blue: 0.4) : Color(white: 0.85))
         }
         .menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize()
     }

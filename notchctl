@@ -11,9 +11,7 @@
   note   list [--q 关键词] [--limit N]           备忘：列出 / 搜索
          add --text 内容 | edit --id 编号 --text 新内容 | delete --id 编号
   conv   list [--all] [--work 分组] [--waiting]  对话：进行中的对话（--waiting 只看等我的）
-         topics [--kind conv|test]              主题卡片（对话 / 待测）
-         tests                                  待测清单
-         tested --id 待测项或对话编号            标成测完了
+         topics                                 对话主题卡片
          end --id 对话编号                      标结束
          reply --id 对话编号 --text 内容         回复这条对话
   run    list | messages --id 会话              进行中：此刻在跑的 AI 会话

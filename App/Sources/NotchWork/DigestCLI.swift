@@ -26,9 +26,6 @@ enum DigestCLI {
                 print("整理好了：小结 \(rec.file)")
                 print(rec.summary)
                 for c in rec.collapsed { print("收起：\(DigestEngine.collapseText(c))；原因：\(c.reason)") }
-                for m in rec.merged { print("合并：\(m.newLine)"); for o in m.oldLines { print("    原：\(o)") } }
-                for x in rec.removed { print("移除：\(x.line)；原因：\(x.reason)") }
-                for u in rec.unmatched { print("没对上：\(u)") }
                 done(0)
             }
             fflush(stdout)
@@ -43,9 +40,8 @@ enum DigestCheck {
         let eng = DigestEngine.shared
         eng.loadState()
         Store.shared.reload(force: true)
-        PendingStore.shared.reload()
         guard let rec = eng.latest else { print("[check] 没有小结"); return }
-        print("[check] 小结 \(rec.file)：收起 \(rec.collapsed.count)，合并 \(rec.merged.count)，移除 \(rec.removed.count)")
+        print("[check] 小结 \(rec.file)：收起 \(rec.collapsed.count)")
         print("[check] 开头：" + (rec.summary.components(separatedBy: "\n").first ?? ""))
         if let out = ProcessInfo.processInfo.environment["NOTCH_SNAP_OUT"] {
             try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
@@ -62,18 +58,6 @@ enum DigestCheck {
             DigestTest.check(eng.state.keepOpen.contains(c.conv), "撤销过的记进「以后不再自动收」")
             DigestTest.check(eng.latest?.collapsed.first { $0.conv == c.conv }?.undone == true, "小结里这条标成已撤销")
         }
-        // 撤销清单改写
-        let before = Checklist.read() ?? ""
-        let msg = eng.undoChecklist()
-        let after = Checklist.read() ?? ""
-        print("[check] 撤销清单：" + msg)
-        let pend = Checklist.pendingLines(after)
-        for m in rec.merged {
-            DigestTest.check(m.oldLines.allSatisfy { pend.contains($0) } && !pend.contains(m.newLine), "合并的那条拆回原来的 \(m.oldLines.count) 行")
-        }
-        for x in rec.removed { DigestTest.check(pend.contains(x.line), "移除的行回来了：" + Checklist.parse(x.line).body.prefix(30)) }
-        let kept = Checklist.pendingLines(before).filter { l in !rec.merged.contains { $0.newLine == l } }
-        DigestTest.check(kept.allSatisfy { pend.contains($0) }, "整合后别人新加的行都还在（\(kept.count) 行）")
         print("[check] 结果：\(DigestTest.fails == 0 ? "全部通过" : "有 \(DigestTest.fails) 项失败")")
     }
 

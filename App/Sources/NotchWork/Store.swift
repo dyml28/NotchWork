@@ -30,12 +30,10 @@ struct Conv: Codable, Identifiable, Hashable {
     var updatedAt: String?
     var doneAt: String?
     var workLocked: Bool?
-    /// 需求阶段：design / todo / dev / test / tested，没有就是纯提问、查问题
+    /// 需求阶段：design / todo / dev，没有就是纯提问、查问题
     var stage: String?
     /// 这个需求是什么（带编号的一句话）
     var item: String?
-    /// 要测什么（一句话，含仓库、分支或 MR）
-    var testWhat: String?
     var stageAt: String?
     /// 每晚整合时被收起：被哪个对话取代、为什么、什么时候（撤销后清空）
     var foldedBy: String?
@@ -448,7 +446,7 @@ final class Store: ObservableObject {
 
     // MARK: 需求事项
     /// 有阶段的对话就是一条事项，不管对话结没结束
-    var items: [Conv] { data.conversations.filter { $0.stageValue != nil } }
+    var items: [Conv] { open.filter { $0.stageValue != nil } }
     func items(_ s: Stage) -> [Conv] {
         items.filter { $0.stageValue == s }.sorted { (parseDate($0.stageAt) ?? .distantPast) > (parseDate($1.stageAt) ?? .distantPast) }
     }

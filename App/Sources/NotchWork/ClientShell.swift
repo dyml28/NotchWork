@@ -171,7 +171,7 @@ struct ClientSidebar: View {
     func count(_ s: ClientSection) -> Int? {
         switch s {
         case .convs: store.openCount
-        case .items: store.items(.test).count
+        case .items: store.items.count
         case .notes: store.notes.count
         case .memory: store.memories.count
         case .bots: act.openChats.isEmpty ? nil : act.openChats.count

@@ -18,7 +18,6 @@ enum AssistantTest {
         }
         ActionStore.shared.quiet = true
         TopicStore.shared.paused = true
-        PendingStore.shared.reload()
         let snapDir = env["NOTCH_ASSIST_SNAP"]
         if mode == "snap" { demoSnaps(snapDir ?? home, done: done); return }
         if mode == "botsnap" { botSnaps(snapDir ?? home, done: done); return }
@@ -39,7 +38,7 @@ enum AssistantTest {
         print("[assist] 总管用 \(s.backend.label) · \(s.model ?? "默认")")
         s.clear()
         s.autoAnswer = false
-        let prompts = (env["NOTCH_ASSIST_PROMPTS"] ?? "我有几条待测？").components(separatedBy: "||").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let prompts = (env["NOTCH_ASSIST_PROMPTS"] ?? "我有几条进行中的对话？").components(separatedBy: "||").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         Task {
             for p in prompts {
                 let start = s.messages.count
@@ -86,7 +85,7 @@ enum AssistantTest {
         let dir = AssistFiles.helpers
         try? fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
         // 测试目录里：仓库自带的说明文件 + 一个自定义 bot + 一个旧格式 + 一个不合规的文件名
-        let custom = "---\nname: 周报 bot\nbrief: 汇总待测和备忘写一句话进展\ncaps: note, conv\n---\n# 周报 bot\n\n要数据就叫别的 bot。\n"
+        let custom = "---\nname: 周报 bot\nbrief: 汇总进行中的对话和备忘写一句话进展\ncaps: note, conv\n---\n# 周报 bot\n\n要数据就叫别的 bot。\n"
         try? custom.write(toFile: dir + "/weekly.md", atomically: true, encoding: .utf8)
         try? "# 老格式 bot\n\n> 没有文件头的旧说明\n".write(toFile: dir + "/oldie.md", atomically: true, encoding: .utf8)
         try? "# 坏名字\n".write(toFile: dir + "/bad name.md", atomically: true, encoding: .utf8)
@@ -100,22 +99,22 @@ enum AssistantTest {
         ok("内置 bot 名字改成「… bot」", all.first { $0.key == "note" }?.name == "备忘 bot", all.first { $0.key == "note" }?.name ?? "")
         let w = all.first { $0.key == "weekly" }
         ok("新放的文件就是一个新 bot（名字、能力）", w?.name == "周报 bot" && w?.caps == ["note", "conv"] && w?.builtin == false)
-        ok("旧格式：一行职责 + 下面的内容合成负责的事项", w?.brief == "汇总待测和备忘写一句话进展\n\n要数据就叫别的 bot。", w?.brief ?? "")
+        ok("旧格式：一行职责 + 下面的内容合成负责的事项", w?.brief == "汇总进行中的对话和备忘写一句话进展\n\n要数据就叫别的 bot。", w?.brief ?? "")
         ok("内置 bot 是新格式、负责的事项不空", AssistFiles.builtinOrder.filter { k in (try? String(contentsOfFile: dir + "/\(k).md", encoding: .utf8))?.contains("format: 2") == true }.allSatisfy { k in !(all.first { $0.key == k }?.brief.isEmpty ?? true) })
         let o = all.first { $0.key == "oldie" }
         ok("旧格式也认（# 名字、> 职责、没有能力）", o?.name == "老格式 bot" && o?.brief == "没有文件头的旧说明" && o?.caps == [])
         ok("总管说明不算 bot、坏文件名不算", !keys.contains("coordinator") && !keys.contains("bad name"))
         ok("caps 里不认识的命令组会丢掉", AssistFiles.parse(key: "x", text: "---\ncaps: note, rm, worktrack\n---\n").caps == ["note"])
         ok("总管说明里列出了新 bot", AssistFiles.coordinator()?.contains("weekly（周报 bot）") ?? false)
-        ok("名单里多行的负责事项缩进，还算一条", AssistFiles.roster().contains("汇总待测和备忘写一句话进展\n  \n  要数据就叫别的 bot。") || AssistFiles.roster().contains("汇总待测和备忘写一句话进展\n\n  要数据就叫别的 bot。"), AssistFiles.roster())
+        ok("名单里多行的负责事项缩进，还算一条", AssistFiles.roster().contains("汇总进行中的对话和备忘写一句话进展\n  \n  要数据就叫别的 bot。") || AssistFiles.roster().contains("汇总进行中的对话和备忘写一句话进展\n\n  要数据就叫别的 bot。"), AssistFiles.roster())
         let hs = w.map { AssistFiles.helperSystem($0, token: "tok123", chain: ["conv", "weekly"]) } ?? ""
         print("\n[拼出来的提示]")
         ok("有公共调用说明（带令牌）", hs.contains("# 别的 bot") && hs.contains("bot ask --from tok123 --to") && hs.contains("bot wait --from tok123"))
         ok("公共说明写了只在需要时叫", hs.contains("只有自己的能力做不了") && hs.contains("能做完的，不要叫别人"))
         ok("公共说明列了别的 bot（名字和负责的事）、不列自己", hs.contains("- note（备忘 bot）：主人随手记的备忘") && !hs.contains("- weekly（"))
-        ok("有勾选能力的用法（note、conv）", hs.contains("# 能力：备忘（note）") && hs.contains("# 能力：对话跟进和待测（conv）") && hs.contains(HubPaths.cliCommand + " note add"))
+        ok("有勾选能力的用法（note、conv）", hs.contains("# 能力：备忘（note）") && hs.contains("# 能力：对话跟进（conv）") && hs.contains(HubPaths.cliCommand + " note add"))
         ok("没有没勾的能力（todo、run、action）", !hs.contains("（todo）") && !hs.contains("（run）") && !hs.contains("（action）") && !hs.contains(" action run"))
-        ok("负责的事项原样写进提示（保留换行）", hs.contains("你负责的事：\n汇总待测和备忘写一句话进展\n\n要数据就叫别的 bot。"))
+        ok("负责的事项原样写进提示（保留换行）", hs.contains("你负责的事：\n汇总进行中的对话和备忘写一句话进展\n\n要数据就叫别的 bot。"))
         ok("没有单独的补充段", !hs.contains("# 补充"))
         ok("被叫来的 bot 知道是谁叫的", hs.contains("对话 bot 交给你的"))
         let three = AssistFiles.parse(key: "mini", text: "---\nname: 迷你 bot\ncaps: note\nformat: 2\n---\n只管备忘。\n\n- 第二行：周五的加【周报】前缀\n> 第三行原样\n# 第四行也原样\n")
@@ -176,9 +175,9 @@ enum AssistantTest {
         let cli = HubPaths.cliCommand
         ok("bot 跑自己能力里的命令：自动允许", AssistPolicy.decide(cli + " note add --text 'x'", helper: "note") == .allow)
         ok("bot 跑别人的命令组：要主人点头", AssistPolicy.decide(cli + " conv list", helper: "note") == .ask)
-        ok("任何 bot 叫别的 bot：自动允许", AssistPolicy.decide(cli + " bot ask --from t --to conv --task '数一下待测'", helper: "note") == .allow
+        ok("任何 bot 叫别的 bot：自动允许", AssistPolicy.decide(cli + " bot ask --from t --to conv --task '数一下进行中的对话'", helper: "note") == .allow
            && AssistPolicy.decide(cli + " bot wait --from t --id 1", helper: "caller") == .allow)
-        ok("自定义 bot 按 caps 放行（两组都行）", AssistPolicy.decide(cli + " conv tests", helper: "weekly") == .allow && AssistPolicy.decide(cli + " note list", helper: "weekly") == .allow)
+        ok("自定义 bot 按 caps 放行（两组都行）", AssistPolicy.decide(cli + " conv list", helper: "weekly") == .allow && AssistPolicy.decide(cli + " note list", helper: "weekly") == .allow)
         ok("自定义 bot 能力外的组：要主人点头", AssistPolicy.decide(cli + " action list", helper: "weekly") == .ask)
         ok("没有能力的 bot 跑数据命令：要主人点头", AssistPolicy.decide(cli + " note list", helper: "caller") == .ask)
         ok("bot ask 拼了管道：要主人点头", AssistPolicy.decide(cli + " bot ask --from t --to conv --task x | cat", helper: "note") == .ask)
@@ -207,7 +206,7 @@ enum AssistantTest {
     }
 
     /// 事项158 返工前的内置备忘 bot 说明原文（迁移测试用）
-    static let legacyNote = "---\nname: 备忘 bot\nbrief: 备忘：主人随手记的事——列出 / 搜索、新建文字备忘、修改、删除。\ncaps: note\nbuiltin: true\n---\n# 备忘 bot\n\n> 备忘：主人随手记的事——列出 / 搜索、新建文字备忘、修改、删除。\n\n## 这个功能是什么\n\n桌宠「备忘」页签里的一条条随手记录（想到的事、待办、链接、一段话），新的在最上面。可以带图片，但这里只能新建和修改文字。\n\n## 数据怎么组织\n\n- 一条**备忘**：`id`（12 位编号，修改、删除时用它）、`text` 正文（可以多行）、`createdAt` 记下的时间、`ago` 多久以前、`images` 带了几张图。\n- 列表按新到旧排。\n\n## 命令\n\n- 列出：`{{CLI}} note list [--limit 50]`\n- 搜索：`{{CLI}} note list --q <关键词>`（几个词用空格隔开，要全部包含；不分大小写）\n  - 返回 `total` 全部条数、`matched` 匹配条数、`notes` 列表。\n- 新建：`{{CLI}} note add --text <内容>`，返回新备忘（含 `id`）。\n- 修改：`{{CLI}} note edit --id <编号> --text <新的完整内容>`（整条替换，不是追加；要追加就先读原文再拼上）。\n- 删除：`{{CLI}} note delete --id <编号>`（图片也会一起删掉）。\n- 内容里有空格或特殊符号时，用单引号把内容整个括起来：`--text '周五 下午 3 点开会'`。\n\n## 常见请求怎么办\n\n- 「记一下……」「备忘：……」：直接 `note add`，内容用主人的原话（去掉「记一下」这类指令词）。\n- 「我记过 XX 吗」「找一下关于 XX 的备忘」：`note list --q XX`，汇报匹配几条、每条开头一句。\n- 「把那条 XX 改成 YY」「删掉 XX 那条」：先 `note list --q XX` 找到编号：只有一条就直接改 / 删；有好几条都可能是，写「需要主人确认：……」列出候选（编号 + 开头一句），不要猜。\n- 「删掉刚才那条」：任务里会写清楚是哪条；没写清楚就找最新的一条（列表第一条）并在结果里说明删的是哪条。\n- 汇报时写出备忘的内容和编号，方便主人核对。\n\n## 什么时候叫别的 bot\n\n你只负责这一块；任务里有别的 bot 负责的部分，就用 `bot ask` 交给它（怎么叫见上面的通用规则），拿到结果接着干。比如：\n\n- 要记的内容得先从别处查（比如「把现在的待测记成一条备忘」）：叫对话 bot（conv）拿到待测清单，再 `note add`。\n- 备忘里写的是要去做的事（比如「按这条备忘跑一下 XX 动作」）：叫动作 bot（action）去跑。\n- 叫之前先想清楚是不是真的要别人的数据或操作；自己的命令就能做完的，不要叫。\n"
+    static let legacyNote = "---\nname: 备忘 bot\nbrief: 备忘：主人随手记的事——列出 / 搜索、新建文字备忘、修改、删除。\ncaps: note\nbuiltin: true\n---\n# 备忘 bot\n\n> 备忘：主人随手记的事——列出 / 搜索、新建文字备忘、修改、删除。\n\n## 这个功能是什么\n\n桌宠「备忘」页签里的一条条随手记录（想到的事、待办、链接、一段话），新的在最上面。可以带图片，但这里只能新建和修改文字。\n\n## 数据怎么组织\n\n- 一条**备忘**：`id`（12 位编号，修改、删除时用它）、`text` 正文（可以多行）、`createdAt` 记下的时间、`ago` 多久以前、`images` 带了几张图。\n- 列表按新到旧排。\n\n## 命令\n\n- 列出：`{{CLI}} note list [--limit 50]`\n- 搜索：`{{CLI}} note list --q <关键词>`（几个词用空格隔开，要全部包含；不分大小写）\n  - 返回 `total` 全部条数、`matched` 匹配条数、`notes` 列表。\n- 新建：`{{CLI}} note add --text <内容>`，返回新备忘（含 `id`）。\n- 修改：`{{CLI}} note edit --id <编号> --text <新的完整内容>`（整条替换，不是追加；要追加就先读原文再拼上）。\n- 删除：`{{CLI}} note delete --id <编号>`（图片也会一起删掉）。\n- 内容里有空格或特殊符号时，用单引号把内容整个括起来：`--text '周五 下午 3 点开会'`。\n\n## 常见请求怎么办\n\n- 「记一下……」「备忘：……」：直接 `note add`，内容用主人的原话（去掉「记一下」这类指令词）。\n- 「我记过 XX 吗」「找一下关于 XX 的备忘」：`note list --q XX`，汇报匹配几条、每条开头一句。\n- 「把那条 XX 改成 YY」「删掉 XX 那条」：先 `note list --q XX` 找到编号：只有一条就直接改 / 删；有好几条都可能是，写「需要主人确认：……」列出候选（编号 + 开头一句），不要猜。\n- 「删掉刚才那条」：任务里会写清楚是哪条；没写清楚就找最新的一条（列表第一条）并在结果里说明删的是哪条。\n- 汇报时写出备忘的内容和编号，方便主人核对。\n\n"
 
     /// bot 选 AI / 模型：存取、跟随总管、用不了退回总管、模型列表两种写法都认。返回失败几项
     static func runtimes() -> Int {
@@ -310,7 +309,7 @@ enum AssistantTest {
 
         // 改字段、改名
         if var d = nd {
-            let multi = "每天下班前汇总一句话进展。\n\n- 先看待测，再看备忘\n- 周五多写一段本周小结\n> 引用的行也原样"
+            let multi = "每天下班前汇总一句话进展。\n\n- 先看进行中的对话，再看备忘\n- 周五多写一段本周小结\n> 引用的行也原样"
             d.brief = multi; d.caps = ["conv", "note", "rm"]
             _ = try? BotAdmin.save(d)
             let s = AssistFiles.load(k)
@@ -375,7 +374,7 @@ enum AssistantTest {
     /// 客户端「助手」页截图（不跑 AI）：选总管、选内置 bot、选自定义 bot
     static func botSnaps(_ dir: String, done: @escaping (Int32) -> Void) {
         let h = AssistFiles.helpers
-        try? "---\nname: 周报 bot\ncaps: note, conv\nformat: 2\n---\n每周五汇总待测和备忘，写一段本周进展。\n\n- 先看还有几条待测、挂了多久\n- 再看这周记过的备忘，按项目分组\n- 最后写三五句话，交给主人过目\n".write(toFile: h + "/weekly.md", atomically: true, encoding: .utf8)
+        try? "---\nname: 周报 bot\ncaps: note, conv\nformat: 2\n---\n每周五汇总进行中的对话和备忘，写一段本周进展。\n\n- 先看还有几条进行中的对话、挂了多久\n- 再看这周记过的备忘，按项目分组\n- 最后写三五句话，交给主人过目\n".write(toFile: h + "/weekly.md", atomically: true, encoding: .utf8)
         AssistRuntimes.set("weekly", BotRuntime(ai: "lingee", model: "fast"))
         let xk = (try? ExternalBots.add(ExtCandidate(source: .orca, ref: "demo-orca", name: "研发助手", desc: "读写需求、缺陷这些工作项"))) ?? ""
         let shots: [(String, String)] = [("coordinator", "bots-coordinator.png"), ("note", "bots-builtin.png"), ("weekly", "bots-custom.png"),
@@ -446,44 +445,44 @@ enum AssistantTest {
         let m = NotchModel(); m.tab = 6
         shot(m, dir, "assist-empty.png") {
             s.setDemo([
-                AsstMsg(role: .user, text: "记一条备忘：周五前交周报；再看看我有几条待测"),
+                AsstMsg(role: .user, text: "记一条备忘：周五前交周报；再看看我有几条进行中的对话"),
                 AsstMsg(role: .helper, text: "", helper: "note", task: "新建一条备忘：周五前交周报", status: "running",
                         calls: [AsstCall(id: "1", title: "", command: cli + " note add --text 周五前交周报", status: "in_progress", auth: "自动允许")]),
-                AsstMsg(role: .helper, text: "待测清单里现在有 3 条：……", helper: "conv", task: "数一下待测有几条，列出标题", status: "done",
-                        calls: [AsstCall(id: "2", title: "", command: cli + " conv tests", status: "completed", output: "{\"ok\":true,\"result\":{\"count\":3,…}}", auth: "自动允许")]),
+                AsstMsg(role: .helper, text: "对话列表里现在有 3 条：……", helper: "conv", task: "数一下进行中的对话有几条，列出标题", status: "done",
+                        calls: [AsstCall(id: "2", title: "", command: cli + " conv list", status: "completed", output: "{\"ok\":true,\"result\":{\"count\":3,…}}", auth: "自动允许")]),
                 AsstMsg(role: .perm, text: "备忘 bot 想做一件需要你确认的事", helper: "note", status: "pending", command: "cat ~/Documents/个人工作台/data.json", reason: "不是桌宠自己的命令行，要你点头"),
             ], busy: true, phase: "")
             shot(m, dir, "assist-running.png") {
                 s.setDemo([
-                    AsstMsg(role: .user, text: "记一条备忘：周五前交周报；再看看我有几条待测"),
+                    AsstMsg(role: .user, text: "记一条备忘：周五前交周报；再看看我有几条进行中的对话"),
                     AsstMsg(role: .helper, text: "新建了一条备忘「周五前交周报」（编号 3fa2c1d0e9b4）。", helper: "note", task: "新建一条备忘：周五前交周报", status: "done",
                             calls: [AsstCall(id: "1", title: "", command: cli + " note add --text 周五前交周报", status: "completed", auth: "自动允许")]),
-                    AsstMsg(role: .helper, text: "待测清单里现在有 3 条，最久的一条挂了 4 天：桌宠备忘页签。", helper: "conv", task: "数一下待测有几条，列出标题", status: "done",
-                            calls: [AsstCall(id: "2", title: "", command: cli + " conv tests", status: "completed", auth: "自动允许")]),
-                    AsstMsg(role: .boss, text: "都办好了：\n- 记了一条备忘「周五前交周报」\n- 你现在有 **3 条待测**，最久的是「桌宠备忘页签」，挂了 4 天", backend: "kiro"),
+                    AsstMsg(role: .helper, text: "对话列表里现在有 3 条，最久的一条挂了 4 天：桌宠备忘页签。", helper: "conv", task: "数一下进行中的对话有几条，列出标题", status: "done",
+                            calls: [AsstCall(id: "2", title: "", command: cli + " conv list", status: "completed", auth: "自动允许")]),
+                    AsstMsg(role: .boss, text: "都办好了：\n- 记了一条备忘「周五前交周报」\n- 你现在有 **3 条进行中的对话**，最久的是「桌宠备忘页签」，挂了 4 天", backend: "kiro"),
                 ])
                 shot(m, dir, "assist-done.png") {
-                    // bot 叫 bot：对话 bot 数完待测，叫备忘 bot 记一条
-                    let p = AsstMsg(role: .helper, text: "待测有 3 条，已经叫备忘 bot 记成一条备忘（编号 7c1e0a9b2d44）。", helper: "conv", task: "数一下待测，记成一条备忘提醒我", status: "done",
-                                    calls: [AsstCall(id: "3", title: "", command: cli + " conv tests", status: "completed", auth: "自动允许"),
-                                            AsstCall(id: "4", title: "", command: cli + " bot ask --from 1a2b --to note --task '记一条备忘：还有 3 条待测'", status: "completed", auth: "自动允许")])
+                    // bot 叫 bot：对话 bot 数完进行中的对话，叫备忘 bot 记一条
+                    let p = AsstMsg(role: .helper, text: "进行中的对话有 3 条，已经叫备忘 bot 记成一条备忘（编号 7c1e0a9b2d44）。", helper: "conv", task: "数一下进行中的对话，记成一条备忘提醒我", status: "done",
+                                    calls: [AsstCall(id: "3", title: "", command: cli + " conv list", status: "completed", auth: "自动允许"),
+                                            AsstCall(id: "4", title: "", command: cli + " bot ask --from 1a2b --to note --task '记一条备忘：还有 3 条进行中的对话'", status: "completed", auth: "自动允许")])
                     s.setDemo([
-                        AsstMsg(role: .user, text: "数一下待测，记成一条备忘提醒我"),
+                        AsstMsg(role: .user, text: "数一下进行中的对话，记成一条备忘提醒我"),
                         p,
-                        AsstMsg(role: .helper, text: "新建了一条备忘「还有 3 条待测」（编号 7c1e0a9b2d44）。", helper: "note", task: "记一条备忘：还有 3 条待测", status: "done",
-                                calls: [AsstCall(id: "5", title: "", command: cli + " note add --text '还有 3 条待测'", status: "completed", auth: "自动允许")], parent: p.id, caller: "conv"),
-                        AsstMsg(role: .boss, text: "待测现在有 **3 条**；对话 bot 已经叫备忘 bot 记了一条「还有 3 条待测」。", backend: "kiro"),
+                        AsstMsg(role: .helper, text: "新建了一条备忘「还有 3 条进行中的对话」（编号 7c1e0a9b2d44）。", helper: "note", task: "记一条备忘：还有 3 条进行中的对话", status: "done",
+                                calls: [AsstCall(id: "5", title: "", command: cli + " note add --text '还有 3 条进行中的对话'", status: "completed", auth: "自动允许")], parent: p.id, caller: "conv"),
+                        AsstMsg(role: .boss, text: "进行中的对话现在有 **3 条**；对话 bot 已经叫备忘 bot 记了一条「还有 3 条进行中的对话」。", backend: "kiro"),
                     ])
                     shot(m, dir, "assist-chain.png") {
                         // bot 用自己选的 AI / 模型、选的用不了退回总管
                         s.setDemo([
-                            AsstMsg(role: .user, text: "我有几条待测？顺便记一条备忘：周五前交周报"),
-                            AsstMsg(role: .helper, text: "待测清单里现在有 3 条，最久的一条挂了 4 天。", helper: "conv", task: "数一下待测有几条", status: "done",
-                                    calls: [AsstCall(id: "2", title: "", command: cli + " conv tests", status: "completed", auth: "自动允许")], backend: "lingee", model: "fast", own: true),
+                            AsstMsg(role: .user, text: "我有几条进行中的对话？顺便记一条备忘：周五前交周报"),
+                            AsstMsg(role: .helper, text: "对话列表里现在有 3 条，最久的一条挂了 4 天。", helper: "conv", task: "数一下进行中的对话有几条", status: "done",
+                                    calls: [AsstCall(id: "2", title: "", command: cli + " conv list", status: "completed", auth: "自动允许")], backend: "lingee", model: "fast", own: true),
                             AsstMsg(role: .helper, text: "新建了一条备忘「周五前交周报」。", helper: "note", task: "新建一条备忘：周五前交周报", status: "done",
                                     calls: [AsstCall(id: "1", title: "", command: cli + " note add --text 周五前交周报", status: "completed", auth: "自动允许")], backend: "kiro", model: "claude-sonnet-4.6",
                                     note: "选的 灵基 现在用不了（在设置里关掉了），这次用了总管的 Kiro · claude-sonnet-4.6"),
-                            AsstMsg(role: .boss, text: "待测有 **3 条**；备忘「周五前交周报」记好了。", backend: "kiro", model: "claude-sonnet-4.6"),
+                            AsstMsg(role: .boss, text: "进行中的对话有 **3 条**；备忘「周五前交周报」记好了。", backend: "kiro", model: "claude-sonnet-4.6"),
                         ])
                         shot(m, dir, "assist-runtime.png") {
                             ModelCatalog.shared.put(.kiro, ACPModels(via: .setModel, options: ["auto", "claude-opus-5.5", "claude-sonnet-4.6", "claude-haiku-4.5", "deepseek-3.2"].map { ModelOpt(id: $0, name: $0) }, current: "claude-opus-5.5", defaultId: "claude-opus-5.5"))

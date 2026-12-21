@@ -18,8 +18,6 @@ enum OpenSettings {
 @MainActor
 final class NotchModel: ObservableObject {
     @Published var focus: String? = nil
-    /// 对话页签里的小分段：0 = 对话，1 = 待测
-    @Published var convSub = 0
     @Published var folded: Set<String> = []
     /// 编号：0 = 对话，1 = 备忘，2 = AI 待办，3 = 进行中，4 = 一键动作，6 = 助手，7 = 工作项（5 号已停用；页签显示顺序见 PopupView：助手、AI 待办、工作项、备忘、对话、动作）
     @Published var tab = 2   // 默认打开 AI 待办；之后记住上次所选
@@ -146,14 +144,7 @@ final class PetController {
             if t == 2 { DispatchQueue.main.async { AITodoStore.shared.refresh() } }
             if t == 3 { DispatchQueue.main.async { RunningStore.shared.refresh() } }
             if t == 4 { DispatchQueue.main.async { ActionStore.shared.reload() } }
-            if t == 0 { DispatchQueue.main.async { PendingStore.shared.reload() } }
         }.store(in: &bag)
-        // 每分钟（和数据变化时）刷新待测列表，小龙头上的「超过 3 天」提示跟着变
-        Store.shared.$tick.sink { _ in DispatchQueue.main.async { PendingStore.shared.reload() } }.store(in: &bag)
-        PendingStore.shared.objectWillChange.sink { [weak self] _ in
-            DispatchQueue.main.async { self?.refreshInfo() }
-        }.store(in: &bag)
-        PendingStore.shared.reload()
         DigestEngine.shared.startScheduler()
         // 尾尖红珠子：AI 待办里「需要你」的事项条数（回复过的也算）
         AITodoStore.shared.objectWillChange.sink { [weak self] _ in
@@ -272,8 +263,7 @@ final class PetController {
         let s = Store.shared
         let waiting = s.open.filter { $0.waitingMe }.count
         var text = waiting > 0 ? "\(waiting) 个在等你" : (s.open.isEmpty ? "都处理完了" : "AI 在做 \(s.open.count) 个")
-        // 挂了 3 天以上的：没结束的对话 + 清单里的待测行
-        let overdue = s.open.filter { s.hangMinutes($0) > 4320 }.count + PendingStore.shared.items.filter { $0.convId == nil && $0.minutes > 4320 }.count
+        let overdue = s.open.filter { s.hangMinutes($0) > 4320 }.count
         if overdue > 0 { text += " · \(overdue) 件超过 3 天" }
         dragon.setCaption(text, alert: waiting > 0)
         if waiting != lastWaiting {

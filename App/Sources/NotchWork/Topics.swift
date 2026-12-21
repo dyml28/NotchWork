@@ -1,11 +1,11 @@
 import Combine
 import Foundation
 
-// 主题卡片：本机 AI 把「对话」页和「待测」页的条目归成少量主题卡片（同一类要主人做的事）。
+// 主题卡片：本机 AI 把「对话」页的条目归成少量主题卡片（同一类要主人做的事）。
 // 有新条目进来就增量归类（只把新的和变了的交给 AI），结果缓存在 topics.json；AI 在后台跑，失败就退回逐条列表。
-// 卡片上一次回复：AI 拆成发给每个对话的话（待测卡片还会拆出要勾掉哪几条），先给主人预览，确认后才发。
+// 卡片上一次回复：AI 拆成发给每个对话的话，先给主人预览，确认后才发。
 
-enum TopicKind: String, Codable, CaseIterable { case conv, test }
+enum TopicKind: String, Codable, CaseIterable { case conv }
 
 struct TopicSent: Codable, Hashable {
     var to: String
@@ -22,7 +22,6 @@ struct TopicCard: Codable, Identifiable, Hashable {
     var kind: TopicKind
     var title: String
     var summary: String
-    /// 条目的键：对话用对话编号；待测用 TopicItem.key
     var items: [String]
     var updatedAt: Date = Date()
     var sent: [TopicSentBatch] = []
@@ -36,28 +35,21 @@ struct TopicCache: Codable {
     var lastRun: [String: Date] = [:]
 }
 
-/// 卡片里的一条：对话或待测项
 struct TopicItem: Identifiable, Hashable {
     var key: String
     var kind: TopicKind
     var title: String
     var fp: String
     var conv: Conv?
-    var pending: PendingItem?
     var id: String { key }
     var waitingMe: Bool { conv?.waitingMe ?? true }
 }
 
 // MARK: - 拆分回复的预览
 
-enum TopicAction: String, Codable { case reply, done, issue }
-
 struct TopicPart: Identifiable, Hashable {
     var id = UUID().uuidString
-    var action: TopicAction
-    /// 待测项（done / issue）
-    var item: String?
-    /// 发给哪个对话（reply / issue）；nil 表示还没选
+    /// 发给哪个对话；nil 表示还没选
     var conv: String?
     var text: String
     /// AI 拆不清归属的那句
@@ -111,11 +103,11 @@ final class TopicStore: ObservableObject {
     }
     func setDemo(_ c: TopicCache) { cache = c }
 
-    /// 盯着对话和待测的变化：停 6 秒没有新变化再归类，免得一连串登记各触发一次
+    /// 盯着对话的变化：停 6 秒没有新变化再归类，免得一连串登记各触发一次
     func start() {
         guard !started else { return }
         started = true
-        Store.shared.$data.map { _ in () }.merge(with: PendingStore.shared.$items.map { _ in () })
+        Store.shared.$data.map { _ in () }
             .debounce(for: .seconds(6), scheduler: DispatchQueue.main)
             .sink { [weak self] in MainActor.assumeIsolated { self?.kick() } }
             .store(in: &bag)
@@ -135,15 +127,7 @@ final class TopicStore: ObservableObject {
                 TopicItem(key: c.id, kind: .conv, title: c.title,
                           fp: [c.title, c.next ?? "", c.who, c.stage ?? "", c.work].joined(separator: "|"), conv: c)
             }
-        case .test:
-            return PendingStore.shared.items.map { p in
-                TopicItem(key: Self.pendingKey(p), kind: .test, title: p.text, fp: p.text, conv: nil, pending: p)
-            }
         }
-    }
-    static func pendingKey(_ p: PendingItem) -> String {
-        if let c = p.convId { return "C-" + c }
-        return "L-" + String(Checklist.sha(p.raw ?? p.text).prefix(12))
     }
     func cards(_ k: TopicKind) -> [TopicCard] { cache.cards.filter { $0.kind == k } }
     func card(_ id: String) -> TopicCard? { cache.cards.first { $0.id == id } }
@@ -235,7 +219,7 @@ final class TopicStore: ObservableObject {
         for it in now where freshKeys.contains(it.key) && nowIn.contains(it.key) {
             cache.fp[it.key] = (byKey[it.key] ?? it).fp
         }
-        let allKeys = Set(self.items(.conv).map { $0.key } + self.items(.test).map { $0.key })
+        let allKeys = Set(self.items(.conv).map { $0.key })
         cache.fp = cache.fp.filter { allKeys.contains($0.key) }
         cache.lastError[k.rawValue] = nil
         cache.lastRun[k.rawValue] = Date()
@@ -265,19 +249,16 @@ final class TopicStore: ObservableObject {
             let m = parseDate(c.createdAt).map { Date().timeIntervalSince($0) / 60 } ?? 0
             return "\(a) | \(c.waitingMe ? "等我" : "AI 在做") | 工作:\(clip(c.work, 16)) | 标题:\(clip(c.title, 60)) | 下一步:\(clip(c.next, 60)) | 阶段:\(c.stageValue?.label ?? "无") | \(Age.label(m))"
         }
-        let p = it.pending
-        return "\(a) | \(clip(it.title, 120)) | \(Age.label(p?.minutes ?? 0, dayOnly: p?.dayOnly ?? true))"
+        return "\(a) | \(clip(it.title, 120))"
     }
 
     static func classifyPrompt(_ k: TopicKind, existing: [TopicCard], byKey: [String: TopicItem], fresh: [TopicItem]) -> ClassifyCtx {
         var ctx = ClassifyCtx(prompt: "")
-        let pre = k == .conv ? "C" : "T"
+        let pre = "C"
         var n = 0
         func a(_ key: String) -> String { n += 1; let x = "\(pre)\(n)"; ctx.alias[x] = key; return x }
-        let what = k == .conv ? "还在进行中的 AI 对话" : "待测试项"
-        let examples = k == .conv
-            ? "「这几个等你在桌宠里实测」「这几个等你拍板方案」「这个项目的几个 MR 等你找人合并」「AI 还在做，先不用管」"
-            : "「桌宠这几项在桌面上点一遍」「这几个 MR 合了部署后到 SIT 验证」「这个项目这几项在页面上走一遍流程」"
+        let what = "还在进行中的 AI 对话"
+        let examples = "「这几个等你拍板方案」「这个项目的几个 MR 等你找人合并」「AI 还在做，先不用管」"
         var p = """
         你是桌宠「\(appName)」的「主题卡片」助手。只读，不要调用任何工具，也不要改任何文件；只根据下面给的内容回答。
         任务：把主人的\(what)归成少量主题卡片，方便他一次看完、一次处理。
@@ -322,31 +303,13 @@ final class TopicStore: ObservableObject {
 
     // MARK: 拆分回复
     struct SplitPlan: Codable {
-        struct P: Codable { var to: Int?; var item: Int?; var action: String?; var text: String?; var conv: String? }
+        struct P: Codable { var to: Int?; var text: String? }
         struct U: Codable { var text: String?; var guess: Int? }
         var parts: [P]?
         var unclear: [U]?
     }
 
-    /// 待测项转成问题时可以发去的对话：进行中的，加上 14 天内结束的有需求的
-    func issueCandidates(_ card: TopicCard) -> [Conv] {
-        let all = Store.shared.data.conversations
-        let recent = all.filter { c in
-            if c.isOpen { return true }
-            guard c.item != nil || c.testWhat != nil else { return false }
-            return (parseDate(c.doneAt) ?? parseDate(c.updatedAt)).map { Date().timeIntervalSince($0) < 14 * 86400 } ?? false
-        }
-        let lines = card.items.compactMap { k in items(.test).first { $0.key == k }?.title }
-        func score(_ c: Conv) -> Int {
-            var s = c.isOpen ? 1 : 0
-            if c.stageValue == .test { s += 2 }
-            if let code = PendingStore.code(c.item), lines.contains(where: { $0.contains(code) }) { s += 10 }
-            return s
-        }
-        return Array(recent.sorted { score($0) > score($1) }.prefix(40))
-    }
-
-    func splitPrompt(_ card: TopicCard, text: String, convs: [Conv]) -> (prompt: String, items: [TopicItem]) {
+    func splitPrompt(_ card: TopicCard, text: String) -> (prompt: String, items: [TopicItem]) {
         let its = card.items.compactMap { k in items(card.kind).first { $0.key == k } }
         var p = """
         你是桌宠「\(appName)」的「拆分回复」助手。只读，不要调用任何工具，也不要改任何文件；只根据下面给的内容回答。
@@ -354,7 +317,6 @@ final class TopicStore: ObservableObject {
         卡片：\(card.title)。\(card.summary)
 
         """
-        if card.kind == .conv {
             p += "【卡片里的对话】（开头的数字是编号）\n"
             for (i, it) in its.enumerated() {
                 let c = it.conv
@@ -373,84 +335,19 @@ final class TopicStore: ObservableObject {
             【输出】只输出一个 JSON 对象，不要任何其他文字：
             {"parts":[{"to":1,"text":"发给 1 号对话的话"}],"unclear":[{"text":"拆不清的那句","guess":2}]}
             """
-        } else {
-            p += "【卡片里的待测项】（开头的数字是编号）\n"
-            for (i, it) in its.enumerated() { p += "\(i + 1) | \(Self.clip(it.title, 140))\n" }
-            p += "\n【可以把问题发回去的对话】（C 开头是代号）\n"
-            for (i, c) in convs.enumerated() {
-                p += "C\(i + 1) | 标题:\(Self.clip(c.title, 50)) | 需求:\(Self.clip(c.item, 50)) | 要测:\(Self.clip(c.testWhat, 60)) | \(c.isOpen ? "进行中" : "已结束")\n"
-            }
-            p += """
-
-            【主人写的】
-            \(text)
-
-            【怎么拆】
-            - 主人说测完了、通过、没问题的条目：{"item":编号,"action":"done"}。说「都测完了」就每条一个。
-            - 主人说有问题的条目：{"item":编号,"action":"issue","text":"发给做这个需求的对话的话：哪一条测出了什么问题，用主人的原话","conv":"C3"}；conv 选做这个需求的对话（看需求编号、说明、仓库），对不上就不填。
-            - 主人没提到的条目不要列。判断不了是说哪一条的句子放进 unclear，guess 填最可能的编号（没把握就不填）。
-            【输出】只输出一个 JSON 对象，不要任何其他文字：
-            {"parts":[{"item":1,"action":"done"},{"item":2,"action":"issue","text":"…","conv":"C3"}],"unclear":[{"text":"…","guess":2}]}
-            """
-        }
         return (p, its)
     }
 
     /// 把 AI 的拆分结果变成预览里的每一条
-    func toParts(_ plan: SplitPlan, kind: TopicKind, items its: [TopicItem], convs: [Conv]) -> [TopicPart] {
+    func toParts(_ plan: SplitPlan, items its: [TopicItem]) -> [TopicPart] {
         var out: [TopicPart] = []
-        func conv(_ code: String?) -> String? {
-            guard let code, code.hasPrefix("C"), let n = Int(code.dropFirst()), n >= 1, n <= convs.count else { return nil }
-            return convs[n - 1].id
-        }
         for p in plan.parts ?? [] {
-            if kind == .conv {
                 guard let n = p.to, n >= 1, n <= its.count, let t = p.text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { continue }
-                out.append(TopicPart(action: .reply, item: nil, conv: its[n - 1].conv?.id, text: t))
-            } else {
-                guard let n = p.item, n >= 1, n <= its.count else { continue }
-                let it = its[n - 1]
-                if p.action == "issue" {
-                    let target = it.pending?.convId ?? conv(p.conv)
-                    out.append(TopicPart(action: .issue, item: it.key, conv: target, text: (p.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
-                                         unclear: target == nil))
-                } else if !out.contains(where: { $0.action == .done && $0.item == it.key }) {
-                    out.append(TopicPart(action: .done, item: it.key, conv: nil, text: ""))
-                }
-            }
+                out.append(TopicPart(conv: its[n - 1].conv?.id, text: t))
         }
         for u in plan.unclear ?? [] {
             guard let t = u.text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { continue }
-            if kind == .conv {
-                out.append(TopicPart(action: .reply, item: nil, conv: nil, text: t, unclear: true))
-            } else {
-                let g = u.guess.flatMap { $0 >= 1 && $0 <= its.count ? its[$0 - 1] : nil }
-                out.append(TopicPart(action: .issue, item: g?.key, conv: g?.pending?.convId, text: t, unclear: true))
-            }
-        }
-        return out
-    }
-
-    /// AI 没跑成时的兜底：待测卡片认「1、3 测完了」「2 有问题：…」；对话卡片整段当成一句拆不清的
-    static func localSplit(_ text: String, kind: TopicKind, items its: [TopicItem]) -> [TopicPart] {
-        guard kind == .test else { return [TopicPart(action: .reply, item: nil, conv: nil, text: text, unclear: true)] }
-        var out: [TopicPart] = []
-        var segs: [String] = [], cur = ""
-        for ch in text { if "。；;\n".contains(ch) { segs.append(cur); cur = "" } else { cur.append(ch) } }
-        segs.append(cur)
-        for s in segs.map({ $0.trimmingCharacters(in: .whitespaces) }) where !s.isEmpty {
-            let nums = s.matches(#"\d+"#).compactMap { Int($0) }.filter { $0 >= 1 && $0 <= its.count }
-            let bad = s.range(of: "有问题|不对|报错|失败|不行|没生效|还是", options: .regularExpression) != nil
-            let ok = s.range(of: "测完|通过|没问题|好了|OK|ok", options: .regularExpression) != nil
-            let all = s.contains("都") || s.contains("全部")
-            let targets = nums.isEmpty && all ? Array(1...max(1, its.count)) : nums
-            if targets.isEmpty { out.append(TopicPart(action: .issue, item: nil, conv: nil, text: s, unclear: true)); continue }
-            for n in targets {
-                let it = its[n - 1]
-                if bad { out.append(TopicPart(action: .issue, item: it.key, conv: it.pending?.convId, text: s, unclear: it.pending?.convId == nil)) }
-                else if ok { out.append(TopicPart(action: .done, item: it.key, conv: nil, text: "")) }
-                else { out.append(TopicPart(action: .issue, item: it.key, conv: it.pending?.convId, text: s, unclear: true)) }
-            }
+                out.append(TopicPart(conv: nil, text: t, unclear: true))
         }
         return out
     }
@@ -464,19 +361,18 @@ final class TopicStore: ObservableObject {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         drafts[cardId] = TopicDraft(phase: .splitting, text: t)
-        let convs = card.kind == .test ? issueCandidates(card) : []
-        let sp = splitPrompt(card, text: t, convs: convs)
+        let sp = splitPrompt(card, text: t)
         let r = await ai(sp.prompt)
         var parts: [TopicPart] = []
         var note = ""
         switch r {
         case .success(let ans):
             if let d = Self.json(ans), let plan = try? JSONDecoder().decode(SplitPlan.self, from: d) {
-                parts = toParts(plan, kind: card.kind, items: sp.items, convs: convs)
-            } else { note = "本机 AI 的回答看不懂，先按简单规则拆了，请仔细核对" }
-        case .failure(let e): note = "本机 AI 没跑成（\(e.msg)），先按简单规则拆了，请仔细核对"
+                parts = toParts(plan, items: sp.items)
+            } else { note = "本机 AI 的回答看不懂，请手动选择要回复的对话" }
+        case .failure(let e): note = "本机 AI 没跑成（\(e.msg)），请手动选择要回复的对话"
         }
-        if parts.isEmpty { parts = Self.localSplit(t, kind: card.kind, items: sp.items); if note.isEmpty { note = "AI 没拆出能发的内容，先按简单规则拆了，请核对" } }
+        if parts.isEmpty { parts = [TopicPart(conv: nil, text: t, unclear: true)]; if note.isEmpty { note = "请手动选择要回复的对话" } }
         // 先把要发去的对话判断一下能不能回复
         for p in parts { if let id = p.conv, let c = convById(id) { await ReplyStore.shared.refresh(c) } }
         guard drafts[cardId]?.phase == .splitting else { return }   // 中途被取消
@@ -487,7 +383,6 @@ final class TopicStore: ObservableObject {
 
     /// 预览里这一条为什么发不了；nil 表示能发
     func blockReason(_ p: TopicPart) -> String? {
-        if p.action == .done { return p.item == nil ? "没选要勾掉哪一条" : nil }
         if p.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "话是空的" }
         guard let id = p.conv else { return "还没选发给哪个对话" }
         guard let c = convById(id) else { return "这个对话找不到了" }
@@ -498,7 +393,7 @@ final class TopicStore: ObservableObject {
         return nil
     }
 
-    /// 确认发出：同一个对话的几段合成一条发；待测的勾掉。返回发给了谁
+    /// 确认发出：同一个对话的几段合成一条发。返回发给了谁
     @discardableResult
     func confirm(_ cardId: String) -> [TopicSent] {
         guard var d = drafts[cardId], d.phase == .preview else { return [] }
@@ -506,14 +401,8 @@ final class TopicStore: ObservableObject {
         guard !parts.isEmpty else { return [] }
         d.phase = .sending; drafts[cardId] = d
         var sent: [TopicSent] = []
-        // 1. 勾掉测完的
-        let doneKeys = parts.filter { $0.action == .done }.compactMap { $0.item }
-        if !doneKeys.isEmpty {
-            sent += Self.markTested(items(.test).filter { doneKeys.contains($0.key) })
-        }
-        // 2. 发给各对话（同一个对话合成一条）
         var order: [String] = [], texts: [String: [String]] = [:]
-        for p in parts where p.action != .done {
+        for p in parts {
             guard let id = p.conv else { continue }
             if texts[id] == nil { order.append(id) }
             texts[id, default: []].append(p.text.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -533,27 +422,6 @@ final class TopicStore: ObservableObject {
         return sent
     }
 
-    /// 勾掉测完的待测项：清单行改成 - [x] 挪到「已测完」，来自对话的标成已测完。主题卡片和「助手」的命令行都走这里
-    static func markTested(_ its: [TopicItem]) -> [TopicSent] {
-        guard !its.isEmpty else { return [] }
-        let raws = its.compactMap { $0.pending?.convId == nil ? $0.pending?.raw : nil }
-        let convIds = its.compactMap { $0.pending?.convId }
-        let r = Checklist.markTested(raws)
-        for id in convIds { Store.shared.setStage(id, .tested) }
-        // 清单行勾掉了，同一个需求编号、还在「待测试」的对话也标成已测完，免得它又冒出来
-        for c in Store.shared.data.conversations where c.stageValue == .test && !convIds.contains(c.id) {
-            if let code = PendingStore.code(c.item), r.moved.contains(where: { $0.contains(code) }) { Store.shared.setStage(c.id, .tested) }
-        }
-        let okRaws = Set(r.moved)
-        var sent: [TopicSent] = []
-        for it in its {
-            let ok = it.pending?.convId != nil || okRaws.contains(it.pending?.raw ?? "")
-            sent.append(TopicSent(to: "勾掉", text: clip(it.title, 40), ok: ok))
-        }
-        PendingStore.shared.reload()
-        return sent
-    }
-
     // MARK: 真正调 AI（默认 AI，只读，和每晚整合一样）
     static let liveAI: DigestAI = { prompt in
         let cwd = (AI.root as NSString).appendingPathComponent("topics")
@@ -563,59 +431,5 @@ final class TopicStore: ObservableObject {
         if let e = o.error, o.text.isEmpty || o.runtime != .kiro { return .failure(AIError(msg: e)) }
         if o.text.isEmpty { return .failure(AIError(msg: o.problem ?? "没有回答")) }
         return .success(o.text)
-    }
-}
-
-extension String {
-    func matches(_ pattern: String) -> [String] {
-        guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
-        return re.matches(in: self, range: NSRange(startIndex..., in: self)).compactMap { Range($0.range, in: self).map { String(self[$0]) } }
-    }
-}
-
-// MARK: - 勾掉待测项：改成 - [x]，挪到「已测完」，写完成日期（和全局规则一样）
-
-extension Checklist {
-    /// 按原文找到这些行（连同下面缩进的补充行）挪走；改之前先备份。返回实际挪走的原文行
-    @discardableResult
-    static func markTested(_ raws: [String], now: Date = Date()) -> (moved: [String], msg: String) {
-        guard !raws.isEmpty else { return ([], "") }
-        guard let text = read() else { return ([], "清单文件读不到") }
-        backup(now: now)
-        var lines = split(text)
-        guard let r = pendingRange(lines) else { return ([], "清单里找不到「待测试」段落") }
-        let day = dayFmt.string(from: now)
-        var take: [Int] = [], moved: [String] = [], block: [String] = []
-        var used = Set<Int>()
-        for raw in raws {
-            guard let i = r.first(where: { !used.contains($0) && lines[$0] == raw }) else { continue }
-            used.insert(i); take.append(i); moved.append(raw)
-            var j = i + 1
-            while j < r.upperBound, lines[j].hasPrefix("  "), !lines[j].hasPrefix(openMark) { used.insert(j); take.append(j); j += 1 }
-            var body = String(raw.dropFirst(openMark.count))
-            body = "- [x] " + body + "（\(day) 测完）"
-            block.append(body)
-            block += lines[(i + 1)..<j]
-        }
-        guard !moved.isEmpty else { return ([], "清单刚被改过，没对上原文，没勾") }
-        lines = lines.enumerated().filter { !used.contains($0.offset) }.map { $0.element }
-        if let h = lines.firstIndex(where: { $0.hasPrefix("## 已测完") }) {
-            lines.insert(contentsOf: block, at: h + 1)
-        } else {
-            while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeLast() }
-            lines += ["", "## 已测完"] + block + [""]
-        }
-        guard atomicWrite(lines.joined(separator: "\n")) else { return ([], "写清单失败，没改") }
-        return (moved, "")
-    }
-
-    static func backup(now: Date) {
-        guard FileManager.default.fileExists(atPath: path) else { return }
-        let dir = (Paths.home as NSString).appendingPathComponent("digest/backup")
-        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"; f.locale = Locale(identifier: "en_US_POSIX")
-        let dst = (dir as NSString).appendingPathComponent("待测试清单-" + f.string(from: now) + "-勾掉前.md")
-        try? FileManager.default.removeItem(atPath: dst)
-        try? FileManager.default.copyItem(atPath: path, toPath: dst)
     }
 }

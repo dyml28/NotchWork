@@ -92,7 +92,7 @@ enum ClientScaleTest {
         for p in Page.allCases {
             scenes.append(("页面「\(p.rawValue)」", { let n = ClientNav(); n.page = p; return AnyView(ClientRoot(nav: n)) }))
         }
-        // 「按工作」里点开第二个工作、「助手」里每类 bot 的详情、需求事项「已测完」等不是默认停着的样子
+        // 「按工作」里点开第二个工作、「助手」里每类 bot 的详情等不是默认停着的样子
         scenes.append(("助手 · 总管详情", { AnyView(ClientAudit.page(BotsView(initial: BotAdmin.coordinatorKey))) }))
         if let b = BotAdmin.entries().first(where: { $0.kind == .builtin }) { scenes.append(("助手 · 内置 bot 详情", { AnyView(ClientAudit.page(BotsView(initial: b.key))) })) }
         if let r = ActionStore.shared.runs.first {

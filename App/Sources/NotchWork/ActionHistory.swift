@@ -405,7 +405,7 @@ enum ActionHistory {
                let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let convs = o["conversations"] as? [[String: Any]] {
                 for c in convs {
                     guard let s = c["session"] as? String else { continue }
-                    tracked[s] = [c["title"], c["item"], c["work"], c["testWhat"]].compactMap { $0 as? String }.joined(separator: " ")
+                    tracked[s] = [c["title"], c["item"], c["work"]].compactMap { $0 as? String }.joined(separator: " ")
                 }
             }
         }
