@@ -427,6 +427,7 @@ final class AITodoStore: ObservableObject {
     func isAgain(_ it: TodoItem) -> Bool { again.contains(Self.sendKey(it)) }
     /// 小龙和页签上的角标数：「需要你」的事项条数，和 Orca 对得上。回没回复过都算，一个事项多个问题也只算 1。来源出错时不计
     var badge: Int { items.count }
+    var pendingCount: Int { badge - repliedCount }
     /// 旧口径：本地还没回复的问题总数（notchctl 的 unanswered 字段沿用）
     var unansweredQuestions: Int { items.reduce(0) { $0 + unreplied($1) } }
     /// 你已回复、对方还没处理的事项条数

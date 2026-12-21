@@ -21,7 +21,7 @@ struct ActionChatPage: View {
     var list: some View {
         VStack(alignment: .leading, spacing: cz(10)) {
             if store.openChats.isEmpty {
-                Text("没有需要追问的执行。\n在桌宠面板的「动作」页签里，动作跑完后点「继续追问」会来到这里。").foregroundStyle(.secondary)
+                Text("没有需要追问的执行。\n在客户端「助手 → 动作」里，动作跑完后点「继续追问」会来到这里。").foregroundStyle(.secondary)
             } else {
                 Text("还没点「完成」的执行").font(UI.callout).foregroundStyle(.secondary)
                 ForEach(store.openChats) { r in

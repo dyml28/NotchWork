@@ -37,15 +37,23 @@ private let srcBg = Color(red: 0.11, green: 0.17, blue: 0.29)
 struct AITodoTab: View {
     @ObservedObject var model: NotchModel
     @ObservedObject var todo: AITodoStore
+    @ObservedObject private var conversations = Store.shared
 
     var body: some View {
+        let blockers = conversations.followUps(blocked: true)
         VStack(alignment: .leading, spacing: 8) {
             header
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
+                    if !blockers.isEmpty {
+                        hint("对话中需要你介入 · \(blockers.count)")
+                        ForEach(blockers, id: \.conv.id) { x in
+                            ConvRemindRow(c: x.conv, why: .decide, model: model, followUp: x.kind)
+                        }
+                    }
                     if !todo.loaded {
                         hint("正在读取…")
-                    } else if todo.items.isEmpty && !todo.hasError {
+                    } else if todo.items.isEmpty && !todo.hasError && blockers.isEmpty {
                         hint("没有需要你处理的事项")
                     }
                     ForEach(todo.sortedItems) { it in TodoRow(model: model, todo: todo, item: it) }
@@ -66,9 +74,8 @@ struct AITodoTab: View {
             }.font(.system(size: FS.button)).foregroundStyle(warnRed)
         } else {
             HStack(spacing: 4) {
-                // 口径和 Orca 的「N 个需要你」一致：按事项条数，回复过但对方还没处理的也算
-                let n = todo.badge, r = todo.repliedCount
-                Text(n > 0 ? "需要你 \(n) 个事项" + (r > 0 ? "（其中 \(r) 个你已回复，对方还没处理）" : "") : "没有需要你处理的事项")
+                let n = todo.pendingCount + conversations.followUps(blocked: true).count, r = todo.repliedCount
+                Text("待处理 \(n)" + (r > 0 ? " · 已回复 \(r)" : ""))
                 if let w = todo.warnings.values.first { Text("· " + w).foregroundStyle(warnRed).lineLimit(1) }
                 Spacer()
                 Button(todo.refreshing ? "刷新中…" : "刷新") { todo.refresh() }.buttonStyle(.plain)

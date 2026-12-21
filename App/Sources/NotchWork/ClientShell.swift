@@ -44,7 +44,7 @@ extension View {
 
 /// 每个具体页面（命令行 NOTCH_PAGE 也按这个名字打开）
 enum Page: String, CaseIterable, Identifiable {
-    case today = "今天", items = "需求事项", workItems = "工作项", work = "工作", all = "全部对话", done = "已结束", notes = "备忘", actions = "动作追问", memory = "记忆", bots = "助手", settings = "设置"
+    case today = "今天", items = "需求事项", workItems = "工作项", work = "工作", all = "全部对话", done = "已结束", notes = "备忘", library = "动作", actions = "动作追问", memory = "记忆", bots = "助手", settings = "设置"
     var id: String { rawValue }
     var section: ClientSection {
         switch self {
@@ -52,7 +52,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .items, .workItems: .items
         case .notes: .notes
         case .memory: .memory
-        case .bots, .actions: .bots
+        case .bots, .library, .actions: .bots
         case .settings: .settings
         }
     }
@@ -82,7 +82,7 @@ enum ClientSection: String, CaseIterable, Identifiable {
         case .items: [.items, .workItems]
         case .notes: [.notes]
         case .memory: [.memory]
-        case .bots: [.bots, .actions]
+        case .bots: [.bots, .library, .actions]
         case .settings: [.settings]
         }
     }
@@ -266,6 +266,7 @@ struct ClientPageBody: View {
         case .all: AllView(nav: nav)
         case .done: DoneView()
         case .notes: NotesView()
+        case .library: ActionLibrary()
         case .actions: ActionChatPage(nav: nav)
         case .items: ItemsView()
         case .workItems: WorkItemsClientView()

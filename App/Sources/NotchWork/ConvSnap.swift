@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// 「对话」页签简化后的无界面核对：NOTCH_CONV_SNAP=目录。
+/// 对话分流和助手动作菜单核对：NOTCH_CONV_SNAP=目录。
 /// 不动键盘鼠标，不改数据。
 @MainActor
 enum ConvSnap {
@@ -23,11 +23,20 @@ enum ConvSnap {
         check(ConvRemind.reason(conv("me", nil, "决定", status: "done")) == nil, "已完成的不列")
 
         let s = Store.shared
-        let shown = s.remindList(), shelved = s.shelvedList()
-        print("真实数据：进行中 \(s.open.count) 个，提醒 \(shown.count) 个（要你决定 \(shown.filter { $0.why == .decide }.count)、等你说开始 \(shown.filter { $0.why == .start }.count)、等你回复 \(shown.filter { $0.why == .reply }.count)），放着的 \(shelved.count) 个")
-        for x in shown { print("  [\(x.why.label)] \(x.conv.work) · \(x.conv.title) — \(x.conv.next ?? "")") }
-        check(s.remindCount == s.remindGroups().reduce(0) { $0 + $1.list.count }, "页签数字 = 列表里显示的条数")
-
+        func route(_ next: String, age: Double = 1) -> FollowUp? {
+            FollowUp.route(conv("me", nil, next), minutes: age)
+        }
+        check(route("确认已解锁屏幕，让我接着启动重测") == .blocked, "明确阻塞优先")
+        check(route("看三个 MR，确认后合并") == .review, "MR 审核")
+        check(route("测桌面桌宠") == .test && route("开始实现") == .development, "测试和开发")
+        check(route("决定先推进哪一条提升点") == nil && route("确认刷新时是整页闪还是列表数据变") == nil, "普通追问不提醒")
+        check(route("请授权", age: 4320) == nil && FollowUp.route(conv("ai", nil, "请授权"), minutes: 1) == nil, "过期或 AI 在跑不提醒")
+        check(FollowUp.route(conv("me", nil, "请授权", status: "done"), minutes: 1) == nil, "已完成不提醒")
+        let cards = [ActionCard(id: "env", name: "准备环境"), ActionCard(id: "test", name: "跑测试")]
+        check(SlashActions.matches(cards, query: SlashActions.query("/")) == cards, "斜杠列出全部动作")
+        check(SlashActions.matches(cards, query: SlashActions.query("／测试")) == [cards[1]], "全角斜杠和中文过滤")
+        check(SlashActions.query("/Users/me") == nil && SlashActions.query("普通/消息") == nil, "路径和普通消息正常发送")
+        print("[conv] 需介入 \(s.followUps(blocked: true).count)，跟进 \(s.followUps(blocked: false).count)")
         func host(_ tab: Int) -> (NSWindow, NSView) {
             let m = NotchModel(); m.tab = tab
             let w = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 690, height: 820), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -37,7 +46,16 @@ enum ConvSnap {
             w.contentView = h; w.alphaValue = 0; w.orderFront(nil)
             return (w, h)
         }
-        let a = host(0)
+        let a = host(6)
+        func editor(_ v: NSView) -> ReplyNSTextView? {
+            if let tv = v as? ReplyNSTextView { return tv }
+            return v.subviews.compactMap(editor).first
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            let tv = editor(a.1)
+            check(tv != nil, "助手输入框可用")
+            tv?.insertText("/", replacementRange: NSRange(location: 0, length: 0))
+        }
         func shot(_ v: NSView, _ name: String) {
             v.layoutSubtreeIfNeeded()
             guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
@@ -45,7 +63,8 @@ enum ConvSnap {
             try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: (dir as NSString).appendingPathComponent(name)))
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-            shot(a.1, "1-对话页签.png")
+            shot(a.1, "slash.png")
+            check(editor(a.1)?.onNavigate != nil, "输入 / 激活动作选择")
             _ = a.0
             print(fails.isEmpty ? "[conv] 全部通过" : "[conv] 失败 \(fails.count) 项")
             done()

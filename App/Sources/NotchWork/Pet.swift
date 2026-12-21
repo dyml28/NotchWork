@@ -19,7 +19,8 @@ enum OpenSettings {
 final class NotchModel: ObservableObject {
     @Published var focus: String? = nil
     @Published var folded: Set<String> = []
-    /// 编号：0 = 对话，1 = 备忘，2 = AI 待办，3 = 进行中，4 = 一键动作，6 = 助手，7 = 工作项（5 号已停用；页签显示顺序见 PopupView：助手、AI 待办、工作项、备忘、对话、动作）
+    /// 助手 6、AI 待办 2、工作项 7、备忘 1。旧对话和动作入口已撤下。
+    var onOpenActions: () -> Void = {}
     @Published var tab = 2   // 默认打开 AI 待办；之后记住上次所选
     /// 「进行中」页签是否显示。现在隐藏：代码和读数据都留着（小龙尾尖绿珠照常数），改回 true 就恢复入口
     static let runningTabVisible = false
@@ -98,8 +99,9 @@ final class PetController {
     private var localMonitor: Any?
     private var bag: Set<AnyCancellable> = []
     private var lastWaiting = -1
+    private var runningCount = 0
 
-    init(onOpenClient: @escaping (String?) -> Void, onOpenNotes: @escaping () -> Void) {
+    init(onOpenClient: @escaping (String?) -> Void, onOpenNotes: @escaping () -> Void, onOpenActions: @escaping () -> Void) {
         (pet, dragon) = Self.makePetWindow()
 
         let m = Self.margin, S = Self.popupSize
@@ -131,6 +133,7 @@ final class PetController {
         wrap.addSubview(card)
 
         model.onOpenClient = { [weak self] w in self?.setOpen(false); onOpenClient(w) }
+        model.onOpenActions = { [weak self] in self?.setOpen(false); onOpenActions() }
         model.onOpenNotes = { [weak self] in self?.setOpen(false); onOpenNotes() }
         model.onToggle = { [weak self] e in self?.setOpen(e) }
         model.onWantKey = { [weak self] in self?.popup.makeKey() }
@@ -140,21 +143,20 @@ final class PetController {
         dragon.onDragEnd = { [weak self] in self?.savePosition(); self?.updateFacing() }
         model.$tab.removeDuplicates().sink { [weak self] t in
             // 「进行中」页签隐藏了、5 号页签已移除：不管从哪来的（调试参数、旧状态），停在它们上面的都回落到 AI 待办
-            if (t == 3 && !NotchModel.runningTabVisible) || t == 5 { DispatchQueue.main.async { self?.model.tab = NotchModel.fallbackTab }; return }
+            if (t == 3 && !NotchModel.runningTabVisible) || [0, 4, 5].contains(t) { DispatchQueue.main.async { self?.model.tab = NotchModel.fallbackTab }; return }
             if t == 2 { DispatchQueue.main.async { AITodoStore.shared.refresh() } }
             if t == 3 { DispatchQueue.main.async { RunningStore.shared.refresh() } }
-            if t == 4 { DispatchQueue.main.async { ActionStore.shared.reload() } }
         }.store(in: &bag)
         DigestEngine.shared.startScheduler()
-        // 尾尖红珠子：AI 待办里「需要你」的事项条数（回复过的也算）
+        // 尾尖红珠子：未回复事项和近期阻塞对话
         AITodoStore.shared.objectWillChange.sink { [weak self] _ in
-            DispatchQueue.main.async { self?.dragon.setBadge(AITodoStore.shared.badge) }
+            DispatchQueue.main.async { self?.refreshInfo() }
         }.store(in: &bag)
         AITodoStore.shared.start()
         RunningStore.shared.$items.map(\.count)
             .combineLatest(CodexRunning.counts(), +)
             .removeDuplicates()
-            .sink { [weak self] in self?.dragon.setRunning($0) }
+            .sink { [weak self] in self?.runningCount = $0; self?.dragon.setRunning($0); self?.refreshInfo() }
             .store(in: &bag)
         RunningStore.shared.start()
         model.$preview.combineLatest(model.$detail).map { $0 != nil || $1 != nil }.removeDuplicates().dropFirst().sink { [weak self] on in
@@ -260,14 +262,18 @@ final class PetController {
     // MARK: 收起时显示的一行字
 
     private func refreshInfo() {
-        let s = Store.shared
-        let waiting = s.open.filter { $0.waitingMe }.count
-        var text = waiting > 0 ? "\(waiting) 个在等你" : (s.open.isEmpty ? "都处理完了" : "AI 在做 \(s.open.count) 个")
-        let overdue = s.open.filter { s.hangMinutes($0) > 4320 }.count
-        if overdue > 0 { text += " · \(overdue) 件超过 3 天" }
+        let todo = AITodoStore.shared
+        let waiting = todo.pendingCount + Store.shared.followUps(blocked: true).count
+        let text: String
+        if waiting > 0 { text = "\(waiting) 件事待处理" }
+        else if runningCount > 0 { text = "\(runningCount) 个 AI 正在工作" }
+        else if todo.hasError { text = "AI 待办读取异常" }
+        else if !todo.loaded { text = "正在查看待办" }
+        else { text = "暂无待处理事项" }
         dragon.setCaption(text, alert: waiting > 0)
         if waiting != lastWaiting {
             lastWaiting = waiting
+            dragon.setBadge(waiting)
             dragon.setWaiting(waiting)
         }
     }

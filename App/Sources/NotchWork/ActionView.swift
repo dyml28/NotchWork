@@ -384,7 +384,7 @@ struct ActionFormView: View {
                         warn = "「\(miss.label)」还没填"; return
                     }
                     warn = ""
-                    if c.writes { confirming = true } else { store.run(c, values: values); close() }
+                    if c.writes { confirming = true } else { model.detail = "actrun:" + store.run(c, values: values) }
                 }
             }
         }
@@ -524,7 +524,7 @@ struct ActionFormView: View {
                 Spacer()
                 if !c.params.isEmpty { actionPill("返回修改") { confirming = false } }
                 actionPill("取消") { close() }
-                actionPill(c.writes ? "确认执行" : "开始执行", true) { store.run(c, values: values); close() }
+                actionPill(c.writes ? "确认执行" : "开始执行", true) { model.detail = "actrun:" + store.run(c, values: values) }
             }
         }
     }
@@ -738,5 +738,20 @@ struct CandidateEditView: View {
                 verdict = "没生成出脚本：\(e.message)。可以点「重新生成脚本」再试，或切回「交给 AI」。"
             }
         }
+    }
+}
+
+/// 客户端「助手 → 动作」复用原有动作管理页、参数和执行详情。
+struct ActionLibrary: View {
+    @StateObject private var model = NotchModel()
+    var body: some View {
+        ActionsTab(model: model, store: ActionStore.shared)
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Color(red: 0.08, green: 0.075, blue: 0.11))
+            .overlay { PopupDetailLayer(model: model, store: Store.shared) }
+            .foregroundStyle(.white)
+            .environment(\.colorScheme, .dark)
+            .onAppear { ActionStore.shared.reload() }
     }
 }

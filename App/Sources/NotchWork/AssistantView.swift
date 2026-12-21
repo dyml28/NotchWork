@@ -12,6 +12,11 @@ struct AssistantTab: View {
     @ObservedObject var a = AssistantStore.shared
     @ObservedObject var tools = ToolsStore.shared
     @State private var text = ""
+    @ObservedObject private var actions = ActionStore.shared
+    @State private var selection = 0
+    var query: String? { SlashActions.query(text) }
+    var matches: [ActionCard] { SlashActions.matches(actions.cards, query: query) }
+    var choosing: Bool { query != nil }
     /// 页签上只显示本机装好、开关开着、能用的（完整列表、开关和安装在客户端「设置 → 外部工具」里）
     var shown: [AssistBackend] {
         _ = tools.tick
@@ -69,7 +74,16 @@ struct AssistantTab: View {
                 .onChange(of: a.messages.last?.text.count ?? 0) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
                 .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
             }
+            .overlay(alignment: .bottom) {
+                if query != nil {
+                    SlashMenu(cards: matches, selection: selection, choose: selectAction, open: model.onOpenActions)
+                }
+            }
             composer
+                .onChange(of: text) { old, new in
+                    selection = 0
+                    if SlashActions.query(old) == nil && SlashActions.query(new) != nil { actions.reload() }
+                }
         }
         .overlay(alignment: .topLeading) {
             if picking && !shown.isEmpty {
@@ -93,22 +107,39 @@ struct AssistantTab: View {
     var composer: some View {
         HStack(alignment: .bottom, spacing: 8) {
             ZStack(alignment: .topLeading) {
-                ReplyTextField(text: $text, dark: true, onSubmit: submit, onAttach: { _ in })
+                ReplyTextField(text: $text, dark: true, onSubmit: submit, onAttach: { _ in },
+                               onCancel: choosing ? { text = "" } : nil,
+                               onNavigate: choosing ? move : nil)
                     .frame(height: 58)
                     .background(Color(white: 0.16), in: RoundedRectangle(cornerRadius: 8))
                 if text.isEmpty {
-                    Text("一句话交代事情，比如「记一条备忘：周五前交周报」。回车发送，Shift+回车换行")
+                    Text("输入 / 选择动作，或直接交代事情。回车发送，Shift+回车换行")
                         .font(.system(size: FS.body)).foregroundStyle(Color(white: 0.45)).padding(.top, 6).padding(.leading, 6).allowsHitTesting(false)
                 }
             }
             Button(action: submit) {
-                Text("发送").font(.system(size: FS.button, weight: .semibold)).frame(width: 58, height: 34)
+                Text(choosing ? "选择" : "发送").font(.system(size: FS.button, weight: .semibold)).frame(width: 58, height: 34)
                     .foregroundStyle(.white).background(asstPurple.opacity(canSend ? 1 : 0.35), in: RoundedRectangle(cornerRadius: 8))
             }.buttonStyle(.plain).disabled(!canSend)
         }
     }
-    var canSend: Bool { !shown.isEmpty && !a.busy && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    func submit() { guard canSend else { return }; a.send(text); text = "" }
+    var canSend: Bool {
+        if choosing { return matches.indices.contains(selection) }
+        return !shown.isEmpty && !a.busy && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    func move(_ delta: Int) {
+        guard !matches.isEmpty else { return }
+        selection = (selection + delta + matches.count) % matches.count
+    }
+    func selectAction(_ c: ActionCard) {
+        text = ""
+        model.detail = "actform:" + c.id
+    }
+    func submit() {
+        guard canSend else { return }
+        if choosing { selectAction(matches[selection]); return }
+        a.send(text); text = ""
+    }
 }
 
 /// 还没说过话时：说明 + 几个例子（点一下填进输入框）

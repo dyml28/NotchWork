@@ -82,7 +82,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 云之家里发给自己的消息交给总管（设置里开了才查）
         YzjSelfChat.shared.start()
         notch = PetController(onOpenClient: { [weak self] work in self?.openClient(work: work) },
-                              onOpenNotes: { [weak self] in self?.nav.page = .notes; self?.openClient(work: nil) })
+                              onOpenNotes: { [weak self] in self?.nav.page = .notes; self?.openClient(work: nil) },
+                              onOpenActions: { [weak self] in self?.nav.page = .library; self?.openClient(work: nil) })
     }
 
     /// 点程序坞图标、或再次打开 App（比如在访达里双击）时：客户端没开就打开，开着就叫到前面

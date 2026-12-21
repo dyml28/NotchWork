@@ -556,7 +556,7 @@ struct DigestSettingsRow: View {
                     switch r {
                     case .skipped(let s): msg = s
                     case .failed(let s): msg = "没整理成：" + s + "（什么都没改）"
-                    case .done(let rec): msg = "整理好了：收起 \(rec.collapsed.count) 个对话。在小龙面板「对话」里看「今晚小结」"
+                    case .done(let rec): msg = "整理好了：收起 \(rec.collapsed.count) 个对话。在小龙面板「工作项 → 对话跟进」里看「今晚小结」"
                     }
                 }
             }.disabled(engine.running)

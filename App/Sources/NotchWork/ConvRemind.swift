@@ -134,6 +134,7 @@ struct ConvRemindRow: View {
     var why: WaitReason
     @ObservedObject var model: NotchModel
     var dim = false
+    var followUp: FollowUp? = nil
     @ObservedObject private var rs = ReplyStore.shared
     @State private var hover = false
 
@@ -144,7 +145,8 @@ struct ConvRemindRow: View {
                 Button { model.set(false); Actions.goBack(c) } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
-                            Badge(text: why.label, fg: why.fg, bg: why.bg, fs: FS.small)
+                            Badge(text: followUp?.rawValue ?? why.label, fg: why.fg, bg: why.bg, fs: FS.small)
+                            if followUp != nil { Text(c.work).font(.system(size: FS.small)).foregroundStyle(.secondary).lineLimit(1) }
                             Text(c.title).font(.system(size: FS.body, weight: .medium)).lineLimit(1)
                         }
                         if let n = c.next, !n.isEmpty {

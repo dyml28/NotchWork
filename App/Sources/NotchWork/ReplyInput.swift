@@ -98,6 +98,7 @@ final class ReplyNSTextView: NSTextView {
     var onAttach: ([ReplyAttachment]) -> Void = { _ in }
     /// 按 Esc：有就交给它（悬浮引用框用来收起）
     var onCancel: (() -> Void)? = nil
+    var onNavigate: ((Int) -> Void)? = nil
 
     override var acceptsFirstResponder: Bool { true }
     override func cancelOperation(_ sender: Any?) {
@@ -124,6 +125,10 @@ final class ReplyNSTextView: NSTextView {
 
     /// 回车发送，Shift+回车换行（输入法正在选字时不拦）
     override func keyDown(with e: NSEvent) {
+        if !hasMarkedText(), let move = onNavigate, [125, 126].contains(e.keyCode),
+           e.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty {
+            move(e.keyCode == 125 ? 1 : -1); return
+        }
         if !hasMarkedText(), e.keyCode == 36 || e.keyCode == 76 {
             let f = e.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
             if f.isEmpty { onSubmit(); return }
@@ -159,6 +164,7 @@ struct ReplyTextField: NSViewRepresentable {
     var onSubmit: () -> Void
     var onAttach: ([ReplyAttachment]) -> Void
     var onCancel: (() -> Void)? = nil
+    var onNavigate: ((Int) -> Void)? = nil
     /// 变了就重新拿光标（悬浮引用框里每加一条引用）
     var focusTick: Int = 0
 
@@ -194,6 +200,7 @@ struct ReplyTextField: NSViewRepresentable {
         tv.onSubmit = onSubmit
         tv.onAttach = onAttach
         tv.onCancel = onCancel
+        tv.onNavigate = onNavigate
         context.coordinator.focusTick = focusTick
         tv.registerForDraggedTypes([.fileURL, .tiff, .png] + tv.registeredDraggedTypes)
         sv.documentView = tv
@@ -207,6 +214,7 @@ struct ReplyTextField: NSViewRepresentable {
         tv.onSubmit = onSubmit
         tv.onAttach = onAttach
         tv.onCancel = onCancel
+        tv.onNavigate = onNavigate
         if context.coordinator.focusTick != focusTick {
             context.coordinator.focusTick = focusTick
             DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }

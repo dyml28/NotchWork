@@ -90,17 +90,14 @@ struct PopupTabBar: View {
     @ObservedObject var model: NotchModel
     @ObservedObject var store: Store
     @ObservedObject private var todo = AITodoStore.shared
-    @ObservedObject private var act = ActionStore.shared
     @ObservedObject private var workItems = WorkItemStore.shared
     var body: some View {
         HStack(spacing: 2) {
             TabButton(title: "助手", icon: "sparkles", badge: 0, on: model.tab == 6) { model.tab = 6 }
-            TabButton(title: "AI 待办", icon: "bell", badge: todo.badge, on: model.tab == 2) { model.tab = 2 }
+            TabButton(title: "AI 待办", icon: "bell", badge: todo.pendingCount + store.followUps(blocked: true).count, on: model.tab == 2) { model.tab = 2 }
             TabButton(title: "工作项" + (workItems.visible.isEmpty ? "" : " \(workItems.visible.count)"), icon: "checklist", on: model.tab == 7) { model.tab = 7 }
             TabButton(title: "备忘 \(store.notes.count)", icon: "note.text", on: model.tab == 1) { model.tab = 1 }
-            TabButton(title: "对话 \(store.remindCount)", icon: "bubble.left.and.bubble.right", on: model.tab == 0) { model.tab = 0 }
             if NotchModel.runningTabVisible { RunningTabButton(model: model) }
-            TabButton(title: "动作", icon: "play.rectangle", badge: act.runningCount, on: model.tab == 4) { model.tab = 4 }
         }
         .padding(3)
         .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 13))
@@ -120,13 +117,11 @@ struct PopupTabContent: View {
     var store: Store
     var body: some View {
         switch model.tab {
-        case 6: AssistantTab(model: model)
-        case 7: WorkItemsTab(store: WorkItemStore.shared)
-        case 4: ActionsTab(model: model, store: ActionStore.shared)
+        case 7: WorkSources(model: model, store: store)
         case 3: RunningTab(model: model, run: RunningStore.shared)
         case 2: AITodoTab(model: model, todo: AITodoStore.shared)
         case 1: NoteList(model: model, store: store)
-        default: ConvTab(model: model, store: store)
+        default: AssistantTab(model: model)
         }
     }
 }
