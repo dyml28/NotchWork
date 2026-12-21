@@ -166,11 +166,12 @@ enum Hub {
             case "conv": r = try await conv(cmd, a)
             case "run": r = try await running(cmd, a)
             case "action": r = try await action(cmd, a)
+            case "code": r = try await CodeReports.shared.command(cmd, a)
             case "issue": r = try await issue(cmd, a)
             case "bot": r = try await bot(cmd, a)
             case "memory": r = try memory(cmd, a)
             case "ping": r = ["pong": true, "home": Paths.home]
-            default: throw HubError(message: "没有「\(group)」这组命令，可用：todo note conv run action issue bot memory")
+            default: throw HubError(message: "没有「\(group)」这组命令，可用：todo note conv run action issue code bot memory")
             }
             return ["ok": true, "result": r]
         } catch let e as HubError {

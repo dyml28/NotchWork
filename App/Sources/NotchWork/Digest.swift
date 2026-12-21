@@ -2,7 +2,7 @@ import AppKit
 import CryptoKit
 import Foundation
 
-// 挂了多久、每晚 23:00 整合小结。
+// 挂了多久、每日整合小结。
 // 整合的原则：先不用 AI 判断有没有变化；有变化才把「增量」交给只读的默认 AI（设置里选，默认本机第一个装了的），让它输出 JSON；
 
 // MARK: - 挂了多久
@@ -54,7 +54,7 @@ struct DigestCollapse: Codable, Hashable {
     /// done = A 已在 B 里完成；continued = A 已被 B 接着推进（旧小结里没有这个字段，按 done 显示）
     var how: String? = nil
 }
-/// 每晚整合里合并的记忆：几条合成一条（撤销靠记忆自己的改动记录）
+/// 每日整合里合并的记忆：几条合成一条（撤销靠记忆自己的改动记录）
 struct DigestMemMerge: Codable, Hashable {
     var log: String
     var group: String
@@ -127,7 +127,6 @@ final class DigestEngine: ObservableObject {
     static var dir: String { (Paths.home as NSString).appendingPathComponent("digest") }
     private var stateFile: String { (Self.dir as NSString).appendingPathComponent("state.json") }
     private var logFile: String { (Self.dir as NSString).appendingPathComponent("log.txt") }
-    private var timer: Timer?
 
     init() { loadState() }
 
@@ -163,19 +162,6 @@ final class DigestEngine: ObservableObject {
         if verbose { print("[digest] " + s); fflush(stdout) }
     }
 
-    // MARK: 定时：每天 23:00 一次，错过了醒来 / 启动时补一次
-    static let hour = 23
-    static func slot(_ now: Date) -> String {
-        let cal = Calendar.current
-        let today23 = cal.date(bySettingHour: hour, minute: 0, second: 0, of: now) ?? now
-        return dayFmt.string(from: now >= today23 ? now : (cal.date(byAdding: .day, value: -1, to: now) ?? now))
-    }
-    static func nextRun(_ now: Date) -> Date {
-        let cal = Calendar.current
-        let t = cal.date(bySettingHour: hour, minute: 0, second: 0, of: now) ?? now
-        return t > now ? t : (cal.date(byAdding: .day, value: 1, to: t) ?? t.addingTimeInterval(86400))
-    }
-
     /// 记忆整合隔多久做一次（按「距上次满 7 天」算，哪天没开机也不会漏）
     static let memEvery: TimeInterval = 7 * 86400
     /// 第一次（升级后）：从现在起算 7 天，不当晚就把全部记忆交给 AI
@@ -191,33 +177,9 @@ final class DigestEngine: ObservableObject {
     /// 测试用
     func setMemClock(_ d: Date?, clearSig: Bool = false) { state.memAt = d?.timeIntervalSince1970; if clearSig { state.memSig = nil }; saveState() }
 
-    func startScheduler() {
+    func prepareDaily() {
         loadState()
         ensureMemClock(Date())
-        // 第一次装好：不补跑，从当晚 23:00 开始
-        if state.lastSlot == nil { state.lastSlot = Self.slot(Date()); saveState() }
-        check()
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.check() }
-        }
-    }
-    /// 到点或醒来时看一眼：这个「晚上 23:00 的格子」还没跑过就跑
-    func check(now: Date = Date()) {
-        let s = Self.slot(now)
-        if state.lastSlot != s {
-            state.lastSlot = s; saveState()
-            Task { _ = await self.run(manual: false) }
-        }
-        arm(now)
-    }
-    private func arm(_ now: Date) {
-        timer?.invalidate()
-        let t = Timer(fire: Self.nextRun(now), interval: 0, repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.check() }
-        }
-        t.tolerance = 30
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
     }
 
     // MARK: 一次整合
@@ -366,7 +328,7 @@ final class DigestEngine: ObservableObject {
             "\(a(c)) | 工作:\(short(c.work, 20)) | 需求:\(short(c.item, 60)) | 标题:\(short(c.title, 60)) | 阶段:\(c.stageValue?.label ?? "无") | \(c.isOpen ? "进行中" : "已结束") | 创建:\(ts(c.createdAt)) | 最近更新:\(ts(c.updatedAt)) | 下一步:\(short(c.next, 50))"
         }
         var p = """
-        你是桌宠「\(appName)」的「每晚整合」助手。只读，不要调用任何工具，也不要改任何文件；只根据下面给的内容回答。
+        你是桌宠「\(appName)」的「每日整合」助手。只读，不要调用任何工具，也不要改任何文件；只根据下面给的内容回答。
         现在是 \(clockFmt.string(from: now))。任务：把同一个需求的多个对话归成一条需求线，并找出被后面对话取代的旧对话。
 
         【上次的结论：已整合好的需求线】（没有就是第一次整理）
@@ -472,7 +434,7 @@ final class DigestEngine: ObservableObject {
 
     // MARK: 小结开头的数字：由应用按实际执行结果写
     static func statsLine(_ r: DigestRecord) -> String {
-        "今晚实际：收起 \(r.collapsed.count) 个重复对话。"
+        "本次实际：收起 \(r.collapsed.count) 个重复对话。"
     }
     /// 去掉 AI 正文里说「收起/合并/移除了几个几条」的句子（AI 在应用把关之前写的，数字不可信）
     static func stripCounts(_ s: String) -> String {
@@ -500,8 +462,8 @@ final class DigestEngine: ObservableObject {
             guard !olds.isEmpty, !text.isEmpty else { log("忽略一条记忆合并建议（对不上代号或没有内容）：\(m.replaces ?? [])", now: now); continue }
             if olds.count == 1 && olds[0].text == text && (olds[0].scene ?? "") == (m.scene ?? "") { continue }
             let group = (m.group ?? "").isEmpty ? olds[0].group : m.group!
-            let note = olds.count == 1 ? "每晚整合：精简了一条记忆" : "每晚整合：\(olds.count) 条合成一条"
-            guard let lg = store.mergeMemories(olds.map(\.id), group: group, text: text, scene: m.scene, from: "每晚整合", note: note) else { continue }
+            let note = olds.count == 1 ? "每日整合：精简了一条记忆" : "每日整合：\(olds.count) 条合成一条"
+            guard let lg = store.mergeMemories(olds.map(\.id), group: group, text: text, scene: m.scene, from: "每日整合", note: note) else { continue }
             used.formUnion(ids)
             out.append(DigestMemMerge(log: lg, group: store.memories.first { $0.id == store.memLogEntry(lg)?.after.first }?.group ?? group,
                                       text: text, olds: olds.map(\.text), reason: m.reason ?? ""))

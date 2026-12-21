@@ -34,7 +34,7 @@ struct DigestEntry: View {
             Button(action: open) {
                 HStack(spacing: 8) {
                     Image(systemName: "moon.stars").font(.system(size: FS.iconSmall))
-                    Text("今晚小结").font(.system(size: FS.small, weight: .semibold))
+                    Text("事项小结").font(.system(size: FS.small, weight: .semibold))
                     Text([n.collapsed > 0 ? "收起 \(n.collapsed) 个对话" : nil, n.merged > 0 ? "合并 \(n.merged) 处记忆" : nil].compactMap { $0 }.joined(separator: " · "))
                         .font(.system(size: FS.small)).foregroundStyle(Color(white: 0.6))
                     Spacer()
@@ -80,7 +80,7 @@ struct DigestDetailView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     Image(systemName: "moon.stars")
-                    Text("今晚小结").font(.system(size: FS.title, weight: .semibold))
+                    Text("事项小结").font(.system(size: FS.title, weight: .semibold))
                     if let r = engine.latest { Text(r.ranAt).font(.system(size: FS.small)).foregroundStyle(Color(white: 0.5)) }
                     Spacer()
                     btn("关闭") { close() }.help("关闭（Esc）")
@@ -128,7 +128,7 @@ struct DigestDetailView: View {
                 }
             }
         } else {
-            para("还没有整理过。每晚 23:00 自动整理一次，也可以在设置里点「现在整理一次」。", Color(white: 0.6))
+            para("还没有整理过。可在「设置 → 定时任务」设置每日开始时间，或立即执行。", Color(white: 0.6))
         }
         let waiting = store.remindList().sorted { $0.why < $1.why }.prefix(6)
         if !waiting.isEmpty {

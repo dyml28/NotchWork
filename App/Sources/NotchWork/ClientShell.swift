@@ -44,11 +44,12 @@ extension View {
 
 /// 每个具体页面（命令行 NOTCH_PAGE 也按这个名字打开）
 enum Page: String, CaseIterable, Identifiable {
-    case today = "今天", items = "需求事项", workItems = "工作项", work = "工作", all = "全部对话", done = "已结束", notes = "备忘", library = "动作", actions = "动作追问", memory = "记忆", bots = "助手", settings = "设置"
+    case today = "今天", items = "需求事项", code = "代码日报", workItems = "工作项", work = "工作", all = "全部对话", done = "已结束", notes = "备忘", library = "动作", actions = "动作追问", memory = "记忆", bots = "助手", settings = "设置"
     var id: String { rawValue }
     var section: ClientSection {
         switch self {
         case .today, .work, .all, .done: .convs
+        case .code: .code
         case .items, .workItems: .items
         case .notes: .notes
         case .memory: .memory
@@ -68,10 +69,11 @@ enum Page: String, CaseIterable, Identifiable {
 
 /// 左侧的一级菜单
 enum ClientSection: String, CaseIterable, Identifiable {
-    case convs = "对话", items = "需求事项", notes = "备忘", memory = "记忆", bots = "助手", settings = "设置"
+    case convs = "对话", items = "需求事项", code = "代码日报", notes = "备忘", memory = "记忆", bots = "助手", settings = "设置"
     var id: String { rawValue }
     var icon: String {
         switch self {
+        case .code: "chevron.left.forwardslash.chevron.right"
         case .convs: "bubble.left.and.bubble.right"; case .items: "checklist"; case .notes: "note.text"
         case .memory: "brain"; case .bots: "sparkles"; case .settings: "gearshape"
         }
@@ -79,6 +81,7 @@ enum ClientSection: String, CaseIterable, Identifiable {
     var pages: [Page] {
         switch self {
         case .convs: [.today, .work, .all, .done]
+        case .code: [.code]
         case .items: [.items, .workItems]
         case .notes: [.notes]
         case .memory: [.memory]
@@ -175,7 +178,7 @@ struct ClientSidebar: View {
         case .notes: store.notes.count
         case .memory: store.memories.count
         case .bots: act.openChats.isEmpty ? nil : act.openChats.count
-        case .settings: nil
+        case .settings, .code: nil
         }
     }
     /// 有在等我的对话：数字标红
@@ -268,6 +271,7 @@ struct ClientPageBody: View {
         case .notes: NotesView()
         case .library: ActionLibrary()
         case .actions: ActionChatPage(nav: nav)
+        case .code: CodeReportView()
         case .items: ItemsView()
         case .workItems: WorkItemsClientView()
         case .memory: MemoryView()

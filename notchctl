@@ -21,6 +21,7 @@
          run --id 动作 [--param 名字=值 ...] [--wait 秒]
          create --ask 一句话 | create --script 命令 [--name 名称] | create --prompt 提示词 [--name 名称]
          delete --id 动作
+  code   list [--date YYYY-MM-DD] [--kind dirty|ahead|open|merged] [--q 搜索] [--today] [--limit N] [--offset N] | sync | dates   代码日报
   issue  list [--verdict 结论] [--mine] [--created] [--ready] [--needs]   工作项：上次同步的结果（Linky 里我处理的 + 我提的，进度判断和信心分；--ready 能一键执行的，--needs 要补信息的）
          show --code 编号                       一条的详细记录（同步时查到的状态、流转、评论、Build 任务，五项得分和依据）
          sync [--wait 秒]                       重新同步（只读 Linky，和点「同步」一样）

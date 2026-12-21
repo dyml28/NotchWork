@@ -504,12 +504,12 @@ struct SettingsView: View {
                 Text("工作项 bot 给每条没做完的工作项打信心分（AI 能不能直接做完并验证通过，满分 100）。达到这个分数的，在小龙面板「工作项」里点开就能一键执行；没达到的显示要补哪些信息。")
                     .font(UI.caption).foregroundStyle(.secondary)
             }
+            Section("定时任务") {
+                DailyTaskSettings()
+            }
             YzjSection()
             DefaultAISection()
             ExternalToolsSection()
-            Section("每晚整合（23:00，用默认 AI 只读整理）") {
-                DigestSettingsRow()
-            }
             Section("数据") {
                 HStack {
                     Text("对话、备忘、记忆都存在本机")
@@ -532,35 +532,6 @@ struct ReplyLink: View {
             .popover(isPresented: $show, arrowEdge: .bottom) {
                 ReplyPopover(c: c).onAppear { ReplyStore.shared.composing.insert(c.id) }
             }
-    }
-}
-
-/// 设置页：每晚整合的说明和「现在整理一次」
-struct DigestSettingsRow: View {
-    @ObservedObject private var zoom = ClientZoom.shared
-    @ObservedObject var engine = DigestEngine.shared
-    @State private var msg = ""
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: cz(2)) {
-                Text("每晚 23:00 把同一需求的对话合成一条；没有变化就跳过，不调 AI")
-                Text("记忆每 7 天整合一次（相近的合并）" + (engine.memNext.map { "，下次约 " + dayFmt.string(from: $0) } ?? "")).font(UI.caption).foregroundStyle(.secondary)
-                Text(msg.isEmpty ? (engine.note.isEmpty ? "还没整理过" : engine.note) : msg).font(UI.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if engine.running { ProgressView().controlSize(UI.smallControl) }
-            Button("现在整理一次") {
-                msg = "整理中…"
-                Task {
-                    let r = await engine.run(manual: true)
-                    switch r {
-                    case .skipped(let s): msg = s
-                    case .failed(let s): msg = "没整理成：" + s + "（什么都没改）"
-                    case .done(let rec): msg = "整理好了：收起 \(rec.collapsed.count) 个对话。在小龙面板「工作项 → 对话跟进」里看「今晚小结」"
-                    }
-                }
-            }.disabled(engine.running)
-        }
     }
 }
 

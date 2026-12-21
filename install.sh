@@ -38,7 +38,7 @@ PLIST
 # 用固定的本机证书签名（见 sign.sh）：重装后系统还认得它，不再重复问「访问文稿」
 "$ROOT/sign.sh" "$APP"
 
-cp "$ROOT/worktrack.py" "$ROOT/actions_digest.py" "$ROOT/workitems.py" "$ROOT/rules/rule-template.md" "$ROOT/notchctl" "$BIN/"
+cp "$ROOT/worktrack.py" "$ROOT/actions_digest.py" "$ROOT/code_report.py" "$ROOT/workitems.py" "$ROOT/rules/rule-template.md" "$ROOT/notchctl" "$BIN/"
 chmod +x "$BIN/worktrack.py" "$BIN/workitems.py" "$BIN/notchctl"
 
 # 「助手」页签：总管和各内置 bot 的说明文件（每个 bot 一个）

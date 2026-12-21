@@ -12,7 +12,7 @@ enum DigestTest {
             print("[digest-test] 拒绝运行：数据目录必须在 nw131-test 临时目录里"); done(); return
         }
         Task { @MainActor in
-            if mode == "real" { await real() } else if mode == "check" { await DigestCheck.run() } else { await fake() }
+            if mode == "schedule" { await schedule() } else if mode == "real" { await real() } else if mode == "check" { await DigestCheck.run() } else { await fake() }
             done()
         }
     }
@@ -46,6 +46,44 @@ enum DigestTest {
         return .success(json)
     }
 
+    static func schedule() async {
+        let file = URL(fileURLWithPath: Paths.home).appendingPathComponent("daily-tasks.json")
+        let tasks = DailyTasks.shared
+        let morning = clockFmt.date(from: "2026-12-21 09:00")!
+        let due = clockFmt.date(from: "2026-12-21 14:35")!
+        tasks.setTime(14 * 60 + 35, now: morning)
+        check(tasks.next == due && DailyTasks(file: file).timeLabel == "14:35", "修改时间并持久化到分钟")
+        var events: [String] = []
+        func run(_ date: Date, manual: Bool = false) async {
+            await tasks.execute(manual: manual, now: date, code: {
+                events.append("code")
+                await tasks.execute(manual: false, now: date, code: { events.append("duplicate"); return "" }, digest: { "" })
+                await Task.yield()
+                events.append("failed")
+                return "代码日报失败"
+            }, digest: { events.append("digest"); return "小结完成" })
+        }
+        await run(due.addingTimeInterval(-1))
+        check(events.isEmpty, "未到时间不执行")
+        await run(due)
+        await run(due.addingTimeInterval(30))
+        check(events == ["code", "failed", "digest"], "按序执行、失败继续、重复唤醒不重入")
+        check(DailyTasks(file: file).plan.lastSlot == "2026-12-21", "重启保留完成日期")
+        await run(due.addingTimeInterval(3 * 86400 + 300))
+        check(events.count == 6 && tasks.plan.lastSlot == "2026-12-24", "错过多天只补最近一轮")
+        await run(due, manual: true)
+        check(events.count == 9 && tasks.plan.lastSlot == "2026-12-24", "手动运行不消耗自动计划")
+        tasks.setTime(0, now: morning)
+        check(clockFmt.string(from: tasks.next!) == "2026-12-22 00:00", "时间调到过去，从下一个时间点开始")
+        tasks.setTime(23 * 60, now: Date())
+        if let dir = ProcessInfo.processInfo.environment["NOTCH_SNAP_OUT"] {
+            let form = Form { Section("定时任务") { DailyTaskSettings() } }.formStyle(.grouped)
+            await DigestCheck.shot(form, 730, 320, dir + "/daily.png")
+        }
+        print("[schedule] 失败 \(fails) 项")
+        fflush(stdout)
+    }
+
     static func fake() async {
         let eng = DigestEngine.shared
         eng.verbose = true
@@ -59,7 +97,7 @@ enum DigestTest {
         check(conv(A)?.status == "done" && conv(A)?.foldedBy == B, "A 对话（三天前开）被收起，记下被 B 取代")
         check(conv(B)?.status == "open", "B 对话保持进行中")
         check(rec.collapsed.count == 1 && rec.collapsed[0].reason.contains("做完"), "小结里记了收起原因：\(rec.collapsed.first?.reason ?? "")")
-        check(rec.summary.hasPrefix(DigestEngine.statsLine(rec)) && rec.summary.hasPrefix("今晚实际：收起 1 个重复对话。"), "小结开头是应用写的实际数字：\(rec.summary)")
+        check(rec.summary.hasPrefix(DigestEngine.statsLine(rec)) && rec.summary.hasPrefix("本次实际：收起 1 个重复对话。"), "小结开头是应用写的实际数字：\(rec.summary)")
         check(!rec.summary.contains("合成了一条") && rec.summary.contains("5 天的等我对话"), "AI 正文里带数字的那句去掉了，其余保留")
         let today = dayFmt.string(from: Date())
         check(eng.latest?.file == "\(today).json" && FileManager.default.fileExists(atPath: DigestEngine.dir + "/\(today).json"), "小结已存成 digest/\(today).json")
@@ -137,7 +175,7 @@ enum DigestTest {
         let f7 = rec7.collapsed.first { $0.conv == "Kiro::F" }, h7 = rec7.collapsed.first { $0.conv == "Kiro::H" }
         check(f7.map(DigestEngine.collapseText) == "「晚开还挂着的需求」已在「早开早完成的需求」里完成，已收起", "收起说明（完成）：\(f7.map(DigestEngine.collapseText) ?? "")")
         check(h7.map(DigestEngine.collapseText) == "「都开着很久没动的」已被「都开着最近刚动的」接着推进，已收起", "收起说明（接着推进）：\(h7.map(DigestEngine.collapseText) ?? "")")
-        check(rec7.summary.hasPrefix("今晚实际：收起 2 个重复对话。"), "小结数字和实际一致：\(rec7.summary)")
+        check(rec7.summary.hasPrefix("本次实际：收起 2 个重复对话。"), "小结数字和实际一致：\(rec7.summary)")
         check(!rec7.summary.contains("收起了 5 个") && rec7.summary.contains("还剩一件等你拍板"), "AI 写错的数字去掉了，其余正文保留")
         eng.undoCollapse("Kiro::H")
         check(conv("Kiro::H")?.status == "open" && conv("Kiro::H")?.foldedBy == nil, "新规则收起的也能撤销")

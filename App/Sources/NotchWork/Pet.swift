@@ -147,7 +147,6 @@ final class PetController {
             if t == 2 { DispatchQueue.main.async { AITodoStore.shared.refresh() } }
             if t == 3 { DispatchQueue.main.async { RunningStore.shared.refresh() } }
         }.store(in: &bag)
-        DigestEngine.shared.startScheduler()
         // 尾尖红珠子：未回复事项和近期阻塞对话
         AITodoStore.shared.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async { self?.refreshInfo() }
