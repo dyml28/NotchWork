@@ -9,7 +9,7 @@ import PDFKit
 //   要转交 bot 做多步、耗时的事（总管分派时没标 quick），先回「收到，处理中」（不贴原话），做完再发结果。
 //   总管 60 秒还没做完（判断成简单的却慢了，或迟迟没给出判断），也补发一句「收到，处理中」兜底。
 // - 只盯这一个对话：从最近会话里认出「两段一样的私聊」（groupId 形如 X-X），认出来后记下，不再每次刷新会话列表。
-// - 平时每次只发一个轻量请求：拿上次读到的最后一条往后读（--type new）；两次检查之间发了不止一页（10 条）就一直往后翻到没有更多。第一次打开时以当时的最后一条为起点，不处理历史消息。
+// - 优先看小灵同步的自聊消息编号，变化或小灵不可用时才用 CLI 增量查：拿上次读到的最后一条往后读（--type new）；两次检查之间发了不止一页（10 条）就一直往后翻到没有更多。第一次打开时以当时的最后一条为起点，不处理历史消息。
 // - 读到的消息先排队，同一时间只交给总管一条，按顺序做。处理完（或跳过）才推进记下的游标，桌宠重启后从游标接着读，
 //   重启期间发的、上次没做完的都会再做；已经做完的记在 done 里，不会做第二遍。
 // - 防死循环：桌宠自己发出去的每条消息记下 msgId（和发送放在同一把锁里，读不到「刚发出、还没记上」的那条），读到就跳过；
@@ -213,6 +213,13 @@ final class YzjSelfChat: ObservableObject {
     private var pending: [Entry] = []
     /// 这次运行里已经读到哪一条（只在内存里，读失败不推进）
     private var fetchCursor: String?
+    var secretaryProbe: (String) async -> YzjSecretary = { group in
+        guard YzjSelfChat.memoryEnabled == nil else { return .independent }
+        return await YzjSecretary.probe(group)
+    }
+    private var usingSecretary = false
+    private var limitedSince: Date?
+    private var lastSignal: String?
     private var loop: Task<Void, Never>?
     private(set) var notBefore = Date.distantPast
     private var gateBusy = false
@@ -321,6 +328,7 @@ final class YzjSelfChat: ObservableObject {
         } else {
             if loop != nil { YzjLog.write("停下：开关关了"); needsFresh = true }
             loop?.cancel(); loop = nil
+            usingSecretary = false; limitedSince = nil; lastSignal = nil
             dropQueued()
             problem = false
             status = switchOn ? "yzj-cli 在上面关掉了，打开它才能用" : ""
@@ -436,7 +444,10 @@ final class YzjSelfChat: ObservableObject {
         if let l = lastTick, now.timeIntervalSince(l) > Self.interval * 2.5 { YzjLog.write("检查间隔偏长：距上次 \(Int(now.timeIntervalSince(l)))s") }
         lastTick = now
         // 发消息正在用锁时等它发完（最多几秒），不跳过这一轮
-        await gated { await poll() }
+        await gated {
+            guard active, !halted, !Task.isCancelled, Date() >= notBefore else { return }
+            await poll()
+        }
     }
 
     private func fail(_ f: YzjFail) {
@@ -478,7 +489,9 @@ final class YzjSelfChat: ObservableObject {
     }
 
     private func listening() {
-        status = working ? "在处理你发来的一条" + (queued > 0 ? "，后面还有 \(queued) 条排队" : "") : "开着：每 \(Int(Self.interval)) 秒看一次你在云之家发给自己的消息"
+        status = working ? "在处理你发来的一条" + (queued > 0 ? "，后面还有 \(queued) 条排队" : "") : (usingSecretary
+            ? "开着：通过小灵检查新消息，有变化时用云之家命令行读取"
+            : "开着：独立监听，每 \(Int(Self.interval)) 秒看一次你在云之家发给自己的消息")
     }
 
     private func poll() async {
@@ -489,7 +502,7 @@ final class YzjSelfChat: ObservableObject {
                 switch await call(["im", "group", "recent", "--limit", "20", "--page", "\(page)"]) {
                 case .failure(let f): fail(f); return
                 case .success(let j):
-                    guard active else { return }
+                    guard active, !Task.isCancelled else { return }
                     if let g = Self.list(j).first(where: Self.isSelfChat) { found = g["groupId"] as? String }
                     let more = ((j["data"] as? [String: Any])?["more"] as? Bool) == true
                     if found != nil || !more { break pages }
@@ -510,7 +523,7 @@ final class YzjSelfChat: ObservableObject {
             switch await call(["im", "message", "list", "--group-id", gid, "--type", "newest", "--limit", "10"]) {
             case .failure(let f): fail(f); return
             case .success(let j):
-                guard active else { return }
+                guard active, !Task.isCancelled else { return }
                 guard let last = Self.sorted(Self.list(j)).last?["msgId"] as? String else { problem = false; listening(); return }
                 state.cursor = last; save()
                 fetchCursor = last
@@ -519,17 +532,40 @@ final class YzjSelfChat: ObservableObject {
                 return
             }
         }
+        // 首次打开仍用 CLI 定位边界，避免小灵的快照滞后导致补收关停期间的消息。
+        let signal = await secretaryProbe(gid)
+        guard active, !halted, !Task.isCancelled else { return }
+        if signal == .limited {
+            if limitedSince == nil { limitedSince = Date() }
+            if let since = limitedSince, Date().timeIntervalSince(since) < 90 {
+                status = "小灵遇到云之家限流，暂缓读取，等待同步恢复"
+                return
+            }
+        } else { limitedSince = nil }
+        let snapshot: String?
+        if case .latest(let id) = signal { snapshot = id } else { snapshot = nil }
+        if usingSecretary != (snapshot != nil) {
+            usingSecretary = snapshot != nil
+            YzjLog.write(usingSecretary ? "切换到小灵检查新消息" : "恢复独立监听")
+        }
+        if let id = snapshot, id == (fetchCursor ?? state.cursor) || id == lastSignal {
+            lastOK = Date(); problem = false; listening()
+            return
+        }
+        lastSignal = nil
         // 3. 从上次读到的往后读：一页 10 条，两次检查之间发了不止一页就一直往后翻，直到没有更多
+        var observedSnapshot = false
         var failed: YzjFail?
         pages: for _ in 0..<Self.maxPages {
             let from = fetchCursor ?? state.cursor!
             switch await call(["im", "message", "list", "--group-id", gid, "--type", "new", "--msg-id", from, "--limit", "10"]) {
             case .failure(let f): failed = f; break pages
             case .success(let j):
-                guard active else { return }
+                guard active, !Task.isCancelled else { return }
                 var moved = false
                 for m in Self.sorted(Self.list(j)) {
                     guard let id = m["msgId"] as? String, !id.isEmpty, id != from else { continue }
+                    if id == snapshot { observedSnapshot = true }
                     fetchCursor = id; moved = true
                     if pending.contains(where: { $0.id == id }) { continue }
                     if state.done.contains(id) { pending.append(Entry(id: id, text: nil, finished: true)); continue }
@@ -543,6 +579,8 @@ final class YzjSelfChat: ObservableObject {
                     YzjLog.write("新消息 \(id) 发送于 \(st)\(lag) \(what)")
                 }
                 let more = ((j["data"] as? [String: Any])?["more"] as? Bool) == true
+                // 同步快照可能落后于本轮 CLI 结果。只在读到快照对应的消息并翻完页后记住它。
+                if !more { lastSignal = observedSnapshot ? snapshot : nil }
                 if !more || !moved { break pages }
             }
         }

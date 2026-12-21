@@ -228,14 +228,51 @@ enum YzjSelfTest {
         await y.tick()
         check("没新消息时只发一个请求，不再刷会话列表", calls.count == n0 + 1 && calls.last == "im message list", calls.suffix(2).joined(separator: " | "))
 
+        print("[yzj] 小灵与独立监听共用开关")
+        var probes = 0
+        var signal = YzjSecretary.latest("m2")
+        y.secretaryProbe = { group in
+            probes += 1
+            check("只检查自己的会话", group == "me-me")
+            return signal
+        }
+        let beforeProbe = calls.count
+        await y.tick(); await y.tick()
+        check("小灵快照未变，不查 CLI", probes == 2 && calls.count == beforeProbe && y.status.contains("小灵"))
+        signal = .limited
+        await y.tick()
+        check("小灵限流时不追加 CLI 请求", calls.count == beforeProbe && y.status.contains("限流"))
+        signal = .independent
+        await y.tick()
+        check("小灵退出，立即恢复原有查询", calls.count == beforeProbe + 1 && y.status.contains("独立"))
+        let stamp = Date()
+        let ok = YzjSecretary.Status(provider: "cli", ready: true, issue: "", last_poll: stamp.timeIntervalSince1970)
+        check("正常同步时返回编号", ok.signal(now: stamp, latest: "m2") == .latest("m2"))
+        check("同步过期恢复独立查询", ok.signal(now: stamp.addingTimeInterval(91), latest: "m2") == .independent)
+        let limited = YzjSecretary.Status(provider: "cli", ready: false, issue: "10000429", last_poll: 0)
+        check("识别小灵的限流状态", limited.signal(now: stamp, latest: "m2") == .limited)
+        YzjSelfChat.memoryEnabled = false
+        await y.tick()
+        YzjSelfChat.memoryEnabled = true
+        ToolSwitch.memory = ["yzj-cli": false]
+        await y.tick()
+        ToolSwitch.memory = [:]
+        check("任一开关关闭，既不探测小灵也不调用 CLI", probes == 4 && calls.count == beforeProbe + 1)
+        signal = .latest("m2")
+        await y.tick()
+        check("小灵重新启动后停止空查", calls.count == beforeProbe + 1)
         print("[yzj] 读到新消息")
         say("帮我记一条备忘：买牛奶")
         say("[文件]", type: "file")
         say("系统提示", type: "other")
         say("【桌宠】以前版本发回的旧消息")
+        let lastIdBeforeReply = Self.lastId
+        signal = .latest(lastIdBeforeReply)
         await y.tick()
         await idle(y)
         check("文字消息交给总管，文件、系统提示、以前带【桌宠】开头的旧消息跳过", got == ["帮我记一条备忘：买牛奶"], got.joined(separator: " | "))
+        check("小灵编号变化后拉齐连续消息", y.state.cursor == lastIdBeforeReply)
+        y.secretaryProbe = { _ in .independent }
         let s1 = sent.map { ($0["content"] as? String) ?? "" }
         check("简单的只发一条，直接给结果，不先回「收到」", s1 == ["做好了：帮我记一条备忘：买牛奶"], s1.joined(separator: " | "))
         check("发回的消息不带任何固定开头，也没有「桌宠」字样", s1.allSatisfy { !$0.hasPrefix("【") && !$0.contains("桌宠") }, s1.joined(separator: " | "))
