@@ -1,4 +1,5 @@
 import AppKit
+import SQLite3
 import SwiftUI
 
 /// 测试用：NOTCH_RUNTIME_TEST=unit|install|real|acp|snap（必须配合 NOTCH_HOME 指到临时目录）
@@ -27,7 +28,9 @@ enum RuntimeTest {
         ActionStore.shared.quiet = true
         Task {
             switch mode {
-            case "unit": unit(home); await switches(home)
+            case "unit": usage(home); unit(home); await switches(home)
+            case "usage":
+                await shotPopup(home, "usage.png", showUsage: true)
             case "install": await install(home)
             case "real": await real(home)
             case "acp": await acp(home)
@@ -56,6 +59,31 @@ enum RuntimeTest {
     }
 
     // MARK: unit
+
+    static func usage(_ home: String) {
+        let k = RuntimeUsage.kiro("Estimated Usage | resets on 2027-01-01 | KIRO POWER\nCredits (125.3 of 100 covered in plan), 125.3%")
+        check("Kiro 超额保留真实百分比和重置日", k?.over == true && k?.summary == "已用 125.3%" && k?.detail.contains("2027-01-01") == true)
+        check("Kiro 圆环使用真实比例", RuntimeUsage.kiro("Credits (25 of 100)")?.ratio == 0.25 && k?.ratio ?? 0 > 1)
+        check("Kiro 未知格式或无额度时不显示假数据", RuntimeUsage.kiro("login required") == nil && RuntimeUsage.kiro("Credits (1 of 0)") == nil)
+        let path = home + "/usage-\(UUID().uuidString).db"
+        check("灵基缺库不新建", RuntimeUsage.lingee(path: path) == nil && !FileManager.default.fileExists(atPath: path))
+        var db: OpaquePointer?
+        defer { sqlite3_close(db); try? FileManager.default.removeItem(atPath: path) }
+        let now = Date()
+        let ms = Int64(now.timeIntervalSince1970 * 1000)
+        let sql = """
+        CREATE TABLE local_message(role TEXT, time_created INTEGER, meta BLOB);
+        INSERT INTO local_message VALUES
+            ('assistant', \(ms), '{"message":{"usage":{"billing_tokens":1234}}}'),
+            ('assistant', \(ms), '{"message":{"usage":{"billing_tokens":100}}}'),
+            ('assistant', 0, '{"message":{"usage":{"billing_tokens":10}}}'),
+            ('user', \(ms), '{"message":{"usage":{"billing_tokens":50}}}'),
+            ('assistant', \(ms), 'bad data');
+        """
+        check("灵基仅统计本月有效助手记录", sqlite3_open(path, &db) == SQLITE_OK &&
+              sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK &&
+              RuntimeUsage.lingee(path: path, now: now)?.summary == "本月 1334 Token")
+    }
 
     static func unit(_ home: String) {
         let fm = FileManager.default
@@ -428,16 +456,17 @@ enum RuntimeTest {
 
     // MARK: popup
 
-    static func shotPopup(_ dir: String?, _ name: String) async {
+    static func shotPopup(_ dir: String?, _ name: String, showUsage: Bool = false) async {
+
         guard let dir else { return }
-        let m = NotchModel(); m.tab = 6
+        let m = NotchModel(); m.tab = 6; m.panelOpen = showUsage
         let w: CGFloat = 440, h: CGFloat = 420
         let win = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: w, height: h), styleMask: [.borderless], backing: .buffered, defer: false)
         win.appearance = NSAppearance(named: .darkAqua)
         let host = NSHostingView(rootView: NotchExpanded(model: m, store: Store.shared).frame(width: w, height: h)
             .background(Color(red: 0.07, green: 0.06, blue: 0.10)).environment(\.colorScheme, .dark))
         win.contentView = host; win.alphaValue = 0; win.orderFront(nil)
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        try? await Task.sleep(nanoseconds: showUsage ? 6_000_000_000 : 1_000_000_000)
         host.layoutSubtreeIfNeeded()
         if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
             host.cacheDisplay(in: host.bounds, to: rep)
