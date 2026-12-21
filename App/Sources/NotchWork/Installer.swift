@@ -61,6 +61,7 @@ struct ToolStatus: Hashable, Sendable {
     var path: String? = nil
     var version: String? = nil
     var note: String = ""      // 「用的是灵基客户端自带的」这类说明
+    var managedByChatGPT = false
     var installed: Bool { path != nil }
 }
 
@@ -75,7 +76,12 @@ enum Installer {
             guard let r = rt.resolveRaw() else { return ToolStatus() }
             if rt == .zcode { return ToolStatus(path: r.shown, version: ZCodeRuntime.version) }
             var s = ToolStatus(path: r.shown, version: ToolFinder.version(r.exe))
-            if r.fallback { s.note = "没找到 lingee-cli，用的是灵基客户端自带的命令行" }
+            if r.fallback && rt == .codex {
+                s.managedByChatGPT = true
+                s.note = "使用 ChatGPT 内置命令行，随 ChatGPT 更新"
+            } else if r.fallback && rt == .lingee {
+                s.note = "没找到 lingee-cli，用的是灵基客户端自带的命令行"
+            }
             return s
         }
         guard let p = ToolFinder.find(t.cli) else { return ToolStatus() }

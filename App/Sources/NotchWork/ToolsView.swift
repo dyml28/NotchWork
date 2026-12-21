@@ -277,7 +277,7 @@ struct ToolRow: View {
             if running {
                 Button("停止") { store.stop(tool.id) }
             } else if st.installed {
-                Button("更新") { store.install(tool) }
+                if !st.managedByChatGPT { Button("更新") { store.install(tool) } }
             } else {
                 Button("一键安装") { store.install(tool) }.buttonStyle(.borderedProminent)
             }
