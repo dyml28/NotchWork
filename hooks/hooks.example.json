@@ -1,0 +1,7 @@
+{"hooks": {
+  "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "/usr/bin/python3 \"$HOME/.local/share/NotchWork/codex_running.py\"", "timeout": 2}]}],
+  "Stop": [{"hooks": [{"type": "command", "command": "/usr/bin/python3 \"$HOME/.local/share/NotchWork/codex_running.py\"", "timeout": 2}]}],
+  "Interrupt": [{"hooks": [{"type": "command", "command": "/usr/bin/python3 \"$HOME/.local/share/NotchWork/codex_running.py\"", "timeout": 2}]}],
+  "SessionEnd": [{"hooks": [{"type": "command", "command": "/usr/bin/python3 \"$HOME/.local/share/NotchWork/codex_running.py\"", "timeout": 2}]}],
+  "PreModelRequest": [{"hooks": [{"type": "command", "command": "/usr/bin/python3 \"$HOME/.local/share/NotchWork/codex_running.py\"", "timeout": 2}]}]
+}}

@@ -160,9 +160,11 @@ final class PetController {
             DispatchQueue.main.async { self?.dragon.setBadge(AITodoStore.shared.badge) }
         }.store(in: &bag)
         AITodoStore.shared.start()
-        RunningStore.shared.objectWillChange.sink { [weak self] _ in
-            DispatchQueue.main.async { self?.dragon.setRunning(RunningStore.shared.count) }
-        }.store(in: &bag)
+        RunningStore.shared.$items.map(\.count)
+            .combineLatest(CodexRunning.counts(), +)
+            .removeDuplicates()
+            .sink { [weak self] in self?.dragon.setRunning($0) }
+            .store(in: &bag)
         RunningStore.shared.start()
         model.$preview.combineLatest(model.$detail).map { $0 != nil || $1 != nil }.removeDuplicates().dropFirst().sink { [weak self] on in
             DispatchQueue.main.async { self?.previewChanged(on) }

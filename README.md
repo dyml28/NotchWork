@@ -16,6 +16,26 @@ macOS 桌面悬浮桌宠 AI 助手：桌面上一只可以拖动的小龙，点�
 
 「进行中」页签（本机此刻在跑的 AI 会话）目前隐藏了入口，进行中的会话数只看小龙尾尖的绿色圆点（没有就不显示）；代码和读取都保留，`notchctl run` 照常可用，`NotchModel.runningTabVisible` 改回 `true` 即可恢复页签。
 
+### 可选：让本机 Codex 计入尾尖绿点
+
+仅适用于能运行[本地命令 hooks](https://developers.openai.com/codex/hooks/) 的会话。云端编排的聊天即使在 Mac 上执行工具，也可能不会触发这些事件。默认不注册 hook，不需要另装 Codex CLI。
+
+1. 在仓库根目录运行 `./install.sh`，退出旧版桌宠，打开 `~/Applications/个人工作台.app`。也可以退出旧版后直接运行 `(cd App && swift run)` 试用。
+2. 检查 [脚本](hooks/codex_running.py)，将它复制到示例指定的固定位置。
+
+   ```sh
+   mkdir -p "$HOME/.local/share/NotchWork"
+   install -m 600 hooks/codex_running.py "$HOME/.local/share/NotchWork/codex_running.py"
+   ```
+
+3. 打开 [配置示例](hooks/hooks.example.json)。只想在一个项目试用时，选该受信任项目的 `.codex/hooks.json`。全局启用时选 `$CODEX_HOME/hooks.json`（默认 `~/.codex/hooks.json`）。只选一处。如果文件已存在，先备份，再将示例中每个事件数组里的对象**追加**到同名数组，缺少的事件才新增。保留已有处理器，勿覆盖文件或重复写同名键。
+4. 在 ChatGPT 桌面版的 Hooks 设置或会话的 Review hooks 中手动审核新增项，必要时重开本地会话。CLI 可用 `/hooks`。安装桌宠不会替你写配置或授权。
+5. 记下绿点原数，在本地会话发一条需要几秒的请求，运行时应加一，第二个会话同时运行时再加一。中断其中一个应减一，另一个正常结束后应恢复原数。约每秒刷新，极短回合可能来不及显示。
+
+`UserPromptSubmit` 按会话登记当前回合。`Stop`、`Interrupt` 只清匹配的回合。`SessionEnd` 带回合号时也要匹配，无回合号时代表整个会话关闭。可选的 `PreModelRequest` 仅给已登记的同一回合续期。连续 30 分钟没有提交或续期就不再计数，包括异常退出和超长的单次等待。
+
+脚本只在 `~/Library/Caches/NotchWork/codex-running.json` 保存会话 ID、回合 ID 和时间。过期记录在下次事件时清理。不读取聊天历史，不记录消息、命令或回复，不参与审批。停用时只移除自己追加的处理器，可删除该缓存立即清零 Codex 部分。
+
 ## AI 运行环境和外部工具
 
 只支持下面这六种（Gemini CLI、OpenCode、Qwen Code、Cursor CLI 已移除），都是选填，装哪个用哪个；每个在设置里有启用开关，开着的才用：
@@ -67,6 +87,7 @@ cd App && swift run
 ## 测试
 
 ```sh
+python3 tests/test_codex_running.py   # 模拟 hooks + Swift 绿点计数，隔离临时目录
 python3 tests/test_worktrack.py   # 登记脚本
 python3 tests/test_hub.py         # 后台入口和 notchctl（无界面，含助手、工作项、云之家自聊的无 AI 检查）
 python3 tests/test_hub.py --yzj kiro   # 假的云之家 + 真总管跑一句
