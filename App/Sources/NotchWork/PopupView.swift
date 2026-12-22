@@ -43,7 +43,9 @@ struct NotchExpanded: View {
             // 右上角只留一个「打开客户端」图标，悬停时左边浮出说明；收起靠点弹窗外面
             HStack(spacing: 0) {
                 UsageBar(open: model.panelOpen)
-                Spacer()
+                if model.panelOpen {
+                    RunningSummaryBar().padding(.horizontal, 12)
+                } else { Spacer() }
                 OpenClientButton(notes: model.tab == 1) { model.set(false); if model.tab == 1 { model.onOpenNotes() } else { model.onOpenClient() } }
             }
             .zIndex(1) // 用量悬浮提示盖在页签上方

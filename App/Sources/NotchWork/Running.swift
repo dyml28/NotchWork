@@ -20,6 +20,7 @@ struct RunItem: Identifiable, Hashable, Sendable {
     var parentName: String = ""   // 派活的父会话名，查不到为空
     var parentChat: String = ""   // 父会话的 Orca 编号，能跳过去时才有
 
+    var excerpt = ""
     var project: String { dir.isEmpty ? "" : (dir as NSString).lastPathComponent }
 }
 
@@ -35,6 +36,7 @@ final class RunningStore: ObservableObject {
     static let shared = RunningStore()
 
     @Published private(set) var items: [RunItem] = []
+    @Published private(set) var codexTitles: [String: String] = [:]
     @Published private(set) var loaded = false
     @Published private(set) var messages: [String: [RunMsg]] = [:]
     @Published private(set) var msgLoading: Set<String> = []
@@ -78,8 +80,10 @@ final class RunningStore: ObservableObject {
         refreshing = true
         Task.detached(priority: .utility) {
             let list = RunningReader.scan()
+            let titles = CodexRunning.titles()
             await MainActor.run {
                 let s = RunningStore.shared
+                if s.codexTitles != titles { s.codexTitles = titles }
                 if s.items != list { s.items = list }
                 // 没变就不重新赋值：每赋一次值，盯着它的界面都要重画一遍
                 if !s.loaded { s.loaded = true }
@@ -223,6 +227,7 @@ enum RunningReader {
                 var it = RunItem(id: "kiro:" + s, kind: .kiro, tool: tool, sessionId: s,
                                  title: title.isEmpty ? "（没有标题）" : title, dir: ws,
                                  since: last ?? created, source: msgPath)
+                it.excerpt = String((msgs.last?.text ?? "").prefix(160))
                 // Orca 派给 worker 的：标题换成中文任务名，记下派活的父会话
                 if let disp {
                     it.taskId = disp.taskId
@@ -277,13 +282,27 @@ enum RunningReader {
             guard let m = last.first, let role = m[0].text else { continue }
             let running = role == "user" || (role == "assistant" && m[1].isNull)
             if !running { continue }
-            let lastUser = db.query("SELECT time_created FROM message WHERE session_id = ?1 AND json_extract(data,'$.role') = 'user' ORDER BY time_created DESC LIMIT 1", [.text(sid)])
+            let lastUser = db.query("SELECT time_created, id FROM message WHERE session_id = ?1 AND json_extract(data,'$.role') = 'user' ORDER BY time_created DESC LIMIT 1", [.text(sid)])
             let ms = lastUser.first?[0].int ?? r[3].int ?? Int64(nowMs)
             out.append(RunItem(id: "lingee:" + path + ":" + sid, kind: .lingee, tool: label, sessionId: sid,
                                title: r[1].text ?? "", dir: r[2].text ?? "",
-                               since: Date(timeIntervalSince1970: Double(ms) / 1000), source: path))
+                               since: Date(timeIntervalSince1970: Double(ms) / 1000), source: path,
+                               excerpt: lastUser.first?[1].text.map { String(messageText(db, $0).prefix(160)) } ?? ""))
         }
         return out
+    }
+
+    private static func messageText(_ db: SQLiteRO, _ mid: String) -> String {
+        var texts: [String] = []
+        for p in db.query("SELECT data FROM part WHERE message_id = ?1 ORDER BY id", [.text(mid)]) {
+            guard let s = p[0].text, let d = s.data(using: .utf8),
+                  let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                  (j["type"] as? String) == "text",
+                  (j["synthetic"] as? Bool) != true, (j["ignored"] as? Bool) != true,
+                  let t = j["text"] as? String else { continue }
+            texts.append(t)
+        }
+        return texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func lingeeMessages(db path: String, session: String) -> [RunMsg] {
@@ -293,16 +312,7 @@ enum RunningReader {
         var out: [RunMsg] = []
         for m in ms {
             guard let mid = m[0].text else { continue }
-            var texts: [String] = []
-            for p in db.query("SELECT data FROM part WHERE message_id = ?1 ORDER BY id", [.text(mid)]) {
-                guard let s = p[0].text, let d = s.data(using: .utf8),
-                      let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-                      (j["type"] as? String) == "text",
-                      (j["synthetic"] as? Bool) != true, (j["ignored"] as? Bool) != true,
-                      let t = j["text"] as? String else { continue }
-                texts.append(t)
-            }
-            let text = texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = messageText(db, mid)
             if text.isEmpty { continue }
             out.append(RunMsg(id: mid, at: Date(timeIntervalSince1970: Double(m[1].int ?? 0) / 1000), text: String(text.prefix(maxTextLen))))
         }
