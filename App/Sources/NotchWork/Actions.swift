@@ -29,27 +29,6 @@ enum Actions {
         return nil
     }
 
-    // MARK: 规则
-    struct RuleTarget: Decodable, Identifiable { var name: String; var path: String; var installed: Bool; var parentExists: Bool; var id: String { name } }
-
-    @discardableResult
-    static func runCLI(_ args: [String]) -> String {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        p.arguments = [Paths.cli] + args
-        let out = Pipe(); p.standardOutput = out; p.standardError = out
-        do { try p.run() } catch { return "运行失败：\(error.localizedDescription)" }
-        p.waitUntilExit()
-        return String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-    }
-
-    static func ruleStatus() -> [RuleTarget] {
-        let s = runCLI(["rules-status"])
-        return (try? JSONDecoder().decode([RuleTarget].self, from: Data(s.utf8))) ?? []
-    }
-
-    static func installRule(_ name: String) -> String { runCLI(["install-rules", "--target", name]) }
-
     // MARK: 开机启动
     static var launchAtLogin: Bool { SMAppService.mainApp.status == .enabled }
     static func setLaunchAtLogin(_ on: Bool) -> String? {

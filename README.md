@@ -58,18 +58,17 @@ macOS 桌面悬浮桌宠 AI 助手：桌面上一只可以拖动的小龙，点�
 - **设置 → 默认 AI**：一键动作、新建动作的判断、找可固化流程、事项小结、主题卡片都用它，只列开着的；默认是开着的第一个（按 Kiro、灵基、Claude Code、Codex、ZCode 的顺序）。以前选过已移除的工具（默认 AI 或助手页签的切换），自动换成剩下能用的第一个。一个都没装时各处提示到设置里安装。回复 Kiro 对话固定用 Kiro。
 - **能不能用**：装了但没登录、模型不可用、账号停用的，设置里显示「已装，不可用」并写原因，可「重新检测」。检测在后台做、结果缓存 12 小时（`Health.swift`），弹窗只读结果。
 - **弹窗只显示能用的**：点小龙弹出的面板里（如「助手」页签的切换），只列本机已经装好、开着、而且能用的 AI，不放安装、更新按钮；一个都没装时提示一句，并给「打开设置 → 外部工具」的入口。在设置里装好后，弹窗里马上出现。
-- **设置 → 外部工具**（客户端窗口的设置页，完整支持列表只在这里；原来单独的「接入的工具」已并进来）：一个工具一行，显示是否已装 / 能不能用、版本、位置、启用开关；登记规则（写进各工具全局规则的对话跟进说明）作为子行并在对应工具下面，Kiro 一份，灵基正式版、Beta、DevOps 三份，各有「更新规则」或「装上规则」；没装的「一键安装」，装了的「更新」，过程和输出显示在面板里，失败时给原因和可复制的手动命令。npm 包按本机 npm 自己的配置装（下载源、全局目录都不改），没有 npm 时只提示先装 Node。
+- **设置 → 外部工具**（客户端窗口的设置页，完整支持列表只在这里；原来单独的「接入的工具」已并进来）：一个工具一行，显示是否已装 / 能不能用、版本、位置、启用开关；没装的「一键安装」，装了的「更新」，过程和输出显示在面板里，失败时给原因和可复制的手动命令。npm 包按本机 npm 自己的配置装（下载源、全局目录都不改），没有 npm 时只提示先装 Node。
 - **Orca**：设置里显示是否装了、版本、位置（`/Applications/Orca.app/Contents/Resources/bin/orca`），没装只给官网链接；没装时 AI 待办页签顶上提示「本机没装 Orca」并给下载链接，回复 Orca 对话失败时写明没装。
 - 只读的问答各家用自己的只读方式（Kiro 工具名单、Claude `--allowedTools`、Codex `read-only` 沙盒、ZCode `plan`）。
 - 找命令统一走常见安装目录 + 登录 shell 的 PATH（`Runtimes.swift` 的 `ToolFinder`）。
 
 配套命令行：
 
-- `worktrack.py`：对话登记和记忆（mem-search / mem-add / mem-update，按主题分组、写之前查重），各 AI 工具按全局规则调用，桌宠读同一个数据文件。
+- `worktrack.py`：记忆（mem-search / mem-add / mem-update，按主题分组、写之前查重），各 AI 工具按全局规则调用，桌宠读同一个数据文件。
 - `notchctl`：在命令行读写桌宠里的数据（桌宠需开着）。
 - `actions_digest.py`：从历史对话里整理素材，给「找可固化的流程」用。
 - `workitems.py`：「工作项」页签的脚本：`collect` 查询（只读 Linky，`--fake` 出演示数据）、`launch` 一键执行、`progress` 查 Build 任务进度。
-- `rules/rule-template.md`：写进各 AI 工具全局规则的「对话跟进」模板。
 
 ## 构建和运行
 
@@ -80,11 +79,11 @@ macOS 桌面悬浮桌宠 AI 助手：桌面上一只可以拖动的小龙，点�
 cd App && swift run
 
 # 编译 release 版，装到 ~/Applications/个人工作台.app，
-# 并把命令行和规则模板放到 ~/Documents/个人工作台/bin
+# 并把命令行放到 ~/Documents/个人工作台/bin
 ./install.sh
 ```
 
-运行数据（对话登记、备忘等）存在 `~/Documents/个人工作台`，不在仓库里。
+运行数据（记忆、备忘等）存在 `~/Documents/个人工作台`，不在仓库里。
 
 `install.sh` 用 `sign.sh` 签名：第一次会在 `~/Library/Application Support/NotchWork/` 生成一个本机自用的签名证书（单独的钥匙串，不动登录钥匙串），以后每次都用它。这样重装后系统还认得是同一个程序，「访问文稿」的权限点过一次就不再问。换成这种签名后的第一次启动还会问一次。启动时如果系统在问权限，小龙会先出来，旁边提示「小龙在等你点允许」，点完再加载数据。
 
@@ -92,7 +91,7 @@ cd App && swift run
 
 ```sh
 python3 tests/test_codex_running.py   # 模拟 hooks + Swift 绿点计数，隔离临时目录
-python3 tests/test_worktrack.py   # 登记脚本
+python3 tests/test_worktrack.py   # 检查旧登记命令已停用
 python3 tests/test_hub.py         # 后台入口和 notchctl（无界面，含助手、工作项、云之家自聊的无 AI 检查）
 python3 tests/test_hub.py --yzj kiro   # 假的云之家 + 真总管跑一句
 python3 tests/test_hub.py --runtime kiro   # 总管用指定模型、对话 bot 单独用灵基、备忘 bot 选了用不了的退回总管

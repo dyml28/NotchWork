@@ -11,7 +11,7 @@ import SwiftUI
 ///   acp：本机装了的、支持 ACP 的每个底层只做握手（initialize + session/new），不发问题。
 ///   popup：弹窗的助手页签只列本机装好的：先一个都没装（提示 + 打开设置的入口），再假装在设置里装好两个，看列表马上出现它们；
 ///          设了 NOTCH_RUNTIME_SNAP=目录 时把两种样子渲染成图。
-///   snap：把设置页的「默认 AI」「外部工具」渲染成图（NOTCH_RUNTIME_SNAP=目录），含安装中、失败、关掉的样子和登记规则子行。
+///   snap：把设置页的「默认 AI」「外部工具」渲染成图（NOTCH_RUNTIME_SNAP=目录），含安装中、失败、关掉的样子。
 @MainActor
 enum RuntimeTest {
     static var fails = 0
@@ -341,19 +341,6 @@ enum RuntimeTest {
         store.setEnabled(tools["orca"]!, true)
         check("Orca 再打开就能用", OrcaApp.installed)
 
-        print("[runtime] 登记规则并到工具那一行")
-        let rs = [Actions.RuleTarget(name: "Kiro", path: "~/.kiro/steering/rules.md", installed: true, parentExists: true),
-                  Actions.RuleTarget(name: "灵基 正式版", path: "a", installed: true, parentExists: true),
-                  Actions.RuleTarget(name: "灵基 Beta", path: "b", installed: false, parentExists: true),
-                  Actions.RuleTarget(name: "灵基 DevOps", path: "c", installed: true, parentExists: false),
-                  Actions.RuleTarget(name: "别的工具", path: "d", installed: false, parentExists: true)]
-        let g = ToolRules.group(rs)
-        check("Kiro 的规则在 Kiro 那一行", g["kiro-cli"]?.map(\.name) == ["Kiro"])
-        check("灵基三份规则都在灵基那一行", g["lingee-cli"]?.map(\.name) == ["灵基 正式版", "灵基 Beta", "灵基 DevOps"])
-        check("认不出的单独列", g[""]?.map(\.name) == ["别的工具"])
-        check("只有一份叫「登记规则」，多份写出是哪份", ToolRules.title(rs[0], among: g["kiro-cli"]!, tool: tools["kiro-cli"]!) == "登记规则"
-              && ToolRules.title(rs[2], among: g["lingee-cli"]!, tool: tools["lingee-cli"]!) == "登记规则 · Beta")
-
         ToolSwitch.memory = [:]
         UserDefaults.standard.removeObject(forKey: AIPrefs.key)
         AIRuntime.appsRoot = "/Applications"
@@ -517,11 +504,7 @@ enum RuntimeTest {
         s.jobs["lingee-cli"] = InstallJob(phase: .failed, command: "npm install -g @lingee-ai/lingee-cli@latest",
                                     output: "npm error code EACCES\nnpm error syscall mkdir\n",
                                     error: ToolsStore.reason(243, false, "EACCES", installedButMissing: false))
-        let rules = [Actions.RuleTarget(name: "Kiro", path: "~/.kiro/steering/rules.md", installed: true, parentExists: true),
-                     Actions.RuleTarget(name: "灵基 正式版", path: "~/.lingeebuild/config/AGENTS.md", installed: true, parentExists: true),
-                     Actions.RuleTarget(name: "灵基 Beta", path: "~/.lingeebuild-beta/config/AGENTS.md", installed: true, parentExists: true),
-                     Actions.RuleTarget(name: "灵基 DevOps", path: "~/.lingeebuild-devops/config/AGENTS.md", installed: false, parentExists: true)]
-        let view = Form { DefaultAISection(); ExternalToolsSection(rulesOverride: rules) }.formStyle(.grouped).frame(width: 760, height: 1750)
+        let view = Form { DefaultAISection(); ExternalToolsSection() }.formStyle(.grouped).frame(width: 760, height: 1750)
         let win = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: 760, height: 1750), styleMask: [.borderless], backing: .buffered, defer: false)
         win.appearance = NSAppearance(named: .aqua)
         let host = NSHostingView(rootView: view)

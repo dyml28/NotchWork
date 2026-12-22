@@ -1,5 +1,5 @@
 #!/bin/bash
-# 编译桌宠 App，装到 ~/Applications，并把命令行和规则模板放到 ~/Documents/个人工作台/bin
+# 编译桌宠 App，装到 ~/Applications，并把命令行放到 ~/Documents/个人工作台/bin
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 # .app 文件名、Bundle ID、可执行文件名保持旧的（改了会让文稿 / 通知授权和登录项失效），程序坞和访达里显示的是 Info.plist 里的新名字
@@ -38,7 +38,8 @@ PLIST
 # 用固定的本机证书签名（见 sign.sh）：重装后系统还认得它，不再重复问「访问文稿」
 "$ROOT/sign.sh" "$APP"
 
-cp "$ROOT/worktrack.py" "$ROOT/actions_digest.py" "$ROOT/code_report.py" "$ROOT/workitems.py" "$ROOT/rules/rule-template.md" "$ROOT/notchctl" "$BIN/"
+cp "$ROOT/worktrack.py" "$ROOT/actions_digest.py" "$ROOT/code_report.py" "$ROOT/workitems.py" "$ROOT/notchctl" "$BIN/"
+rm -f "$BIN/rule-template.md"
 chmod +x "$BIN/worktrack.py" "$BIN/workitems.py" "$BIN/notchctl"
 
 # 「助手」页签：总管和各内置 bot 的说明文件（每个 bot 一个）

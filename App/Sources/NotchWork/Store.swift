@@ -178,7 +178,6 @@ enum Paths {
     static let data = (home as NSString).appendingPathComponent("data.json")
     static let lock = (home as NSString).appendingPathComponent("data.json.lock")
     static let images = (home as NSString).appendingPathComponent("images")
-    static let cli = (home as NSString).appendingPathComponent("bin/worktrack.py")
 }
 
 private let isoIn: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime]; return f }()
