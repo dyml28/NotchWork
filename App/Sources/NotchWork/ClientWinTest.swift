@@ -61,7 +61,7 @@ enum ClientWinTest {
         func next() {
             if i > 0, let view = w.contentView {
                 view.layoutSubtreeIfNeeded()
-                check(hasChat(view) == (nav.page != .settings), "底部对话框显示范围 · " + nav.page.rawValue)
+                check(hasChat(view) == (nav.page != .settings && nav.page != .conversations), "底部对话框显示范围 · " + nav.page.rawValue)
             }
             if i < pages.count { nav.page = pages[i]; i += 1; DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: next); return }
             if let out = ProcessInfo.processInfo.environment["NOTCH_CLIENTWIN_SHOT"], let v = w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {

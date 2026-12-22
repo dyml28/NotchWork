@@ -74,7 +74,6 @@ struct SettingsView: View {
     @EnvironmentObject var store: Store
     @AppStorage("showPet") private var showPet = true
     @AppStorage("replyAllowWrite") private var replyWrite = false
-    @AppStorage(CrewStore.trustKey) private var crewTrust = true
     @AppStorage(WorkItemJudge.thresholdKey) private var workThreshold = 80
     @State private var boot = Actions.launchAtLogin
     @State private var msg = ""
@@ -98,15 +97,6 @@ struct SettingsView: View {
                 Text(replyWrite ? "现在：Kiro 对话的后台回复可以改文件、跑命令，请只在信得过这条对话时用。"
                                 : "现在：Kiro 对话的后台回复只能读文件和搜索。Orca 对话是发到原聊天，不受这个开关影响。")
                     .font(UI.caption).foregroundStyle(.secondary)
-            }
-            Section("Kiro Crew") {
-                Toggle("桌宠新开的 Kiro Crew 会话自动批准工具调用", isOn: $crewTrust)
-                Text(crewTrust ? "现在：桌宠里新开的会话，工具调用自动批准（Kiro Crew 会留审计记录）。"
-                               : "现在：桌宠里新开的会话，遇到工具调用要批准时，这一轮会停下，卡片上提示你去 Kiro Crew 批准。")
-                    .font(UI.caption).foregroundStyle(.secondary)
-                Text("接着已有会话说话时，沿用那个会话自己在 Kiro Crew 里的审批设置，不受这个开关影响。")
-                    .font(UI.caption).foregroundStyle(.secondary)
-                if !CrewCLI.installed { Text(CrewCLI.notInstalled).font(UI.caption).foregroundStyle(Pal.orange) }
             }
             Section("工作项") {
                 Stepper("一键执行阈值：\(workThreshold) 分", value: $workThreshold, in: 0...100, step: 5)

@@ -144,7 +144,6 @@ struct PopupDetailLayer: View {
             else if d.hasPrefix("actedit:") { ActionEditView(cardId: String(d.dropFirst(8)), model: model, store: act).id(d) }
             else if d.hasPrefix("actcand:") { CandidateEditView(candId: String(d.dropFirst(8)), model: model, store: act).id(d) }
             else if d == "digest" { DigestDetailView(model: model) }
-            else if d == "crew" { CrewPage(model: model) }
             else if d.hasPrefix("todo:") { TodoDetailView(itemId: String(d.dropFirst(5)), model: model, todo: AITodoStore.shared) }
             else { NoteDetail(id: d, model: model, store: store).id(d) }
         }

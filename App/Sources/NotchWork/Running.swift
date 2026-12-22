@@ -9,7 +9,7 @@ struct RunItem: Identifiable, Hashable, Sendable {
     enum Kind: Hashable, Sendable { case kiro, lingee }
     var id: String            // 来源 + 会话编号，全局唯一
     var kind: Kind
-    var tool: String          // Kiro / Orca / Kiro Crew / 灵基 / 灵基 Beta / 灵基 DevOps
+    var tool: String          // Kiro / Orca / 灵基 / 灵基 Beta / 灵基 DevOps
     var sessionId: String
     var title: String
     var dir: String
@@ -221,7 +221,6 @@ enum RunningReader {
                 let tool: String
                 switch l?.client {
                 case "orca": tool = "Orca"
-                case "kirocrew": tool = "Kiro Crew"
                 default: tool = "Kiro"
                 }
                 var it = RunItem(id: "kiro:" + s, kind: .kiro, tool: tool, sessionId: s,
@@ -292,7 +291,7 @@ enum RunningReader {
         return out
     }
 
-    private static func messageText(_ db: SQLiteRO, _ mid: String) -> String {
+    static func messageText(_ db: SQLiteRO, _ mid: String) -> String {
         var texts: [String] = []
         for p in db.query("SELECT data FROM part WHERE message_id = ?1 ORDER BY id", [.text(mid)]) {
             guard let s = p[0].text, let d = s.data(using: .utf8),

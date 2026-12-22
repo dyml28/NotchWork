@@ -45,62 +45,26 @@ extension View {
     }
 }
 
-// MARK: - 菜单：一级菜单 6 个，相近的页面收进同一个菜单，用页面顶上的分段切换
-
-/// 每个具体页面（命令行 NOTCH_PAGE 也按这个名字打开）
+// 每个页面对应一个独立的侧栏入口。
 enum Page: String, CaseIterable, Identifiable {
-    case workItems = "工作项", code = "代码日报", notes = "备忘", library = "动作", actions = "动作追问", memory = "记忆", bots = "助手", settings = "设置"
-    var id: String { rawValue }
-    var section: ClientSection {
-        switch self {
-        case .code: .code
-        case .workItems: .workItems
-        case .notes: .notes
-        case .memory: .memory
-        case .bots, .library, .actions: .bots
-        case .settings: .settings
-        }
-    }
-    /// 在分段里显示的名字
-    var tabName: String {
-        switch self {
-        case .bots: "助手"; case .actions: "动作追问"
-        default: rawValue
-        }
-    }
-}
-
-/// 左侧的一级菜单
-enum ClientSection: String, CaseIterable, Identifiable {
-    case workItems = "工作项", code = "代码日报", notes = "备忘", memory = "记忆", bots = "助手", settings = "设置"
+    case workItems = "工作项", code = "代码日报", conversations = "对话", library = "动作"
+    case notes = "备忘", memory = "记忆", bots = "助手", settings = "设置"
     var id: String { rawValue }
     var icon: String {
         switch self {
+        case .conversations: "bubble.left.and.bubble.right"
+        case .library: "bolt"
         case .code: "chevron.left.forwardslash.chevron.right"
         case .workItems: "checklist"; case .notes: "note.text"
         case .memory: "brain"; case .bots: "sparkles"; case .settings: "gearshape"
-        }
-    }
-    var pages: [Page] {
-        switch self {
-        case .code: [.code]
-        case .workItems: [.workItems]
-        case .notes: [.notes]
-        case .memory: [.memory]
-        case .bots: [.bots, .library, .actions]
-        case .settings: [.settings]
         }
     }
 }
 
 @MainActor
 final class ClientNav: ObservableObject {
-    @Published var page: Page = .workItems { didSet { lastPage[page.section] = page } }
-    /// 「动作追问」页里正在看的那次执行
-    @Published var actionRun: String? = nil
-    /// 每个一级菜单上次停在哪个分段，点回来时还在那里
-    private(set) var lastPage: [ClientSection: Page] = [:]
-    func open(_ s: ClientSection) { page = lastPage[s] ?? s.pages[0] }
+    @Published var page: Page = .workItems
+    @Published var conversationID: String?
 }
 
 struct ClientRoot: View {
@@ -139,7 +103,7 @@ struct ClientRoot: View {
                     .animation(UI.switchAnim, value: nav.page)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .clipped()
-                if nav.page != .settings {
+                if nav.page != .settings && nav.page != .conversations {
                     ClientChat(historyHeight: min(cz(320), height * 0.38))
                         .zIndex(1)
                 }
@@ -164,7 +128,6 @@ struct ClientSidebar: View {
     @ObservedObject private var zoom = ClientZoom.shared
     @ObservedObject var nav: ClientNav
     @ObservedObject var store: Store
-    @ObservedObject private var act = ActionStore.shared
     @ObservedObject private var issues = WorkItemStore.shared
 
     var body: some View {
@@ -177,36 +140,38 @@ struct ClientSidebar: View {
                     Text(Date.now, format: .dateTime.month().day().weekday()).font(UI.meta).foregroundStyle(.secondary)
                 }
             }.help(appName).padding(.horizontal, cz(6)).padding(.vertical, cz(16))
-            ForEach(ClientSection.allCases) { s in
-                if s == .settings { Spacer(minLength: cz(8)); Divider().padding(.vertical, cz(6)) }
-                if s == .workItems || s == .notes {
-                    Text(s == .workItems ? "工作" : "个人").font(UI.meta.weight(.medium)).foregroundStyle(.secondary)
-                        .padding(.leading, cz(12)).padding(.top, s == .notes ? cz(15) : 0).padding(.bottom, cz(5))
-                }
-                SidebarItem(section: s, on: nav.page.section == s, count: count(s)) {
-                    nav.open(s)
+            ScrollView {
+                VStack(alignment: .leading, spacing: cz(2)) {
+                    ForEach(Page.allCases.filter { $0 != .settings }) { s in
+                        if s == .workItems || s == .notes {
+                            Text(s == .workItems ? "工作" : "个人").font(UI.meta.weight(.medium)).foregroundStyle(.secondary)
+                                .padding(.leading, cz(12)).padding(.top, s == .notes ? cz(15) : 0).padding(.bottom, cz(5))
+                        }
+                        SidebarItem(section: s, on: nav.page == s, count: count(s)) { nav.page = s }
+                    }
                 }
             }
+            Divider().padding(.vertical, cz(6))
+            SidebarItem(section: .settings, on: nav.page == .settings, count: nil) { nav.page = .settings }
         }
         .padding(.horizontal, cz(10)).padding(.bottom, cz(12))
         .frame(maxHeight: .infinity, alignment: .top)
         .background(.thinMaterial)
     }
 
-    func count(_ s: ClientSection) -> Int? {
+    func count(_ s: Page) -> Int? {
         switch s {
         case .workItems: issues.visible.isEmpty ? nil : issues.visible.count
         case .notes: store.notes.count
         case .memory: store.memories.count
-        case .bots: act.openChats.isEmpty ? nil : act.openChats.count
-        case .settings, .code: nil
+        case .settings, .code, .library, .conversations, .bots: nil
         }
     }
 }
 
 struct SidebarItem: View {
     @ObservedObject private var zoom = ClientZoom.shared
-    var section: ClientSection
+    var section: Page
     var on: Bool
     var count: Int?
     var act: () -> Void
@@ -235,20 +200,11 @@ struct SidebarItem: View {
     }
 }
 
-/// 页面顶上：标题；同一个菜单里有几个页面时，右边是分段
 struct ClientHeader: View {
     @ObservedObject private var zoom = ClientZoom.shared
     @ObservedObject var nav: ClientNav
     var body: some View {
-        let s = nav.page.section
-        HStack(alignment: .center, spacing: cz(12)) {
-            Text(s.rawValue).font(UI.title)
-            Spacer()
-            if s.pages.count > 1 {
-                SegTabs(items: s.pages.map { ($0, $0.tabName) }, selection: Binding(get: { nav.page }, set: { nav.page = $0 }))
-            }
-        }
-        .padding(.horizontal, UI.pad).frame(height: cz(52))
+        Text(nav.page.rawValue).font(UI.title).padding(.horizontal, UI.pad).frame(height: cz(52))
     }
 }
 
@@ -284,7 +240,7 @@ struct ClientPageBody: View {
         switch nav.page {
         case .notes: NotesView()
         case .library: ActionLibrary()
-        case .actions: ActionChatPage(nav: nav)
+        case .conversations: ConversationPage(nav: nav)
         case .code: CodeReportView()
         case .workItems: WorkItemsClientView()
         case .memory: MemoryView()

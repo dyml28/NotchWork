@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - 新建动作：从主人本机的 AI 对话历史里找「AI 反复帮他跑过的同一个命令」
 // 只读：用 rg（没有就用 grep）把历史里 AI 执行过的命令行挑出来，再在内存里比对，不改任何文件。
-// 来源：Kiro（~/.kiro/sessions，IDE / CLI / KiroCrew 都写这里）、Codex（~/.codex/sessions）、Claude Code（~/.claude/projects），
+// 来源：Kiro（~/.kiro/sessions，IDE / CLI 都写这里）、Codex（~/.codex/sessions）、Claude Code（~/.claude/projects），
 // 再用对话跟进登记（~/Documents/个人工作台/data.json）里的对话标题帮着判断这个对话在做什么。
 
 struct HistoryRun {

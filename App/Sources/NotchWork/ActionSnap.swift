@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// 调试用：NOTCH_ACT_SNAP=输出目录（同时要设 NOTCH_HOME=临时目录，不碰真实数据）。
-/// 不弹任何窗口、不接管键鼠：用程序走一遍「动作卡 → 执行 → 记录 → 接着聊 → 找候选 → 固化」，并在屏幕外渲染成图。
+/// 不弹任何窗口、不接管键鼠：用程序走一遍「动作卡 → 执行 → 记录 → 找候选 → 固化」，并在屏幕外渲染成图。
 /// 只跑只读动作；会对外写的演示动作只渲染确认页，绝不执行。
 @MainActor
 enum ActionSnap {
@@ -77,38 +77,15 @@ enum ActionSnap {
 
         // 3) 脚本动作：没有对话，只能完成 / 重新跑
         let r2 = await waitRun(store, store.run(c, values: ["folder": "/tmp/kt"]))
-        print("[actsnap] 脚本动作：status=\(r2?.status ?? "-") hasChat=\(r2?.hasChat ?? true)（应为 false）")
+        print("[actsnap] 脚本动作：status=\(r2?.status ?? "-")")
 
-        // 4) 读 Kiro 自己的对话记录
-        guard let r = r, let sid = r.sessionId else { print("[actsnap] 没有对话编号，后面的追问验证跳过"); return }
-        let t1 = ActionTranscript.load(sid)
-        print("[actsnap] 读 Kiro 记录（\(ActionTranscript.file(sid))）：\(t1.map { "\($0.count) 条" } ?? "读不到")")
-        for m in t1 ?? [] { print("    \(m.role)：\(m.text.prefix(60).replacingOccurrences(of: "\n", with: " "))｜工具 \(m.steps.count) 个\(m.steps.first.map { "（\($0.name)：\($0.detail.prefix(40))）" } ?? "")") }
-
-        // 5) 继续追问：只读工具，在后台接着同一个对话
-        store.followUp(rid, "刚才那个目录里，名字最长的文件是哪个？只回答文件名。")
-        print("[actsnap] 追问发出：busy=\(store.chatBusy.contains(rid)) pending=\(store.chatPending[rid] ?? "-")")
-        var w = 0
-        while store.chatBusy.contains(rid), w < 240 { await wait(1); w += 1 }
-        let t2 = ActionTranscript.load(sid) ?? []
-        print("[actsnap] 追问回答完：用时 \(w) 秒，错误=\(store.chatError[rid] ?? "无")，followUps=\(store.run(byId: rid)?.followUps ?? 0)，Kiro 记录现在 \(t2.count) 条（追问前 \(t1?.count ?? 0)）")
-        print("    最后一问一答：\(t2.suffix(2).map { "\($0.role)：\($0.text.prefix(50))" })")
-        print("    应用自己存的兜底对话：\(store.run(byId: rid)?.turns?.count ?? 0) 条")
-        // 追问只用允许的工具：这个卡只有 fs_read/grep/glob，看有没有出现 shell 类工具
-        let usedShell = t2.flatMap { $0.steps }.contains { $0.name == "shell" && !$0.failed }
-        print("[actsnap] 追问时有没有跑成功的 shell：\(usedShell)（应为 false）")
-
-        // 6) 兜底：编号读不到时
-        var fake = r; fake.sessionId = "no-such-session"
-        print("[actsnap] 兜底：Kiro 记录读不到=\(ActionTranscript.load("no-such-session") == nil)，应用自存对话 \(ActionTranscript.fallback(fake).count) 条")
-
-        // 7) 失败路径 + 找候选 + 固化（沿用）
+        // 4) 失败路径 + 找候选 + 固化（沿用）
         var bad = ActionCard(id: "bad-script", name: "故意失败（演示）"); bad.mode = "script"; bad.script = "echo 出错了 >&2; exit 3"; bad.tools = []
         store.save(bad)
         let r3 = await waitRun(store, store.run(bad, values: [:]))
         print("[actsnap] 失败路径：status=\(r3?.status ?? "-") 摘要：\(r3?.summary ?? "")")
 
-        // 8) 渲染：先让面板里各动作都有「最新一次」
+        // 5) 渲染：先让面板里各动作都有「最新一次」
         let rb = await waitRun(store, store.run(d, values: ["text": "这是剪贴板里的一段话"]))   // 总结剪贴板（AI，tools 为空）
         print("[actsnap] 无工具动作：status=\(rb?.status ?? "-")")
         let demoJ = #"{"candidates":[{"id":"commit-code","title":"提交代码","icon":"🚀","what":"检查改动、生成提交说明并提交，再推送","count":6,"examples":["把这次改的提交一下","commit 然后 push"],"prompt":"检查 {{repo}} 的未提交改动，生成中文提交说明并提交，再推送到远端。","params":[{"key":"repo","label":"仓库目录","kind":"folder"}],"mode":"ai","why":"提交说明要读改动内容再写","writes":true,"writesNote":"会推送到远端","tools":["fs_read","execute_bash"]}],"improvements":[]}"#
@@ -116,35 +93,15 @@ enum ActionSnap {
         try? fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let m1 = NotchModel(); m1.tab = 4
         await shot(m1, 560, 760, "act2-tab.png", dir)
-        do { let m4 = NotchModel(); m4.tab = 4; m4.detail = "actrun:" + r.id; await shot(m4, 720, 560, "act2-run-detail.png", dir) }
+        do { let m4 = NotchModel(); m4.tab = 4; m4.detail = "actrun:" + rid; await shot(m4, 720, 560, "act2-run-detail.png", dir) }
 
-        // 追问窗口（客户端窗口里的页面）
-        func shotChat(_ rid: String, _ name: String) async {
-            let win = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: 880, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
-            win.appearance = NSAppearance(named: .aqua)
-            let host = NSHostingView(rootView: ActionChatView(runId: rid, store: store, back: nil).frame(width: 880, height: 640).background(Color(nsColor: .windowBackgroundColor)))
-            win.contentView = host; win.alphaValue = 0; win.orderFront(nil)
-            await wait(1.5)
-            host.layoutSubtreeIfNeeded()
-            if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
-                host.cacheDisplay(in: host.bounds, to: rep)
-                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: (dir as NSString).appendingPathComponent(name)))
-            }
-            win.orderOut(nil)
-        }
-        await shotChat(rid, "act2-chat.png")
-        // 「正在回答」状态：只改显示状态，不真的发
-        store.chatBusy.insert(rid); store.chatPending[rid] = "再帮我数一下一共有几个文件"
-        await shotChat(rid, "act2-chat-busy.png")
-        store.chatBusy.remove(rid); store.chatPending[rid] = nil
-
-        // 9) 完成：不再显示，历史还在
+        // 6) 完成：不再显示，历史还在
         store.markDone(rid)
         print("[actsnap] 点完成后：面板上 latest=\(store.latest(a) == nil ? "无（不再显示）" : "仍显示")，历史里仍有这条=\(store.run(byId: rid) != nil)")
         let hist = (try? Data(contentsOf: URL(fileURLWithPath: (store.stateDir as NSString).appendingPathComponent("history.json")))) ?? Data()
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
         let saved = (try? dec.decode([ActionRun].self, from: hist)) ?? []
-        print("[actsnap] 历史文件：共 \(saved.count) 条，其中还没完成 \(saved.filter { !$0.isDone }.count) 条（重启后这些会继续显示），已完成 \(saved.filter { $0.isDone }.count) 条（保留，不显示）；追问次数 \(saved.first { $0.id == rid }?.followUps ?? 0)")
+        print("[actsnap] 历史文件：共 \(saved.count) 条，其中还没完成 \(saved.filter { !$0.isDone }.count) 条（重启后这些会继续显示），已完成 \(saved.filter { $0.isDone }.count) 条（保留，不显示）")
         let m5 = NotchModel(); m5.tab = 4
         await shot(m5, 560, 760, "act2-tab-after-done.png", dir)
     }

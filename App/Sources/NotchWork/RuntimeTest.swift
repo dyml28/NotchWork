@@ -4,7 +4,7 @@ import SwiftUI
 
 /// 测试用：NOTCH_RUNTIME_TEST=unit|install|real|acp|snap（必须配合 NOTCH_HOME 指到临时目录）
 ///   unit：不联网、不调 AI。用临时目录里的假命令核对：统一查找、各运行环境的参数、默认 AI 怎么选、助手能切哪些、启用开关、
-///         安装命令怎么拼、失败原因、输出怎么判断（没登录、退出码不为 0）、动作追问。
+///         安装命令怎么拼、失败原因、输出怎么判断（没登录、退出码不为 0）。
 ///   install：真的用本机 npm 把 lingee-cli 装到临时目录（npm --prefix），走一遍设置页的安装流程，不动本机全局；
 ///            另外只看官方安装脚本的地址能不能打开（不执行）。
 ///   real：本机装了的每个 AI 真跑一次「读文件」的只读问答，打印结果（没登录之类只报告，不算失败）。
@@ -216,15 +216,8 @@ enum RuntimeTest {
         let k = AIRunner.interpret(.kiro, out(#"{"type":"runFinished","data":{"sessionId":"s1","status":"success","finalText":"OK"}}"# + "\n"))
         check("Kiro：从 stream-json 里取回答和对话编号", k.text == "OK" && k.sessionId == "s1" && k.problem == nil)
 
-        print("[runtime] 动作追问")
-        var r = ActionRun(id: "r", cardId: "c", cardName: "n", icon: "x", startedAt: Date())
-        check("老记录（没写 AI）当作 Kiro，没有对话编号不能追问", r.runtime == .kiro && !r.hasChat)
-        r.ai = "claude"; r.turns = [ActionTurn(role: "user", text: "问一", at: Date()), ActionTurn(role: "assistant", text: "答一", at: Date())]
-        check("别的 AI：有回答就能追问", r.hasChat)
-        let rp = AIRunner.replayPrompt(r.turns!, "追问二")
-        check("追问时把前面几轮带上", rp.contains("问一") && rp.contains("答一") && rp.hasSuffix("追问二"))
-        r.mode = "script"
-        check("脚本动作不能追问", !r.hasChat)
+        let r = ActionRun(id: "r", cardId: "c", cardName: "n", icon: "x", startedAt: Date())
+        check("老记录（没写 AI）当作 Kiro", r.runtime == .kiro)
 
         print("[runtime] 安装命令")
         let tools = Dictionary(uniqueKeysWithValues: ExtTool.all.map { ($0.id, $0) })

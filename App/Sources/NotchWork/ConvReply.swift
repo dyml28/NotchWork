@@ -3,12 +3,9 @@ import Foundation
 import SwiftUI
 
 // MARK: - 在桌宠里直接回复对话
-// 两条路：
 //   Orca 里的对话 → orca agent send 往原聊天发一条主人消息，回答在 Orca 里看
 //   Kiro 对话（IDE / CLI）→ 后台跑 kiro-cli chat --no-interactive --resume-id <编号>，回答读出来显示在卡片里
 //   灵基对话 → 走灵基本机的小服务（Lingee.swift），发消息、停止、回答「允许执行」；对不上真实会话的不回复
-//   Kiro Crew 里的对话 → kirocrew chat --headless --continue-slot 接着那个会话说一句（Crew.swift），回答读出来显示在卡片里；
-//     对不上 Kiro Crew 会话位置的，退一步在同一目录新开会话，带上前情
 
 
 enum ReplyRoute: Equatable {
@@ -16,11 +13,6 @@ enum ReplyRoute: Equatable {
     case kiro(session: String, cwd: String)
     /// 灵基里的真实会话（channel 是 stable / beta；dir 是会话所在目录，调接口要带）
     case lingee(channel: String, session: String, dir: String)
-    /// Kiro Crew 里的会话（slot 是界面里的会话位置）
-    case crew(slot: String, cwd: String)
-    /// 认得出是 Kiro Crew 的对话，但对不上会话位置：在同一目录新开会话，带上前情
-    case crewFresh(cwd: String)
-    /// 不能回复；reason 为空就不显示任何提示（比如灵基、Kiro Crew）
     case none(reason: String)
 
     var canReply: Bool { if case .none = self { return false }; return true }
@@ -32,33 +24,19 @@ enum ConvReplyRouter {
 
     /// 判断这条对话走哪条路。读几个本地文件，别在主线程里频繁调
     static func route(for c: Conv) -> ReplyRoute {
+        if c.tool == "Orca", UUID(uuidString: c.session) != nil { return .orca(chat: c.session) }
         if c.tool.hasPrefix("灵基") { return lingeeRoute(c) }
         guard c.tool.lowercased().hasPrefix("kiro") else { return .none(reason: "\(c.tool) 的对话暂不支持在桌宠里回复") }
         let sid = c.session
-        if c.tool.lowercased().contains("crew") { return crewRoute(sid) }
-        if sid.isEmpty { return .none(reason: "这条对话没有对话编号，没法回复") }
+        if !KiroHistory.valid(sid) { return .none(reason: "这条对话没有对话编号，没法回复") }
         // 1) Orca 里跑的 Kiro 对话：Orca 的会话库里记着 Kiro 对话编号 ↔ Orca 聊天编号
         if let chat = orcaChat(forKiro: sid) { return .orca(chat: chat) }
-        // 2) Kiro Crew 的会话表里有这个编号：接着 Kiro Crew 里的那个会话说
-        if CrewCLI.slot(forSession: sid) != nil { return crewRoute(sid) }
-        // 3) 租约里的客户端名：orca 但对不上聊天的不回复；kirocrew 但会话表里没有的，新开会话接着做
         switch leaseClient(sid) {
         case "orca": return .none(reason: "这是 Orca 里的对话，但没找到对应的聊天，没法回复")
-        case "kirocrew": return crewRoute(sid)
         default: break
         }
-        // 4) 普通 Kiro 对话（IDE / CLI）
+        // 普通 Kiro 对话（IDE / CLI）
         return .kiro(session: sid, cwd: workDir(sid))
-    }
-
-    /// Kiro Crew 的对话：对得上会话位置就接着说，对不上就在同一目录新开
-    static func crewRoute(_ sid: String) -> ReplyRoute {
-        guard CrewCLI.installed else { return .none(reason: CrewCLI.notInstalled) }
-        if let m = CrewCLI.slot(forSession: sid) {
-            if CrewCLI.hasLoop(m.slot) { return .none(reason: CrewCLI.loopReason) }
-            return .crew(slot: m.slot, cwd: m.cwd.isEmpty ? NSHomeDirectory() : m.cwd)
-        }
-        return .crewFresh(cwd: sid.isEmpty ? NSHomeDirectory() : workDir(sid))
     }
 
     /// 灵基对话：先看灵基开没开，再把登记编号对到灵基里的真实会话；任何一步不确定都不给回复入口
@@ -75,7 +53,12 @@ enum ConvReplyRouter {
     static func orcaChat(forKiro sid: String) -> String? {
         guard FileManager.default.fileExists(atPath: orcaDB), let db = SQLiteRO(orcaDB) else { return nil }
         let rows = db.query("SELECT session_id FROM agent_session_records WHERE adopted_native_id = ?1 LIMIT 1", [.text(sid)])
-        return rows.first?.first?.text
+        if let id = rows.first?.first?.text { return id }
+        return db.query("""
+            SELECT session_id FROM agent_session_records
+            WHERE json_extract(record_json,'$.provider')='kiro'
+            AND json_extract(record_json,'$.providerHandleChain[#-1].handle.nativeId')=?1 LIMIT 1
+            """, [.text(sid)]).first?.first?.text
     }
 
     static func leaseClient(_ sid: String) -> String? {
@@ -100,6 +83,7 @@ enum ConvReplyRouter {
     nonisolated(unsafe) private static var dirHit: [String: String] = [:]
     nonisolated(unsafe) private static var dirMiss: [String: Date] = [:]
     static func sessionDir(_ sid: String) -> String? {
+        guard KiroHistory.valid(sid) else { return nil }
         let fm = FileManager.default
         dirLock.lock()
         if let d = dirHit[sid] { dirLock.unlock(); if fm.fileExists(atPath: d + "/session.json") { return d } ; dirLock.lock(); dirHit[sid] = nil; dirLock.unlock() }
@@ -183,7 +167,7 @@ enum ConvReplyRouter {
             return a
         }
         let tools = allowWrite ? ["fs_read", "fs_write", "execute_bash", "grep", "glob"] : ["fs_read", "grep", "glob"]
-        return MainActor.assumeIsolated { ActionStore.shared.kiroArgs(tools: tools, prompt: prompt, resume: sid) }
+        return MainActor.assumeIsolated { ActionStore.shared.kiroArgs(tools: tools, prompt: prompt, resume: sid.isEmpty ? nil : sid) }
     }
 
     /// 只读智能体的配置文件：没有就写一份（~/.kiro/agents/ 下）
@@ -225,8 +209,6 @@ struct ReplyState: Codable, Equatable {
     var answer: String = ""
     var error: String = ""
     var at: Date = Date()
-    /// Kiro Crew：会话位置（新开的会话也记在这，下次接着它说）、过程、要人处理的事、补充提示
-    var slot: String? = nil
     var progress: String? = nil
     var asks: [String]? = nil
     var note: String? = nil
@@ -327,71 +309,10 @@ final class ReplyStore: ObservableObject {
         case .kiro(let sid, let cwd): sendKiro(c, sid, cwd, ReplyFiles.compose(t, files: files, forOrca: false), shown: shown)
         case .lingee(let chs, let sid, let dir):
             sendLingee(c, chs, sid, dir, ReplyFiles.compose(t, files: files, forOrca: true), shown: shown, queued: info[c.id]?.running ?? false)
-        case .crew(let slot, let cwd):
-            sendCrew(c, slot: slot, cwd: cwd, seed: ConvReplyRouter.wrapper + ReplyFiles.compose(t, files: files, forOrca: true), shown: shown, note: nil)
-        case .crewFresh(let cwd):
-            let body = ReplyFiles.compose(t, files: files, forOrca: true)
-            if let s = freshSlot(c.id) {
-                // 上次已经新开过：接着那个新会话说
-                sendCrew(c, slot: s, cwd: cwd, seed: ConvReplyRouter.wrapper + body, shown: shown, note: nil)
-            } else {
-                let seed = ConvReplyRouter.wrapper + CrewCLI.contextSummary(slot: nil, title: c.title, next: c.next) + "\n主人这次说：" + body
-                sendCrew(c, slot: nil, cwd: cwd, seed: seed, shown: shown, note: "原会话在 Kiro Crew 里对不上，已在同一目录新开会话并带上前情；之后在这里回复会接着这个新会话")
-            }
         case .none: break
         }
     }
 
-    // MARK: Kiro Crew
-
-    /// 对不上原会话、桌宠替它新开的 Kiro Crew 会话（对话编号 → 会话位置），下次回复接着它
-    static let freshKey = "crewFreshSlots"
-    func freshSlot(_ id: String) -> String? {
-        let m = UserDefaults.standard.dictionary(forKey: Self.freshKey) as? [String: String] ?? [:]
-        return m[id].flatMap { $0.isEmpty ? nil : $0 }
-    }
-    private func rememberFresh(_ id: String, _ slot: String) {
-        var m = UserDefaults.standard.dictionary(forKey: Self.freshKey) as? [String: String] ?? [:]
-        m[id] = slot
-        UserDefaults.standard.set(m, forKey: Self.freshKey)
-        objectWillChange.send()
-    }
-
-    private func sendCrew(_ c: Conv, slot: String?, cwd: String, seed: String, shown: String, note: String?) {
-        set(c.id, ReplyState(phase: .running, sent: shown, slot: slot, note: note))
-        cancelled.remove(c.id)
-        Self.markWho(c.id, "ai")
-        let id = c.id, title = c.title
-        Task {
-            let box = ReplyProcBox(self, id)
-            let o = await CrewCLI.turn(seed: seed, slot: slot, cwd: cwd, trust: CrewStore.trust, progress: { p, s in
-                Task { @MainActor in
-                    let rs = ReplyStore.shared
-                    guard var st = rs.states[id], st.phase == .running else { return }
-                    if !p.isEmpty { st.progress = p }
-                    if (st.slot ?? "").isEmpty { st.slot = s }
-                    rs.states[id] = st
-                }
-            }, register: box.register)
-            self.procs[id] = nil
-            if slot == nil, !o.slot.isEmpty {
-                let s = o.slot, t = CrewCLI.title(forTask: "接着「" + title + "」")
-                _ = await CrewCLI.bg { CrewCLI.rename(s, t) }
-            }
-            let wasCancelled = self.cancelled.remove(id) != nil
-            var st = ReplyState(phase: .done, sent: shown, answer: o.answer, slot: o.slot.isEmpty ? slot : o.slot, note: note)
-            if wasCancelled { st.phase = .failed; st.error = "已取消" }
-            else if o.status == "asked" { st.phase = .asked; st.asks = o.asks }
-            else if o.status != "done" { st.phase = .failed; st.error = o.error }
-            else if o.answer.isEmpty { st.answer = "（做完了，没有文字回复）" }
-            st.at = Date()
-            self.set(id, st)
-            if note != nil, let s = st.slot, !s.isEmpty { self.rememberFresh(id, s) }
-            Self.markWho(id, "me")
-            if st.phase == .done { ActionStore.shared.notify("💬 " + title + " 回答了", String(st.answer.prefix(140))) }
-            if st.phase == .asked { ActionStore.shared.notify("💬 " + title + " 要你处理", o.asks.first ?? "去 Kiro Crew 里看") }
-        }
-    }
 
     // MARK: 灵基
 
@@ -469,8 +390,18 @@ final class ReplyStore: ObservableObject {
         }
     }
 
-    private func sendKiro(_ c: Conv, _ sid: String, _ cwd: String, _ t: String, shown: String) {
+    func startKiro(_ c: Conv, cwd: String, text: String, opened: @escaping (String) -> Void) {
+        guard !isBusy(c.id) else { return }
+        sendKiro(c, "", cwd, text, shown: text, opened: opened)
+    }
+
+    private func sendKiro(_ c: Conv, _ sid: String, _ cwd: String, _ t: String, shown: String, opened: ((String) -> Void)? = nil) {
         guard let kiro = ActionProc.kiroPath() else { set(c.id, ReplyState(phase: .failed, sent: shown, error: AIRuntime.kiro.switchedOff ? "回复 Kiro 对话要用 Kiro，" + ToolSwitch.offMsg("Kiro") : "回复 Kiro 对话要用 kiro-cli，本机没找到：可以到「设置 → 外部工具」安装")); return }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: cwd, isDirectory: &isDir), isDir.boolValue else {
+            set(c.id, ReplyState(phase: .failed, sent: shown, error: "原项目目录不存在，无法在该目录运行 Kiro CLI"))
+            return
+        }
         let write = allowWrite
         if !write && sid.hasPrefix("sess_") && !ConvReplyRouter.ensureReadonlyAgent() {
             set(c.id, ReplyState(phase: .failed, sent: shown, error: "没能写入只读配置 ~/.kiro/agents/\(ConvReplyRouter.readonlyAgent).json")); return
@@ -493,7 +424,7 @@ final class ReplyStore: ObservableObject {
             if wasCancelled { st.phase = .failed; st.error = "已取消" }
             else if o.timedOut { st.phase = .failed; st.error = "超过 15 分钟没回答完，已停止" }
             else if let e = p.error { st.phase = .failed; st.error = "kiro 报错：" + e }
-            else if p.text.isEmpty {
+            else if o.code != 0 || p.text.isEmpty {
                 st.phase = .failed
                 let e = AI.clean(String(decoding: o.err, as: UTF8.self)).trimmingCharacters(in: .whitespacesAndNewlines)
                 st.error = "kiro 没有给出回答" + (o.code != 0 ? "（退出码 \(o.code)" + (e.isEmpty ? "）" : "：" + String(e.suffix(160)) + "）") : "")
@@ -501,6 +432,7 @@ final class ReplyStore: ObservableObject {
             st.at = Date()
             self.set(id, st)
             Self.markWho(id, "me")
+            if st.phase == .done, let session = p.sessionId, KiroHistory.valid(session) { opened?(session) }
             if st.phase == .done { ActionStore.shared.notify("💬 " + c.title + " 回答了", String(p.text.prefix(140))) }
         }
     }
@@ -508,15 +440,13 @@ final class ReplyStore: ObservableObject {
     func cancel(_ id: String) {
         guard let p = procs[id] else { return }
         cancelled.insert(id)
-        // Kiro Crew 的命令行收到中断会自己停好这一轮；Kiro 直接结束进程
-        if case .crew? = info[id]?.route { p.interrupt() }
-        else if case .crewFresh? = info[id]?.route { p.interrupt() }
-        else { p.terminate() }
+        p.terminate()
     }
     fileprivate func attach(_ id: String, _ p: Process) { procs[id] = p }
 
     /// 改这条对话登记里的「谁在动」
     static func markWho(_ id: String, _ who: String) {
+        guard Store.shared.data.conversations.contains(where: { $0.id == id }) else { return }
         Store.shared.mutate { d in
             guard let i = d.conversations.firstIndex(where: { $0.id == id }) else { return }
             d.conversations[i].who = who
@@ -585,13 +515,6 @@ struct ReplyArea: View {
     private var route: ReplyRoute { rs.info[c.id]?.route ?? .none(reason: "") }
     private var running: Bool { rs.info[c.id]?.running ?? false }
     private var isLingee: Bool { if case .lingee = route { return true }; return false }
-    private var isCrew: Bool {
-        switch route { case .crew, .crewFresh: return true; default: return false }
-    }
-    private var crewSlot: String {
-        if case .crew(let s, _) = route { return s }
-        return rs.state(c.id)?.slot ?? ""
-    }
     /// 灵基在跑时也能发（会排队）；Kiro / Orca 在跑时不能发
     private var blocked: Bool { running && !isLingee }
     @State private var confirmStop = false
@@ -610,7 +533,6 @@ struct ReplyArea: View {
             if route.canReply {
                 if composing && !busy { composer }
                 else if !busy, case .kiro = route { Text("Kiro IDE 窗口不会实时刷新这次回复").font(.system(size: fs)).foregroundStyle(sub) }
-                else if !busy, case .crewFresh = route, rs.freshSlot(c.id) == nil { Text(crewFreshHint).font(.system(size: fs)).foregroundStyle(sub).fixedSize(horizontal: false, vertical: true) }
             } else if case .none(let why) = route, !why.isEmpty {
                 Text(why).font(.system(size: fs)).foregroundStyle(sub)
             } else if rs.info[c.id] == nil {
@@ -656,11 +578,7 @@ struct ReplyArea: View {
                 else if case .orca = route { Text("会发到 Orca 里的原聊天").font(.system(size: fs)).foregroundStyle(sub) }
                 else if isLingee { Text("会发到灵基里的这个会话").font(.system(size: fs)).foregroundStyle(sub) }
                 else if case .kiro = route { Text(rs.allowWrite ? "后台回复：可改文件、跑命令" : "后台回复：只读（读文件、搜索）").font(.system(size: fs)).foregroundStyle(sub) }
-                else if case .crew = route { Text("会发到 Kiro Crew 里的这个会话，接着这一轮回答").font(.system(size: fs)).foregroundStyle(sub) }
-                else if case .crewFresh = route { Text(rs.freshSlot(c.id) == nil ? "会在 Kiro Crew 新开会话" : "会接着上次新开的 Kiro Crew 会话").font(.system(size: fs)).foregroundStyle(sub) }
             }
-            if isCrew { Text("工具审批沿用这个会话自己的设置；遇到要你批准或回答的，这一轮会停下，提示你去 Kiro Crew 处理").font(.system(size: fs)).foregroundStyle(sub).fixedSize(horizontal: false, vertical: true) }
-            if case .crewFresh = route, rs.freshSlot(c.id) == nil { Text(crewFreshHint).font(.system(size: fs)).foregroundStyle(sub).fixedSize(horizontal: false, vertical: true) }
             if !files.isEmpty, isLingee { Text("灵基的接口只收文字：图片和文件会存在本机，消息里写上路径，让灵基按路径去读").font(.system(size: fs)).foregroundStyle(sub) }
             if !files.isEmpty, case .orca = route { Text("Orca 的发送命令不能带附件：文件会存在本机，消息里写上路径，让对方按路径去读").font(.system(size: fs)).foregroundStyle(sub) }
             if case .kiro = route { Text("Kiro IDE 窗口不会实时刷新这次回复").font(.system(size: fs)).foregroundStyle(sub) }
@@ -688,7 +606,6 @@ struct ReplyArea: View {
         }
     }
 
-    var crewFreshHint: String { "这条对话在 Kiro Crew 里对不上原会话（可能是 Kiro Crew 派出的子会话），没法直接接着说：发出去会在同一目录新开一个会话，带上这条对话的标题和下一步当前情" }
 
     func clearFiles() { files.forEach { ReplyFiles.remove($0) }; files = [] }
 
@@ -728,9 +645,8 @@ struct ReplyArea: View {
             VStack(alignment: .leading, spacing: zs(2)) {
                 HStack(spacing: zs(6)) {
                     ProgressView().controlSize(dark ? .small : UI.smallControl)
-                    Badge(text: isCrew ? "Kiro Crew 在跑" : "AI 在跑", fg: dark ? Color(red: 0.56, green: 0.69, blue: 1) : Pal.blue, bg: (dark ? Color(red: 0.11, green: 0.17, blue: 0.29) : Pal.blue.opacity(0.12)), fs: fs)
+                    Badge(text: "AI 在跑", fg: dark ? Color(red: 0.56, green: 0.69, blue: 1) : Pal.blue, bg: (dark ? Color(red: 0.11, green: 0.17, blue: 0.29) : Pal.blue.opacity(0.12)), fs: fs)
                     Spacer()
-                    if isCrew, !crewSlot.isEmpty { btn("在 Kiro Crew 打开") { CrewCLI.open(crewSlot) } }
                     btn("取消") { rs.cancel(c.id) }
                 }
                 Text("你说：" + st.sent).font(.system(size: fs)).foregroundStyle(sub).lineLimit(2)
@@ -742,13 +658,11 @@ struct ReplyArea: View {
                 HStack(spacing: zs(6)) {
                     Badge(text: "要你处理", fg: dark ? Color(red: 1, green: 0.75, blue: 0.4) : Pal.orange, bg: Color.orange.opacity(0.16), fs: fs)
                     Spacer()
-                    btn("去 Kiro Crew 处理", prominent: true) { CrewCLI.open(st.slot ?? crewSlot) }.fixedSize()
                     btn("知道了") { rs.dismiss(c.id) }.fixedSize()
                 }
                 Text("你说：" + st.sent).font(.system(size: fs)).foregroundStyle(sub).lineLimit(2)
                 ForEach(st.asks ?? [], id: \.self) { a in Text(a).font(.system(size: fs)).foregroundStyle(fg).lineLimit(3) }
                 if !st.answer.isEmpty { Text(st.answer).font(.system(size: fs)).foregroundStyle(sub).lineLimit(4).textSelection(.enabled) }
-                Text("这一轮已停下：在 Kiro Crew 里批准或回答后，让它接着做").font(.system(size: fs)).foregroundStyle(sub)
             }
             .padding(zs(8)).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.orange.opacity(dark ? 0.10 : 0.08), in: RoundedRectangle(cornerRadius: zs(6)))
@@ -758,7 +672,6 @@ struct ReplyArea: View {
                     Badge(text: "AI 回答", fg: dark ? Color(red: 0.5, green: 0.85, blue: 0.65) : Pal.green, bg: (dark ? Color.green : Pal.green).opacity(0.15), fs: fs)
                     Text("你说：" + st.sent).font(.system(size: fs)).foregroundStyle(sub).lineLimit(1)
                     Spacer()
-                    if isCrew, let sl = st.slot ?? (crewSlot.isEmpty ? nil : crewSlot), !sl.isEmpty { btn("在 Kiro Crew 打开") { CrewCLI.open(sl) } }
                     btn("收起回答") { rs.dismiss(c.id) }
                 }
                 let (pv, long) = MD.preview(st.answer, lines: 6, chars: 260)

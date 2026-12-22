@@ -98,6 +98,7 @@ struct RunningDetailView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         runToolBadge(it.tool)
+                        Button("查看完整对话") { model.set(false); Actions.goBack(replyConv(it)) }
                         if it.kind == .lingee, LingeeChannel(tool: it.tool) != nil { ReplyButton(c: replyConv(it), dark: true) }
                         Spacer()
                         Button(action: close) {

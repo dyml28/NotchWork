@@ -6,7 +6,7 @@
 import argparse, collections, glob, json, os, re, sys, time
 
 SKIP_PREFIX = ("You are working inside Orca", "You are responding", "You are a memory", "For this turn",
-               "<session_context>", "=== TASK", "【桌宠后台", "[Orca", "────", "[Kiro Crew")
+               "<session_context>", "=== TASK", "【桌宠后台", "[Orca", "────", "[Kiro ")
 # 系统注入的方括号标签，如 [RUNTIME]、[SESSION CONTEXT -- ...]、[Your SOUL.md ...]
 INJECT = re.compile(r"^\[(RUNTIME|CURRENT USER|SESSION|RESOURCES|AGENT SYSTEM|LIVE STEERING|V2 |Your )")
 
@@ -133,11 +133,9 @@ def main():
             out.append("执行记录：无")
         else:
             fails = sum(1 for r in rs if r.get("status") == "failed")
-            asks = sum(1 for r in rs if r.get("status") == "needsReply")
-            fu = sum(int(r.get("followUps") or 0) for r in rs)
-            out.append(f"最近 {len(rs)} 次：失败 {fails} 次、做完还在问我 {asks} 次、事后追问共 {fu} 次（点了「完成」的记录也算在内）")
+            out.append(f"最近 {len(rs)} 次：失败 {fails} 次（点了「完成」的记录也算在内）")
         for r in rs:
-            out.append(f"- {r.get('startedAt','')[:16]} {r.get('status')} 追问{int(r.get('followUps') or 0)}次 {str(r.get('summary',''))[:120]}")
+            out.append(f"- {r.get('startedAt','')[:16]} {r.get('status')} {str(r.get('summary',''))[:120]}")
         # 参数记录：每个参数填过的值和次数、最近几次整组参数
         try:
             pm = json.load(open(os.path.join(a_dir, ".state", "params", f"{c.get('id')}.json")))

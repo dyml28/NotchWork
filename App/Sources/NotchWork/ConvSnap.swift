@@ -21,8 +21,43 @@ enum ConvSnap {
         check(!blocked("决定先推进哪一条提升点") && !blocked("无需操作，请授权"), "普通追问和无需操作不提醒")
         check(!blocked("请授权", age: 4320) && !AIBlocker.needsHelp(conv("ai", nil, "请授权"), minutes: 1), "过期或 AI 在跑不提醒")
         check(!AIBlocker.needsHelp(conv("me", nil, "请授权", status: "done"), minutes: 1), "已完成不提醒")
-        check(ClientNav().page == .workItems && ClientSection.workItems.pages == [.workItems], "工作项是独立首页")
+        check(ClientNav().page == .workItems, "工作项是独立首页")
         check(["今天", "需求事项", "工作", "全部对话", "已结束"].allSatisfy { Page(rawValue: $0) == nil }, "旧页面无法通过路由进入")
+        let sample = """
+        {"payload":{"type":"user","content":"第一问"}}
+        {"payload":{"type":"tool_result","content":"工具输出"}}
+        {"payload":{"type":"assistant","content":"第一答"}}
+        {"payload":{"type":"user","content":"第二问"}}
+        {"payload":{"type":"assistant","content":"第二答"}}
+        {"payload":
+        """
+        check(KiroHistory.parse(Data(sample.utf8)).map(\.text) == ["第一问", "第一答", "第二问", "第二答"], "多轮消息按顺序展示，跳过工具和未写完的行")
+        check(!KiroHistory.valid("../x") && KiroHistory.valid("sess_123"), "会话编号不可跨目录")
+        check([Page.conversations, .library, .bots].allSatisfy(Page.allCases.contains), "对话、动作、助手都是独立菜单")
+        let v2 = """
+        {"kind":"Prompt","data":{"content":[{"kind":"text","data":"原问题"}]}}
+        {"kind":"AssistantMessage","data":{"content":[{"kind":"thinking","data":"内部"},{"kind":"text","data":"原结果"}]}}
+        """
+        check(KiroTranscript.parse(Data(v2.utf8)).map(\.text) == ["原问题","原结果"], "独立对话页保留 Kiro v2 历史")
+        let events = """
+        {"type":"event_msg","payload":{"type":"user_message","message":"问"}}
+        {"type":"event_msg","payload":{"type":"agent_reasoning","message":"内部"}}
+        {"type":"event_msg","payload":{"type":"agent_message","message":"答"}}
+        """
+        check(ConversationHistory.transcript(Data(events.utf8), codex: true).map(\.text) == ["问","答"], "Codex 只显示公开对话")
+        let desktop = """
+        {"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"内部"}]}}
+        {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"答"}]}}
+        """
+        check(ConversationHistory.transcript(Data(desktop.utf8), codex: true).map(\.text) == ["答"], "Codex 桌面记录不展示内部说明")
+        let claude = """
+        {"message":{"role":"user","content":"问"}}
+        {"message":{"role":"assistant","content":[{"type":"thinking","text":"内部"},{"type":"text","text":"答"}]}}
+        """
+        check(ConversationHistory.transcript(Data(claude.utf8), codex: false).map(\.text) == ["问","答"], "Claude Code 只显示文字对话")
+        let fresh = ConvReplyRouter.kiroArgs(session: "", text: "新话题", allowWrite: false)
+        let resume = ConvReplyRouter.kiroArgs(session: "sess_123", text: "继续", allowWrite: false)
+        check(!fresh.contains("--resume-id") && fresh.contains("--v2") && resume.contains("--resume-id") && resume.contains("sess_123") && resume.contains("--v3"), "新建和续聊使用对应的 Kiro CLI 参数")
         let cards = [ActionCard(id: "env", name: "准备环境"), ActionCard(id: "test", name: "跑测试")]
         check(SlashActions.matches(cards, query: SlashActions.query("/")) == cards, "斜杠列出全部动作")
         check(SlashActions.matches(cards, query: SlashActions.query("／测试")) == [cards[1]], "全角斜杠和中文过滤")

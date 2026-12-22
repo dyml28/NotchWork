@@ -34,7 +34,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 测试用：只开后台入口，不显示小龙（必须配合 NOTCH_HOME 指到测试目录）
         if HubOnly.requested { HubOnly.run(); return }
         if let m = ProcessInfo.processInfo.environment["NOTCH_RUNTIME_TEST"] { RuntimeTest.run(m) { code in fflush(stdout); exit(code) }; return }
-        if let m = ProcessInfo.processInfo.environment["NOTCH_CREW_TEST"] { CrewTest.run(m) { code in fflush(stdout); exit(code) }; return }
         if let m = ProcessInfo.processInfo.environment["NOTCH_WORKITEMS_TEST"] { WorkItemsTest.run(m) { code in fflush(stdout); exit(code) }; return }
         if let m = ProcessInfo.processInfo.environment["NOTCH_YZJ_TEST"] { YzjSelfTest.run(m) { code in fflush(stdout); exit(code) }; return }
         if let m = ProcessInfo.processInfo.environment["NOTCH_ASSIST_TEST"] { AssistantTest.run(m) { code in fflush(stdout); exit(code) }; return }
@@ -79,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: .openSettings, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { guard let self else { return }; self.nav.page = .settings; self.openClient() }
         }
-        ActionStore.shared.onOpenChat = { [weak self] rid in self?.nav.actionRun = rid; self?.nav.page = .actions; self?.openClient() }
+        Actions.openConversation = { [weak self] sid in self?.nav.conversationID = sid; self?.nav.page = .conversations; self?.openClient() }
         TopicStore.shared.start()
         // 云之家里发给自己的消息交给总管（设置里开了才查）
         YzjSelfChat.shared.start()

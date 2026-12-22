@@ -106,7 +106,7 @@ extension ChatQuote {
         var lines: [String] = [c.isScript ? "脚本动作" : "交给 AI 的动作"]
         if !c.ask.isEmpty { lines.append("做什么：" + clip(c.ask, 200)) }
         if let r = last {
-            let st = ["running": "在跑", "ok": "做完了", "failed": "没成功", "needsReply": "做完了，最后在问我"][r.status] ?? r.status
+            let st = ["running": "在跑", "ok": "做完了", "failed": "没成功"][r.status] ?? r.status
             lines.append("上次执行：" + st + (r.summary.isEmpty ? "" : " · " + clip(r.summary, 200)))
         }
         return ChatQuote(key: "action:" + c.id, kind: "动作", title: c.name, body: lines.joined(separator: "\n"),

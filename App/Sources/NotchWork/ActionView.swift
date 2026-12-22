@@ -17,7 +17,6 @@ func actionStatusBadge(_ r: ActionRun, fs: CGFloat = FS.small) -> Badge {
     switch r.status {
     case "ok": return Badge(text: "成功", fg: actGreen, bg: actGreen.opacity(0.18), fs: fs)
     case "failed": return Badge(text: "失败", fg: Color(red: 1, green: 0.6, blue: 0.6), bg: Color(red: 0.29, green: 0.12, blue: 0.13), fs: fs)
-    case "needsReply": return Badge(text: "要你回复", fg: Color(red: 1, green: 0.78, blue: 0.45), bg: Color(red: 0.30, green: 0.2, blue: 0.08), fs: fs)
     default: return Badge(text: "执行中", fg: Color(red: 0.56, green: 0.69, blue: 1), bg: Color(red: 0.11, green: 0.17, blue: 0.29), fs: fs)
     }
 }
@@ -151,7 +150,7 @@ struct ActionsTab: View {
 
 }
 
-// MARK: - 一个动作：按钮 + 它最新一次执行（完成 / 继续追问）
+// MARK: - 一个动作：按钮 + 它最新一次执行（重新跑 / 完成）
 
 struct ActionRow: View {
     @ObservedObject var model: NotchModel
@@ -209,7 +208,7 @@ struct ActionRow: View {
                     actionStatusBadge(r)
                     TimelineView(.periodic(from: .now, by: 1)) { ctx in
                         let end = r.endedAt ?? ctx.date
-                        Text(actTime(r.startedAt) + " · 用时 \(max(0, Int(end.timeIntervalSince(r.startedAt)))) 秒" + ((r.followUps ?? 0) > 0 ? " · 追问 \(r.followUps!) 次" : ""))
+                        Text(actTime(r.startedAt) + " · 用时 \(max(0, Int(end.timeIntervalSince(r.startedAt)))) 秒")
                             .font(.system(size: FS.small)).foregroundStyle(Color(white: 0.55))
                     }
                     Spacer(minLength: 0)
@@ -222,9 +221,8 @@ struct ActionRow: View {
             Spacer()
             if r.isRunning { actionPill("停止") { store.stop(r.id) } }
             else {
-                if r.hasChat { actionPill("继续追问", r.failed || r.status == "needsReply") { model.set(false); store.openChat(r.id) } }
-                else { actionPill("重新跑") { tap() } }
-                actionPill("完成", !(r.failed || r.status == "needsReply") ) { store.markDone(r.id) }
+                actionPill("重新跑") { tap() }
+                actionPill("完成", !r.failed) { store.markDone(r.id) }
             }
         }
     }
@@ -558,9 +556,7 @@ struct ActionRunDetail: View {
                     Spacer()
                     if r.isRunning { actionPill("停止") { store.stop(r.id) } }
                     else {
-                        if r.hasChat {
-                            actionPill("继续追问", r.failed || r.status == "needsReply") { model.set(false); store.openChat(r.id) }
-                        } else if let c = store.cards.first(where: { $0.id == r.cardId }) {
+                        if let c = store.cards.first(where: { $0.id == r.cardId }) {
                             actionPill("重新跑") { model.detail = nil; DispatchQueue.main.async { model.detail = "actform:" + c.id } }
                         }
                         if !r.isDone { actionPill("完成") { store.markDone(r.id); withAnimation { model.detail = nil } } }
@@ -741,7 +737,7 @@ struct CandidateEditView: View {
     }
 }
 
-/// 客户端「助手 → 动作」复用原有动作管理页、参数和执行详情。
+/// 客户端「动作」复用原有动作管理页、参数和执行详情。
 struct ActionLibrary: View {
     @StateObject private var model = NotchModel()
     var body: some View {

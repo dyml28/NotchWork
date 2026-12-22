@@ -49,8 +49,6 @@ enum ReplyTest {
                 line("Orca 里的 Kiro 对话路由 = \(r)")
                 if case .orca(let chat) = r { line("会执行：orca " + ConvReplyRouter.orcaSendArgs(chat: chat, text: "示例回复\n第二行").joined(separator: " | ")) }
             }
-            let crew = Conv(id: "Kiro::x", tool: "Kiro Crew", session: "sess_x", work: "测试", title: "crew", next: nil, who: "me", size: "small", status: "open")
-            line("Kiro Crew 路由 = \(ConvReplyRouter.route(for: crew))")
             let lingee = Conv(id: "灵基::x", tool: "灵基", session: "ses_x", work: "测试", title: "lingee", next: nil, who: "me", size: "small", status: "open")
             line("灵基路由 = \(ConvReplyRouter.route(for: lingee))")
             guard case .kiro(let s, let cwd) = r1 else { line("测试对话没走 Kiro 路，停"); done(); return }
@@ -197,7 +195,7 @@ enum ReplySnap {
         let f = demoConv("f", "每日巡检任务", "看巡检结果")
         Store.shared.mutate { $0.conversations = [a, b, c, d, e, f]; $0.works = [Work(name: "演示工作", createdAt: nowString())] }
         rs.routeOverride = [a.id: .kiro(session: a.session, cwd: "/tmp"), b.id: .kiro(session: b.session, cwd: "/tmp"), c.id: .kiro(session: c.session, cwd: "/tmp"),
-                            d.id: .orca(chat: "demo-chat"), e.id: .kiro(session: e.session, cwd: "/tmp"), f.id: .crew(slot: "chat-demo-1", cwd: "/tmp")]
+                            d.id: .orca(chat: "demo-chat"), e.id: .kiro(session: e.session, cwd: "/tmp"), f.id: .kiro(session: f.session, cwd: "/tmp")]
         rs.runningOverride = [e.id]
         func swatch(_ c: NSColor, _ w: CGFloat = 160, _ h: CGFloat = 100) -> ReplyAttachment? {
             ReplyFiles.attachment(image: NSImage(size: NSSize(width: w, height: h), flipped: false) { r in c.setFill(); r.fill(); NSColor.white.setFill(); NSBezierPath(rect: r.insetBy(dx: 20, dy: 30)).fill(); return true })

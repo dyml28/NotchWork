@@ -95,9 +95,6 @@ enum ClientScaleTest {
         // 「按工作」里点开第二个工作、「助手」里每类 bot 的详情等不是默认停着的样子
         scenes.append(("助手 · 总管详情", { AnyView(ClientAudit.page(BotsView(initial: BotAdmin.coordinatorKey))) }))
         if let b = BotAdmin.entries().first(where: { $0.kind == .builtin }) { scenes.append(("助手 · 内置 bot 详情", { AnyView(ClientAudit.page(BotsView(initial: b.key))) })) }
-        if let r = ActionStore.shared.runs.first {
-            scenes.append(("动作追问 · 一次执行的对话", { AnyView(ClientAudit.page(ActionChatView(runId: r.id, store: ActionStore.shared, back: {}))) }))
-        }
         for (n, v) in ClientAudit.subviews() { scenes.append((n, v)) }
 
         var problems: [String] = []
@@ -258,7 +255,7 @@ enum ClientScaleTest {
         // 文件 → 只看哪些结构（空 = 整个文件；前面带 - 的是排除）
         let scope: [(String, [String])] = [
             ("CodeReportView.swift", []), ("ClientRail.swift", []), ("ClientChat.swift", []), ("ClientShell.swift", []), ("Client.swift", []), ("BotAdminView.swift", []), ("ToolsView.swift", []),
-            ("WorkItemsClient.swift", []), ("ActionChatPage.swift", []), ("MemoryView.swift", ["-AsstMemoryRow"]),
+            ("WorkItemsClient.swift", []), ("ConversationPage.swift", []), ("MemoryView.swift", ["-AsstMemoryRow"]),
             ("NoteViews.swift", ["ClientNoteCard"]), ("ConvReply.swift", ["ReplyArea", "ReplyButton"]),
         ]
         let styles = "largeTitle|title|title2|title3|headline|subheadline|body|callout|footnote|caption|caption2"

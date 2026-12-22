@@ -364,7 +364,7 @@ enum AIRunner {
     }
 
     static func run(_ rt: AIRuntime, _ prompt: String, tools: [String], cwd: String, timeout: TimeInterval,
-                    resume: String? = nil, register: @escaping @Sendable (Process) -> Void = { _ in }) async -> AIOut {
+                    register: @escaping @Sendable (Process) -> Void = { _ in }) async -> AIOut {
         guard let r = rt.resolve() else { return AIOut(runtime: rt, error: rt.missingMsg) }
         var pre = r.pre
         if rt == .zcode {
@@ -372,9 +372,6 @@ enum AIRunner {
             pre = [entry]
         }
         var args = rt.oneShotArgs(prompt: prompt, tools: tools, fallback: r.fallback)
-        if rt == .kiro, let resume {
-            args.insert(contentsOf: ["--resume-id", resume], at: args.count - 1)
-        }
         // ZCode 在固定目录启动（找得到配置），用 --cwd 指到真正的工作目录
         if rt == .zcode { args += ["--cwd", cwd] }
         let dir = rt == .zcode ? ZCodeRuntime.workDir : cwd
@@ -417,13 +414,6 @@ enum AIRunner {
             .filter { !$0.isEmpty && !$0.hasPrefix("at ") && !$0.hasPrefix("> ") }
         if let e = lines.last(where: { $0.range(of: "error", options: .caseInsensitive) != nil }) { return String(e.prefix(200)) }
         return String(lines.suffix(2).joined(separator: " ").prefix(200))
-    }
-
-    /// 不支持接着聊的 AI：把前面的对话一起带上重问一次
-    static func replayPrompt(_ turns: [ActionTurn], _ next: String) -> String {
-        var s = "下面是我们前面的对话，请接着回答最后的追问。\n\n"
-        for t in turns.suffix(10) { s += (t.role == "user" ? "【我】" : "【你】") + String(t.text.prefix(4000)) + "\n\n" }
-        return s + "【我的追问】" + next
     }
 }
 

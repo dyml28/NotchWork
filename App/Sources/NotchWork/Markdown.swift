@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-// MARK: - AI 回复的 Markdown 显示（助手、Kiro Crew、AI 待办、对话里的回答共用）
+// MARK: - AI 回复的 Markdown 显示（助手、AI 待办、对话里的回答共用）
 // 块级结构自己解析：标题、段落、列表（含勾选项）、引用（里面可以再套格式）、代码块、表格、分隔线；
 // 行内的加粗、斜体、删除线、行内代码、链接交给系统 AttributedString(markdown:)。
 // 解析对任何输入都不崩：流式写到一半的表格、没闭合的代码块照样能显示。

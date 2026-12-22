@@ -40,7 +40,7 @@ struct AIBlockerRow: View {
                             Text(n).font(.system(size: FS.body)).foregroundStyle(Color(white: 0.75)).lineLimit(1)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("回到 \(c.tool) 里的这个对话")
+                }.buttonStyle(.plain).help(c.tool.lowercased().hasPrefix("kiro") ? "在工作台查看完整对话" : "回到 \(c.tool) 里的这个对话")
                 VStack(alignment: .trailing, spacing: 6) {
                     Text(c.tool).font(.system(size: FS.small)).foregroundStyle(Color(white: 0.45)).lineLimit(1).fixedSize()
                     if hover || replying {

@@ -413,7 +413,6 @@ enum Hub {
             case .failed?: throw HubError(message: s?.error ?? "发送失败")
             case .running?:
                 switch info.route {
-                case .crew, .crewFresh: return ["sent": true, "message": "已发到 Kiro Crew，正在后台回答，回答会显示在这条对话的卡片里"]
                 default: return ["sent": true, "message": "已发出，Kiro 正在后台回答，回答会显示在这条对话的卡片里"]
                 }
             case .sentLingee?: return ["sent": true, "message": "已发到灵基里的这个会话" + ((s?.answer ?? "").isEmpty ? "" : "（\(s!.answer)）")]
@@ -588,7 +587,7 @@ enum Hub {
     }
 
     static func runJSON(_ r: ActionRun, full: Bool) -> [String: Any] {
-        var j: [String: Any] = ["runId": r.id, "action": r.cardName, "status": ["running": "执行中", "ok": "做完了", "failed": "没成功", "needsReply": "做完了，最后在问你"][r.status] ?? r.status,
+        var j: [String: Any] = ["runId": r.id, "action": r.cardName, "status": ["running": "执行中", "ok": "做完了", "failed": "没成功"][r.status] ?? r.status,
                                 "summary": r.summary, "startedAt": ts(r.startedAt), "endedAt": ts(r.endedAt)]
         if full { j["output"] = String(r.fullText.prefix(4000)); j["values"] = r.values }
         return j

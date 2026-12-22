@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // MARK: - 手动新建 / 编辑 / 删除动作
-// 和「固化」走同一套动作卡文件（actions/<id>.json）：执行、确认、追问、完成、参数记忆、常用组合都不用另外处理。
+// 和「固化」走同一套动作卡文件（actions/<id>.json）：执行、确认、完成、参数记忆、常用组合都不用另外处理。
 
 /// 可勾选的工具：(kiro 工具名, 中文说明, 是否只读)
 let actionToolChoices: [(id: String, label: String, readOnly: Bool)] = [

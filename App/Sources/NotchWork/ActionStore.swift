@@ -90,7 +90,7 @@ struct ActionRun: Codable, Identifiable, Hashable {
     var icon: String
     var startedAt: Date
     var endedAt: Date? = nil
-    /// running / ok / failed / needsReply（AI 做完了但最后在问我）
+    /// running / ok / failed
     var status: String = "running"
     var summary: String = ""
     var fullText: String = ""
@@ -98,32 +98,16 @@ struct ActionRun: Codable, Identifiable, Hashable {
     var cwd: String = ""
     var values: [String: String] = [:]
     var mode: String = "ai"
-    /// 主人点了「完成」：面板上不再显示，但记录留在历史文件里（找可固化流程时要看失败率和追问次数）
+    /// 主人点了「完成」：面板上不再显示，但记录留在历史文件里
     var done: Bool? = nil
     /// 填好参数后发给 Kiro 的提示词（不含后台说明）
     var prompt: String? = nil
-    /// 做完之后主人追问了几次
-    var followUps: Int? = nil
-    /// 应用自己存的对话（Kiro 自己的记录读不到时兜底显示）
-    var turns: [ActionTurn]? = nil
     /// 这次用的哪个 AI（AIRuntime 的值）；nil = 老记录，都是 Kiro
     var ai: String? = nil
     var isRunning: Bool { status == "running" }
     var failed: Bool { status == "failed" }
     var isDone: Bool { done == true }
     var runtime: AIRuntime { AIRuntime(rawValue: ai ?? "") ?? .kiro }
-    /// Kiro 靠对话编号接着聊；别的 AI 把前面的对话带上重问，有内容就能追问
-    var hasChat: Bool {
-        guard mode != "script" else { return false }
-        if runtime == .kiro { return (sessionId ?? "").isEmpty == false }
-        return !(turns ?? []).filter { $0.role == "assistant" }.isEmpty
-    }
-}
-
-struct ActionTurn: Codable, Hashable {
-    var role: String   // user / assistant
-    var text: String
-    var at: Date
 }
 
 /// AI 找出来的候选
@@ -294,12 +278,6 @@ final class ActionStore: ObservableObject {
     @Published var lastDiscover: Date? = nil
     /// 调试：置为 true 时不弹系统通知
     var quiet = false
-    /// 正在回答追问的执行（执行编号）；pending 是主人刚发出、还没落到 Kiro 记录里的那句话
-    @Published var chatBusy: Set<String> = []
-    @Published var chatPending: [String: String] = [:]
-    @Published var chatError: [String: String] = [:]
-    /// 点「继续追问」时由应用接上：打开客户端窗口里的追问页
-    var onOpenChat: (String) -> Void = { _ in }
 
     private var procs: [String: Process] = [:]
     private var discoverProc: Process?
@@ -317,15 +295,12 @@ final class ActionStore: ObservableObject {
         guard let r = runs.first(where: { $0.cardId == c.id }), !r.isDone else { return nil }
         return r
     }
-    /// 还没点「完成」、能追问的执行
-    var openChats: [ActionRun] { runs.filter { !$0.isDone && !$0.isRunning && $0.hasChat } }
     func run(byId id: String) -> ActionRun? { runs.first { $0.id == id } }
 
     func markDone(_ rid: String) {
         guard let i = runs.firstIndex(where: { $0.id == rid }), !runs[i].isRunning else { return }
         runs[i].done = true; saveHistory()
     }
-    func openChat(_ rid: String) { onOpenChat(rid) }
 
     init() {
         try? FileManager.default.createDirectory(atPath: stateDir, withIntermediateDirectories: true)
@@ -414,6 +389,7 @@ final class ActionStore: ObservableObject {
             runs = r.map { x in
                 // 应用重启时还在「执行中」的，其实已经断了
                 var x = x
+                if x.status == "needsReply" { x.status = "ok" } // 旧版已返回结果的动作
                 if x.isRunning { x.status = "failed"; x.summary = "应用重启，这次执行被中断"; x.endedAt = Date() }
                 return x
             }
@@ -444,8 +420,8 @@ final class ActionStore: ObservableObject {
     func trouble(_ c: ActionCard) -> String? {
         let rs = runs.filter { $0.cardId == c.id && !$0.isRunning }.prefix(5)
         guard rs.count >= 3 else { return nil }
-        let bad = rs.filter { $0.failed || $0.status == "needsReply" }.count
-        return bad * 2 >= rs.count ? "最近 \(rs.count) 次有 \(bad) 次失败或要追问，可能该改提示词" : nil
+        let bad = rs.filter { $0.failed }.count
+        return bad * 2 >= rs.count ? "最近 \(rs.count) 次有 \(bad) 次未成功，可能该改提示词" : nil
     }
 
     // MARK: 拼提示词
@@ -517,9 +493,7 @@ final class ActionStore: ObservableObject {
         else if o.status != "success" && o.text.isEmpty {
             finish(rid, "failed", "没跑成功" + (o.errTail.isEmpty ? "" : "：" + o.errTail), o.text, o.sessionId)
         } else {
-            let last = o.text.split(separator: "\n").last.map(String.init) ?? ""
-            let asks = last.hasSuffix("?") || last.hasSuffix("？")
-            finish(rid, asks ? "needsReply" : "ok", String(o.text.prefix(200)), o.text, o.sessionId)
+            finish(rid, "ok", String(o.text.prefix(200)), o.text, o.sessionId)
         }
     }
 
@@ -537,14 +511,10 @@ final class ActionStore: ObservableObject {
         guard let i = runs.firstIndex(where: { $0.id == rid }) else { return }
         runs[i].status = status; runs[i].summary = summary; runs[i].fullText = full
         runs[i].endedAt = Date(); runs[i].sessionId = sid
-        if runs[i].mode != "script" {
-            runs[i].turns = [ActionTurn(role: "user", text: runs[i].prompt ?? "", at: runs[i].startedAt)]
-            if !full.isEmpty { runs[i].turns?.append(ActionTurn(role: "assistant", text: full, at: Date())) }
-        }
         procs[rid] = nil; stopped.remove(rid)
         saveHistory()
         let r = runs[i]
-        let title = (status == "ok" ? "✅ " : status == "needsReply" ? "💬 " : "⚠️ ") + r.cardName + (status == "ok" ? " 做完了" : status == "needsReply" ? " 想问你一句" : " 没成功")
+        let title = (status == "ok" ? "✅ " : "⚠️ ") + r.cardName + (status == "ok" ? " 做完了" : " 没成功")
         notify(title, summary)
     }
 
@@ -568,42 +538,6 @@ final class ActionStore: ObservableObject {
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         p.arguments = ["-e", "display notification \"\(esc(String(body.prefix(140))))\" with title \"\(esc(title))\""]
         try? p.run()
-    }
-
-    // MARK: 继续追问（在应用里，不再开终端）
-
-    static let followWrapper = "【桌宠追问】这是后台回答，不要运行 worktrack，不要登记对话跟进。\n\n"
-
-    /// 接着这次对话问：Kiro 用 --resume-id <编号> 接上（工具只放开这个动作允许的）；
-    /// 别的 AI 没有统一的接续方式，就把应用自己存的前面几轮一起带上重问一次
-    func followUp(_ rid: String, _ text: String) {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, !chatBusy.contains(rid), let r = run(byId: rid), r.hasChat else { return }
-        let rt = r.runtime
-        guard rt.installed else { chatError[rid] = rt.switchedOff ? "这次是用 \(rt.label) 跑的，" + ToolSwitch.offMsg(rt.label) : "本机没找到 \(rt.cli)（这次是用 \(rt.label) 跑的），可以到「设置 → 外部工具」安装"; return }
-        let tools = cards.first(where: { $0.id == r.cardId })?.tools ?? ["fs_read", "grep", "glob"]
-        chatBusy.insert(rid); chatPending[rid] = t; chatError[rid] = nil
-        let prompt = rt == .kiro ? Self.followWrapper + t : Self.followWrapper + AIRunner.replayPrompt(r.turns ?? [], t)
-        let resume = rt == .kiro ? r.sessionId : nil
-        Task {
-            let o = await AIRunner.run(rt, prompt, tools: tools, cwd: r.cwd, timeout: 900, resume: resume)
-            self.chatBusy.remove(rid); self.chatPending[rid] = nil
-            guard let i = self.runs.firstIndex(where: { $0.id == rid }) else { return }
-            if o.timedOut { self.chatError[rid] = "超过 15 分钟没回答完，已停止"; return }
-            if let e = o.problem { self.chatError[rid] = e; return }
-            var turns = self.runs[i].turns ?? []
-            turns.append(ActionTurn(role: "user", text: t, at: Date()))
-            turns.append(ActionTurn(role: "assistant", text: o.text, at: Date()))
-            self.runs[i].turns = turns
-            self.runs[i].followUps = (self.runs[i].followUps ?? 0) + 1
-            self.runs[i].fullText = o.text
-            self.runs[i].summary = String(o.text.prefix(200))
-            let last = o.text.split(separator: "\n").last.map(String.init) ?? ""
-            self.runs[i].status = last.hasSuffix("?") || last.hasSuffix("？") ? "needsReply" : "ok"
-            self.runs[i].endedAt = Date()
-            self.saveHistory()
-            self.notify("💬 " + self.runs[i].cardName + " 回答了", String(o.text.prefix(140)))
-        }
     }
 
     // MARK: 找可固化的流程（只在手动点按钮时运行）
@@ -656,7 +590,7 @@ final class ActionStore: ObservableObject {
         请读文件 \(digest)，那是我最近发给 AI 的话、对话登记，以及已固化动作的执行记录。只许读文件，不要运行任何命令，不要改任何文件。
 
         任务一：找出我反复让 AI 做的、步骤基本固定的事（至少出现 2 次，或明显是日常例行的事，如提交代码、写日报、录缺陷）。一次性的探索、排查、讨论不算。已在「主人已忽略」里的不要再推荐；已固化的动作不要重复推荐。
-        任务二：看「已固化的动作与最近执行」，如果某个动作经常失败、跑完还在问我，或我事后追问的次数多（素材里写了失败、还在问、追问各几次），给出改进后的完整提示词。没有就返回空数组。
+        任务二：看「已固化的动作与最近执行」，如果某个动作经常失败或未完成任务，给出改进后的完整提示词。没有就返回空数组。
         任务三：看「已固化动作的参数记录」（每个参数填过的值和次数、最近几次整组参数）：
           · 某个参数几乎总填同一个值 → 建议把它设成默认值（kind=default，写 param 和 value，value 必须是记录里真有的值）；
           · 几个参数的值总是一起出现 → 建议合并成常用组合（kind=combo，values 写这几个参数各自的值，至少两个参数）；
