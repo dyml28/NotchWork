@@ -7,12 +7,24 @@ struct FeatureHint: Codable, Hashable {
 struct FeatureSource {
     let hint: FeatureHint
     let time: String
-    let url: String?
+    var request: ReportRequest?
+    var url: String? { request?.url }
+}
+
+struct ReportRequest: Codable, Hashable {
+    let project, ref, kind, url: String
+    let targetBranch: String?
+
+    var label: String {
+        let action = kind == "merged" ? "已合入" : "待合入"
+        return "\(project) \(ref) · \(action) \(targetBranch ?? "（目标分支未知）")"
+    }
 }
 
 struct ProductFeature: Codable, Identifiable {
     let title: String
     let stages, projects, links: [String]
+    let requests: [ReportRequest]
     var id: String { title }
 }
 
@@ -32,7 +44,14 @@ extension CodeReport {
             } else if entry.kind != "ahead" || !entry.title.hasPrefix("Merge ") {
                 let hint = FeatureHint(project: entry.project, branch: entry.branch, kind: entry.kind,
                                        subject: String(entry.title.prefix(180)))
-                result.append(FeatureSource(hint: hint, time: entry.time, url: entry.url))
+                let request = entry.url.map { url in
+                    // Older GitLab snapshots stored both branches in the classification hint.
+                    let pair = entry.branch.components(separatedBy: " → ")
+                    let target = entry.targetBranch ?? (pair.count == 2 ? pair.last : nil)
+                    return ReportRequest(project: entry.project, ref: entry.ref, kind: entry.kind,
+                                         url: url, targetBranch: target)
+                }
+                result.append(FeatureSource(hint: hint, time: entry.time, request: request))
             }
         }
         for batch in trees.values {
@@ -49,7 +68,7 @@ extension CodeReport {
             }
             let hint = FeatureHint(project: first.project, branch: first.branch, kind: "dirty",
                                    subject: modules.sorted().prefix(60).joined(separator: " "))
-            result.append(FeatureSource(hint: hint, time: first.time, url: nil))
+            result.append(FeatureSource(hint: hint, time: first.time, request: nil))
         }
         return result.sorted { a, b in
             if a.time != b.time { return a.time > b.time }
@@ -73,8 +92,9 @@ extension CodeReport {
         let items = groups.compactMap { title, parts -> ProductFeature? in
             let projects = Set(parts.map { $0.hint.project }).sorted()
             guard query.isEmpty || ([title] + projects).contains(where: { $0.localizedCaseInsensitiveContains(query) }) else { return nil }
+            let requests = Set(parts.compactMap(\.request)).sorted { $0.url < $1.url }
             return ProductFeature(title: title, stages: Set(parts.map { $0.hint.kind }).sorted(),
-                                  projects: projects, links: Set(parts.compactMap(\.url)).sorted())
+                                  projects: projects, links: requests.map(\.url), requests: requests)
         }.sorted { a,b in
             let left = groups[a.title]?.first?.time ?? "", right = groups[b.title]?.first?.time ?? ""
             return left == right ? a.title < b.title : left > right

@@ -70,6 +70,9 @@ class CodeReportTests(unittest.TestCase):
                                         ("ahead", "web", "2026-12-20T11:00:00")]:
                 rows.append(dict(kind=kind, repo=project, time=stamp, branch="dev", title="export", ref="abc"))
                 hints.append(dict(kind=kind, project=project, branch="dev", subject="export"))
+            rows[0].update(branch="dev → release/ios", url="https://git.kingdee.com/a/ios/-/merge_requests/7", ref="!7")
+            hints[0]["branch"] = rows[0]["branch"]
+            rows[1].update(targetBranch="main", url="https://github.com/a/web/pull/2", ref="#2")
             raw = dict(date=day, updated=day, repositories=2, trees=2, warnings=[], rows=rows)
             index = dict(hints=hints, labels={str(i): ["一键导出日报"] for i in range(3)})
             (folder / (day+".json")).write_text(json.dumps(raw))
@@ -85,6 +88,10 @@ class CodeReportTests(unittest.TestCase):
                 self.assertEqual(today["counts"], {"merged": 1})
                 self.assertEqual(today["total"], 1)
                 self.assertEqual(today["rows"][0]["title"], "一键导出日报")
+                requests = today["rows"][0]["requests"]
+                self.assertEqual({r["ref"]: r["targetBranch"] for r in requests},
+                                 {"!7": "release/ios", "#2": "main"})
+                self.assertNotIn("dev", json.dumps(requests))
                 all_days = hub.res(hub.ctl(home, "code", "list", "--q", "导出"))
                 self.assertEqual(all_days["total"], 1)
                 self.assertEqual(all_days["counts"], {"merged": 1, "ahead": 1})
@@ -92,6 +99,17 @@ class CodeReportTests(unittest.TestCase):
             finally:
                 proc.terminate()
                 proc.wait(timeout=10)
+
+    def test_github_target(self):
+        day = dt.datetime(2026, 12, 21)
+        pr = dict(html_url="https://github.com/a/web/pull/2", number=2,
+                  updated_at="2026-12-21T08:00:00Z", title="export")
+        search = json.dumps(dict(incomplete_results=False, items=[pr]))
+        for result, expected in [("main\n", "main"), (subprocess.CalledProcessError(1, "gh"), None)]:
+            with patch.object(report, "run", side_effect=["user", search, result]) as run:
+                row, = report.cloud("github.com", False, day)
+                self.assertEqual(row["targetBranch"], expected)
+                self.assertEqual(run.call_args.args[-3:], ("repos/a/web/pulls/2", "--jq", ".base.ref"))
 
     def test_merge_and_local_day(self):
         day = dt.datetime(2026, 12, 21)
@@ -102,6 +120,7 @@ class CodeReportTests(unittest.TestCase):
         with patch.object(report, "run", return_value=json.dumps([mr, old])):
             merged = list(report.cloud(report.HOST, True, day))
         self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["targetBranch"], "main")
         self.assertEqual(report.dedup(merged + [dict(merged[0], kind="open")]), merged)
         self.assertEqual(report.identity("git@git.kingdee.com:team/app.git", ""), merged[0]["repo"])
         self.assertEqual(report.identity("https://user:secret@git.kingdee.com/team/app.git", ""), merged[0]["repo"])

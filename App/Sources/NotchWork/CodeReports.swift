@@ -2,7 +2,7 @@ import SwiftUI
 
 struct CodeEntry: Codable {
     let kind, repo, title, ref, branch, time: String
-    let path, url: String?
+    let path, url, targetBranch: String?
     var project: String { String(repo.split(separator: "/").last ?? "") }
 
 }

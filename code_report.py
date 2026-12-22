@@ -136,6 +136,7 @@ def cloud(source, merged, day):
                 url = mr["web_url"]
                 repo = url.split("/-/merge_requests/")[0].split("/merge_requests/")[0]
                 ref = "!" + str(mr["iid"])
+                target = mr["target_branch"]
                 branch = mr["source_branch"] + " → " + mr["target_branch"]
                 stamp = mr["merged_at"] if merged else mr["updated_at"]
             else:
@@ -145,8 +146,16 @@ def cloud(source, merged, day):
             date = dt.datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone()
             if merged and date.date() != day.date():
                 continue
+            if source == "github.com":
+                target = None
+                try:
+                    endpoint = f"repos/{urlsplit(repo).path.strip('/')}/pulls/{mr['number']}"
+                    target = run("gh", "api", "--hostname", source, endpoint,
+                                 "--jq", ".base.ref").strip() or None
+                except (OSError, subprocess.SubprocessError):
+                    pass  # Keep the PR visible if the detail request fails.
             yield dict(kind="merged" if merged else "open", repo=identity(repo, ""),
-                       title=mr["title"], ref=ref, url=url, branch=branch,
+                       title=mr["title"], ref=ref, url=url, branch=branch, targetBranch=target,
                        time=date.replace(tzinfo=None).isoformat(timespec="seconds"))
         if len(result) < 100:
             return

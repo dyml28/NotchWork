@@ -133,12 +133,21 @@ struct CodeReportView: View {
             }.buttonStyle(.plain)
             if open {
                 Text(item.projects.joined(separator: " · ")).font(UI.meta).foregroundStyle(.secondary)
-                ForEach(item.links, id: \.self) { link in
-                    if let url = URL(string: link), url.scheme == "https" {
-                        Link("查看合并请求 ↗  " + url.lastPathComponent, destination: url).font(UI.meta)
+                ForEach(item.requests, id: \.url) { request in
+                    if let url = URL(string: request.url), url.scheme == "https" {
+                        Link(destination: url) {
+                            Text(verbatim: request.label + " ↗").font(UI.meta)
+                                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
             }
         }.uiCard()
+        .quoteMenu {
+            let date = history?.date ?? model.latest?.date ?? ""
+            let status = stages.filter { item.stages.contains($0.0) }.map { $0.1 }
+            return ChatQuote(key: "feature:" + date + item.title, kind: "代码日报 " + date, title: item.title,
+                             body: (item.projects + status + item.requests.map { $0.label + " " + $0.url }).joined(separator: " · "))
+        }
     }
 }
