@@ -29,7 +29,7 @@ struct ChatQuote: Identifiable, Equatable {
     /// 交给总管的说明：引用了哪些内容、怎么定位
     static func prompt(_ qs: [ChatQuote]) -> String {
         guard !qs.isEmpty else { return "" }
-        var s = "（主人在桌宠弹窗里引用了下面这些内容来问你，他的问题就是针对它们的。「定位」是给你查和操作用的，回答里不用复述这些编号）\n"
+        var s = "（主人引用了下面这些内容来问你，他的问题就是针对它们的。「定位」是给你查和操作用的，回答里不用复述这些编号）\n"
         for (i, q) in qs.enumerated() {
             s += "【引用\(qs.count > 1 ? "\(i + 1)" : "")】" + q.display
             if !q.context.isEmpty { s += "\n定位：" + q.context }
@@ -68,7 +68,7 @@ extension ChatQuote {
 
     static func conv(_ c: Conv) -> ChatQuote {
         var lines: [String] = []
-        lines.append((c.waitingMe ? "在等我" : "AI 在跑") + (c.work.isEmpty ? "" : " · " + c.work))
+        lines.append((!c.isOpen ? "已结束" : c.waitingMe ? "在等我" : "AI 在跑") + (c.work.isEmpty ? "" : " · " + c.work))
         if let n = c.next, !n.isEmpty { lines.append("下一步：" + n) }
         if let i = c.item, !i.isEmpty { lines.append("需求：" + i) }
         return ChatQuote(key: "conv:" + c.id, kind: "对话", title: c.title, body: lines.joined(separator: "\n"),
@@ -134,6 +134,8 @@ extension ChatQuote {
 @MainActor
 final class QuoteStore: ObservableObject {
     static let shared = QuoteStore()
+    static let client = QuoteStore()
+    @Published var expanded = false
     @Published private(set) var quotes: [ChatQuote] = []
     @Published var text = ""
     /// 每加一条引用加 1，让输入框重新拿到光标
@@ -150,12 +152,13 @@ final class QuoteStore: ObservableObject {
             withAnimation(.easeOut(duration: 0.15)) { quotes.append(q) }
         }
         focusTick += 1
+        guard self === Self.shared else { return }
         model?.onWantKey()
         watchEsc()
     }
     func remove(_ id: String) {
         withAnimation(.easeOut(duration: 0.15)) { quotes.removeAll { $0.id == id } }
-        if quotes.isEmpty { close() }
+        if quotes.isEmpty && self === Self.shared { close() }
     }
     func close() {
         withAnimation(.easeOut(duration: 0.15)) { quotes = [] }
@@ -181,7 +184,10 @@ final class QuoteStore: ObservableObject {
     /// 发送：切到助手页签，引用 + 问题作为一条主人消息交给总管
     func send() {
         let a = AssistantStore.shared
-        guard !quotes.isEmpty, !question.isEmpty, !a.busy, !AssistBackend.available.isEmpty else { return }
+        let available = AssistBackend.available
+        guard (self === Self.client || !quotes.isEmpty), !question.isEmpty, !a.busy, let first = available.first else { return }
+        if !available.contains(a.backend) { a.backend = first }
+        if self === Self.client { expanded = true }
         let qs = quotes, t = question
         if let m = model { m.preview = nil; m.detail = nil; m.tab = 6 }
         a.send(t, quotes: qs)
@@ -192,8 +198,29 @@ final class QuoteStore: ObservableObject {
 /// 条目上加右键菜单「引用到对话」
 extension View {
     func quoteMenu(_ make: @escaping () -> ChatQuote) -> some View {
-        contextMenu {
-            Button { QuoteStore.shared.add(make()) } label: { Label("引用到对话", systemImage: "quote.bubble") }
+        modifier(QuoteMenu(make: make))
+    }
+}
+
+private struct ClientQuoteKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var clientQuotes: Bool {
+        get { self[ClientQuoteKey.self] }
+        set { self[ClientQuoteKey.self] = newValue }
+    }
+}
+
+private struct QuoteMenu: ViewModifier {
+    @Environment(\.clientQuotes) var client
+    let make: () -> ChatQuote
+    func body(content: Content) -> some View {
+        content.contentShape(Rectangle()).contextMenu {
+            Button { (client ? QuoteStore.client : QuoteStore.shared).add(make()) } label: {
+                Label("引用到对话", systemImage: "quote.bubble")
+            }
         }
     }
 }

@@ -167,6 +167,9 @@ struct ReplyTextField: NSViewRepresentable {
     var onNavigate: ((Int) -> Void)? = nil
     /// 变了就重新拿光标（悬浮引用框里每加一条引用）
     var focusTick: Int = 0
+    var autofocus = true
+    var editorID: String? = nil
+    var verticalInset: CGFloat = 6
 
     func makeCoordinator() -> Coord { Coord(self) }
 
@@ -177,6 +180,7 @@ struct ReplyTextField: NSViewRepresentable {
         sv.autohidesScrollers = true
         sv.scrollerStyle = .overlay
         let tv = ReplyNSTextView(usingTextLayoutManager: false)
+        if let editorID { tv.identifier = NSUserInterfaceItemIdentifier(editorID) }
         tv.delegate = context.coordinator
         tv.isRichText = false
         tv.importsGraphics = false
@@ -188,7 +192,7 @@ struct ReplyTextField: NSViewRepresentable {
         tv.isVerticallyResizable = true
         tv.isHorizontallyResizable = false
         tv.autoresizingMask = [.width]
-        tv.textContainerInset = NSSize(width: 6, height: 6)
+        tv.textContainerInset = NSSize(width: 6, height: verticalInset)
         tv.textContainer?.lineFragmentPadding = 0
         tv.textContainer?.widthTracksTextView = true
         let color: NSColor = dark ? NSColor(white: 0.92, alpha: 1) : .labelColor
@@ -204,7 +208,7 @@ struct ReplyTextField: NSViewRepresentable {
         context.coordinator.focusTick = focusTick
         tv.registerForDraggedTypes([.fileURL, .tiff, .png] + tv.registeredDraggedTypes)
         sv.documentView = tv
-        DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
+        if autofocus { DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) } }
         return sv
     }
 

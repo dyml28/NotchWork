@@ -55,10 +55,17 @@ enum ClientWinTest {
               "用系统标准标题栏：界面从标题栏下面开始，不盖住标题栏（标题栏高 \(Int(w.frame.height - w.contentLayoutRect.maxY)) 点）")
         let pages = Page.allCases
         var i = 0
+        func hasChat(_ v: NSView) -> Bool {
+            v.identifier?.rawValue == "client.chat" || v.subviews.contains(where: hasChat)
+        }
         func next() {
+            if i > 0, let view = w.contentView {
+                view.layoutSubtreeIfNeeded()
+                check(hasChat(view) == (nav.page != .settings), "底部对话框显示范围 · " + nav.page.rawValue)
+            }
             if i < pages.count { nav.page = pages[i]; i += 1; DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: next); return }
             if let out = ProcessInfo.processInfo.environment["NOTCH_CLIENTWIN_SHOT"], let v = w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
-                nav.page = .today
+                nav.page = .workItems
                 v.layoutSubtreeIfNeeded(); v.cacheDisplay(in: v.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
             }

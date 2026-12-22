@@ -40,15 +40,16 @@ struct AITodoTab: View {
     @ObservedObject private var conversations = Store.shared
 
     var body: some View {
-        let blockers = conversations.followUps(blocked: true)
+        let blockers = conversations.aiBlockers
         VStack(alignment: .leading, spacing: 8) {
             header
+            DigestEntry { model.detail = "digest" }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     if !blockers.isEmpty {
                         hint("对话中需要你介入 · \(blockers.count)")
-                        ForEach(blockers, id: \.conv.id) { x in
-                            ConvRemindRow(c: x.conv, why: .decide, model: model, followUp: x.kind)
+                        ForEach(blockers) { c in
+                            AIBlockerRow(c: c, model: model)
                         }
                     }
                     if !todo.loaded {
@@ -74,7 +75,7 @@ struct AITodoTab: View {
             }.font(.system(size: FS.button)).foregroundStyle(warnRed)
         } else {
             HStack(spacing: 4) {
-                let n = todo.pendingCount + conversations.followUps(blocked: true).count, r = todo.repliedCount
+                let n = todo.pendingCount + conversations.aiBlockers.count, r = todo.repliedCount
                 Text("待处理 \(n)" + (r > 0 ? " · 已回复 \(r)" : ""))
                 if let w = todo.warnings.values.first { Text("· " + w).foregroundStyle(warnRed).lineLimit(1) }
                 Spacer()

@@ -316,6 +316,17 @@ struct NoteDetail: View {
 // MARK: - 客户端里的备忘卡片：一直是编辑状态，改了自动保存
 // noteID 为空表示新建的空白卡，打字后才真正记下一条
 
+private extension NoteAutosaver {
+    func currentQuote() -> ChatQuote {
+        let text = (c.tv?.string ?? "").replacingOccurrences(of: "\u{FFFC}", with: "")
+        if let id = noteID, var n = store.notes.first(where: { $0.id == id }) {
+            if !text.isEmpty { n.text = text }
+            return .note(n)
+        }
+        return ChatQuote(key: "draft:" + text, kind: "备忘", title: "新备忘", body: ChatQuote.clip(text, 1500))
+    }
+}
+
 struct ClientNoteCard: View {
     @ObservedObject private var zoom = ClientZoom.shared
     var noteID: String?
@@ -349,10 +360,11 @@ struct ClientNoteCard: View {
                 else { Button("删") { saver.deleteNote(); if let id = noteID { store.deleteNote(id) } } }
             }
         }
-        .padding(cz(12))
-        .background(Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: cz(10)))
+        .uiCard()
+        .quoteMenu { saver.currentQuote() }
         .onAppear {
             saver.attach(noteID)
+            c.wholeNoteQuote = { [weak saver] in saver?.currentQuote() ?? ChatQuote(key: "empty", kind: "备忘", title: "新备忘") }
             saver.onCreated = onCreated
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                 if let n { c.load(n.text, legacy: n.images, fmt: n.fmt) }

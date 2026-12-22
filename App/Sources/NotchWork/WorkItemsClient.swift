@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// MARK: - 客户端「需求事项 → 工作项」页：弹窗里不显示的已归档工作项在这里看
+// MARK: - 客户端「工作项」页：弹窗里不显示的已归档工作项在这里看
 // 两个分段：进行中（和弹窗一样，没归档的）、已归档；搜索框搜标题和编号，搜的时候两边一起搜，归档的标「已归档」。
 // 只看不改：同步、一键执行还在弹窗的「工作项」页签里做。
 
@@ -38,8 +38,8 @@ struct WorkItemsClientView: View {
                 .font(UI.meta).foregroundStyle(.secondary).padding(.horizontal, UI.pad)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: UI.row) {
-                    if store.result == nil { EmptyLine(t: "还没同步过：在弹窗「工作项」页签点「同步」") }
-                    else if list.isEmpty { EmptyLine(t: searching ? "没搜到「\(query)」" : (showArchived ? "没有归档的工作项" : "没有要跟的工作项")) }
+                    if store.result == nil { ClientEmptyState(icon: "arrow.triangle.2.circlepath", title: "尚未同步工作项", hint: "在桌宠弹窗的「工作项」页点击「同步」。") }
+                    else if list.isEmpty { ClientEmptyState(icon: "checklist", title: searching ? "没搜到「\(query)」" : (showArchived ? "没有归档的工作项" : "没有要跟的工作项")) }
                     ForEach(WorkItemJudge.groups(list), id: \.workspace) { g in
                         SectionTitle(t: g.workspace, sub: "\(g.list.count)")
                         ForEach(g.list) { WorkItemClientRow(item: $0, archived: $0.archived()) }
@@ -93,5 +93,6 @@ struct WorkItemClientRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .uiCard(padding: cz(10))
+        .quoteMenu { .workItem(item) }
     }
 }

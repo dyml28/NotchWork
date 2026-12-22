@@ -80,8 +80,8 @@ enum ClientScaleTest {
                 check(content.width >= want.width - 0.5 && content.height >= want.height - 0.5, "\(Int(p))%：窗口不比最小尺寸小（现在 \(Int(content.width))×\(Int(content.height))）")
                 check(w.frame.width <= sv.width + 0.5 && w.frame.height <= sv.height + 0.5, "\(Int(p))%：窗口没超出屏幕")
                 if shoot && p == 200 {
-                    nav.page = .today
-                    after(0.5) { snapView(w.contentView!, (out as NSString).appendingPathComponent("200-真窗口-今天.png")); windowCheck(Array(pcts.dropFirst()), next) }
+                    nav.page = .workItems
+                    after(0.5) { snapView(w.contentView!, (out as NSString).appendingPathComponent("200-真窗口-工作项.png")); windowCheck(Array(pcts.dropFirst()), next) }
                 } else { windowCheck(Array(pcts.dropFirst()), next) }
             }
         }
@@ -138,7 +138,7 @@ enum ClientScaleTest {
                 after(0.4) {
                     let all = pdfTexts(w.contentView!)
                     if ProcessInfo.processInfo.environment["NOTCH_CLIENTSCALE_DUMP"] != nil { print("[pv] " + all.map { "\($0.text.prefix(12).replacingOccurrences(of: "\n", with: "⏎"))=\($0.size)" }.joined(separator: " | ")) }
-                    let sizes = all.filter { $0.text.contains("恢复默认") || $0.text == "对话" }.map(\.size)
+                    let sizes = all.filter { $0.text.contains("恢复默认") || $0.text == "工作项" }.map(\.size)
                     check(zoom.committed == before && zoom.pct == 150, "拖动中只预览：没存、没整页重建（定下的还是 \(Int(before))%，显示 \(Int(zoom.pct))%）")
                     check(sizes.count >= 2 && sizes.allSatisfy { abs($0 - 19.5) < 0.6 }, "拖动中设置页已按 150% 重画：左侧菜单和设置页的字号 \(sizes.map { String(format: "%.1f", $0) }.joined(separator: "/"))（应为 19.5）")
                     zoom.commit(100)
@@ -257,7 +257,7 @@ enum ClientScaleTest {
         let dir = (#filePath as NSString).deletingLastPathComponent
         // 文件 → 只看哪些结构（空 = 整个文件；前面带 - 的是排除）
         let scope: [(String, [String])] = [
-            ("ClientShell.swift", []), ("Client.swift", []), ("BotAdminView.swift", []), ("ToolsView.swift", []),
+            ("CodeReportView.swift", []), ("ClientRail.swift", []), ("ClientChat.swift", []), ("ClientShell.swift", []), ("Client.swift", []), ("BotAdminView.swift", []), ("ToolsView.swift", []),
             ("WorkItemsClient.swift", []), ("ActionChatPage.swift", []), ("MemoryView.swift", ["-AsstMemoryRow"]),
             ("NoteViews.swift", ["ClientNoteCard"]), ("ConvReply.swift", ["ReplyArea", "ReplyButton"]),
         ]
@@ -337,11 +337,6 @@ enum ClientAudit {
     /// 客户端里会弹出的小窗口（popover）的内容：和真弹出来时是同一个视图
     static func subviews() -> [(String, () -> AnyView)] {
         var l: [(String, () -> AnyView)] = []
-        let s = Store.shared
-        if let c = s.open.first ?? s.data.conversations.first {
-            l.append(("弹出 · 全部对话「回复」小窗口", { AnyView(page(ReplyPopover(c: c))) }))
-            l.append(("弹出 · 归到「新的工作…」小窗口", { AnyView(page(NamePopover(placeholder: "新工作的名字", button: "确定", width: 200, text: .constant(""), action: {}))) }))
-        }
         l.append(("弹出 · 记忆「新分组」小窗口", { AnyView(page(NamePopover(placeholder: "这组记什么主题", button: "新建", width: 200, text: .constant("工作习惯"), action: {}))) }))
         return l
     }

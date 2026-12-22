@@ -180,7 +180,7 @@ enum ReplyKeysTest {
     }
 }
 
-/// 演示数据截图：弹窗里展开的对话卡片、客户端里的对话卡片
+/// 演示数据截图：弹窗里展开的对话卡片
 @MainActor
 enum ReplySnap {
     static func demoConv(_ id: String, _ title: String, _ next: String, who: String = "me") -> Conv {
@@ -237,11 +237,7 @@ enum ReplySnap {
             rs.demoComposing = [a.id, d.id]
             shot(AnyView(NotchExpanded(model: m2, store: Store.shared).background(Color(red: 0.07, green: 0.06, blue: 0.10)).environment(\.colorScheme, .dark)), 460, 640, "popup-compose.png", dark: true) {
                 rs.demoComposing = []
-                shot(AnyView(NavigationStack { ScrollView { VStack(spacing: 10) {
-                    ForEach([a, b, c, d, e, f]) { x in ConvCard(c: x, showWork: true) { Button("结束") {} } }
-                }.padding(16) } }.environmentObject(Store.shared)), 880, 760, "client.png", dark: false) {
-                    print("[replysnap] done"); done()
-                }
+                print("[replysnap] done"); done()
             }
         }
         }

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct CodeReportView: View {
+    @ObservedObject private var zoom = ClientZoom.shared
     @ObservedObject private var tasks = DailyTasks.shared
     @ObservedObject private var digest = DigestEngine.shared
     @ObservedObject var model = CodeReports.shared
@@ -18,49 +19,49 @@ struct CodeReportView: View {
     ]
 
     var body: some View {
-        VStack(spacing: UI.gap) {
-            HStack {
-                Text("代码日报 · 功能进展").font(UI.title)
-                Spacer()
-                Menu(history?.date ?? model.latest?.date ?? "历史") {
-                    ForEach(model.dates, id: \.self) { date in
-                        Button(date) {
+        VStack(spacing: UI.row) {
+            HStack(spacing: UI.row) {
+                Text(Page.code.rawValue).font(UI.title).fixedSize()
+                if let report = history ?? model.latest {
+                    Text("\(report.updated.suffix(8)) 更新").font(UI.meta).foregroundStyle(.secondary)
+                        .lineLimit(1).help("每日 \(tasks.timeLabel) 开始整理")
+                    if !report.warnings.isEmpty {
+                        ZMenu("部分未覆盖", plain: true, font: UI.meta) {
+                            report.warnings.map { ZMenuItem(title: $0, enabled: false) }
+                        }.fixedSize().foregroundStyle(.orange)
+                    }
+                }
+                Spacer(minLength: 0)
+                ZMenu(history?.date ?? model.latest?.date ?? "历史") {
+                    model.dates.map { date in
+                        ZMenuItem(title: date, checked: date == (history?.date ?? model.latest?.date)) {
                             history = date == model.dates.first ? nil : try? model.load(date)
                             readError = history == nil && date != model.dates.first
                             expanded.removeAll()
                         }
                     }
                 }.fixedSize()
-                if model.running { ProgressView().controlSize(.small) }
-                Button { Task { history = nil; readError = false; await model.refresh() } } label: {
+                if model.running { ProgressView().controlSize(UI.smallControl) }
+                Button { Task { history = nil; expanded.removeAll(); readError = false; await model.refresh() } } label: {
                     Label(model.running ? "整理中" : "立即整理", systemImage: "arrow.clockwise")
                 }.disabled(model.running || tasks.running || digest.running)
-            }
+            }.frame(height: cz(44))
             if !model.error.isEmpty { Text(model.error).foregroundStyle(.red) }
             if readError { Text("该日报无法读取").foregroundStyle(.orange) }
             if let report = history ?? model.latest {
                 dashboard(report)
             } else {
-                ContentUnavailableView(model.running ? "正在整理代码" : "暂无日报", systemImage: "chevron.left.forwardslash.chevron.right")
+                ClientEmptyState(icon: "chevron.left.forwardslash.chevron.right", title: model.running ? "正在整理代码" : "暂无日报")
             }
-        }.padding(UI.pad).frame(maxHeight: .infinity, alignment: .top)
+        }.padding(.horizontal, UI.pad).frame(maxHeight: .infinity, alignment: .top)
     }
 
     private func dashboard(_ report: CodeReport) -> some View {
         let summary = report.features(today: today, query: query)
         let features = summary.items.filter { selected.isEmpty || $0.stages.contains(selected) }
-        return VStack(spacing: UI.gap) {
-            HStack {
-                Text("\(report.updated.suffix(8)) 更新 · 每日 \(tasks.timeLabel) 开始")
-                Spacer()
-                if !report.warnings.isEmpty {
-                    Menu("部分未覆盖") {
-                        ForEach(report.warnings, id: \.self) { Text($0) }
-                    }.fixedSize().foregroundStyle(.orange)
-                }
-            }.font(UI.meta).foregroundStyle(.secondary)
+        return VStack(spacing: UI.row) {
             if report.index == nil {
-                ContentUnavailableView(model.running ? "正在归纳功能点" : "尚未归纳功能点", systemImage: "sparkles")
+                ClientEmptyState(icon: "sparkles", title: model.running ? "正在归纳功能点" : "尚未归纳功能点")
             } else {
                 HStack(spacing: UI.row) {
                     ForEach(stages, id: \.0) { stage in
@@ -68,30 +69,23 @@ struct CodeReportView: View {
                     }
                 }
                 HStack {
-                    TextField("搜索功能或产品", text: $query).textFieldStyle(.roundedBorder)
-                    Picker("", selection: $today) {
-                        Text("当日变动").tag(true)
-                        Text("含历史积压").tag(false)
-                    }.pickerStyle(.segmented).fixedSize()
-                }
-                HStack {
-                    Text("\(features.count) 个功能点").font(UI.section)
-                    if !selected.isEmpty { Button("清除筛选") { selected = "" }.buttonStyle(.link) }
-                    Spacer()
-                    Text("同一功能可能有多个状态").font(UI.meta).foregroundStyle(.secondary)
+                    TextField("搜索功能或产品", text: $query).textFieldStyle(ZFieldStyle())
+                    Text("\(features.count) 个功能点").font(UI.meta).foregroundStyle(.secondary).fixedSize()
+                    if !selected.isEmpty { Button("清除筛选") { selected = "" }.buttonStyle(.link).fixedSize() }
+                    SegTabs(items: [(true, "当日变动"), (false, "含历史积压")], selection: $today).fixedSize()
                 }
                 ScrollView {
                     LazyVStack(spacing: UI.row) {
                         ForEach(features) { item in feature(item) }
                         if features.isEmpty { Text("没有匹配的已识别功能").foregroundStyle(.secondary).padding() }
-                    }
-                }
+                        Text("同一功能可有多个状态 · 未推送按本地远端引用估算 · 合入仅含我创建的 MR / PR")
+                            .font(UI.meta).foregroundStyle(.secondary).padding(.vertical, UI.row)
+                    }.padding(.horizontal, 2)
+                }.frame(maxHeight: .infinity)
                 if !summary.uncertain.isEmpty {
                     let names = stages.filter { summary.uncertain.contains($0.0) }.map { $0.1 }
                     Text("\(names.joined(separator: "、"))有改动无法确定功能，未计入").font(UI.meta).foregroundStyle(.orange)
                 }
-                Text("AI 按产品功能归纳 · 未推送按本地远端引用估算 · 合入仅含我创建的 MR / PR")
-                    .font(UI.meta).foregroundStyle(.secondary)
             }
         }
     }
@@ -100,17 +94,23 @@ struct CodeReportView: View {
         let active = selected == s.0
         let count = items.filter { $0.stages.contains(s.0) }.count
         return Button { selected = active ? "" : s.0 } label: {
-            VStack(alignment: .leading, spacing: UI.row) {
-                Label(s.1, systemImage: s.2).font(UI.section).foregroundStyle(s.3)
-                HStack(alignment: .firstTextBaseline) {
-                    Text("\(count)").font(.system(size: cz(26), weight: .bold, design: .rounded))
-                    Text("项功能").font(UI.meta).foregroundStyle(.secondary)
-                }
-                ProgressView(value: Double(count), total: Double(max(1, items.count))).tint(s.3)
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(UI.gap)
-                .background(s.3.opacity(active ? 0.19 : 0.08), in: RoundedRectangle(cornerRadius: UI.radius))
-                .overlay(RoundedRectangle(cornerRadius: UI.radius).stroke(active ? s.3 : .clear))
+            HStack(spacing: cz(6)) {
+                Image(systemName: s.2).foregroundStyle(s.3)
+                Text(s.1).font(UI.callout).lineLimit(1)
+                Spacer(minLength: 0)
+                Text("\(count)").font(UI.section).monospacedDigit().foregroundStyle(s.3)
+            }
+            .padding(.horizontal, cz(10)).frame(height: cz(34))
+            .background(s.3.opacity(active ? 0.17 : 0.07), in: RoundedRectangle(cornerRadius: UI.chipRadius))
+            .overlay(RoundedRectangle(cornerRadius: UI.chipRadius).stroke(active ? s.3 : .clear))
+            .contentShape(Rectangle())
         }.buttonStyle(.plain)
+        .quoteMenu {
+            let date = history?.date ?? model.latest?.date ?? ""
+            let names = items.filter { $0.stages.contains(s.0) }.map { $0.title }
+            return ChatQuote(key: "metric:" + date + s.0, kind: "代码日报 " + date, title: s.1,
+                             body: ChatQuote.clip(names.joined(separator: "\n"), 1500))
+        }
     }
 
     private func feature(_ item: ProductFeature) -> some View {
@@ -142,7 +142,7 @@ struct CodeReportView: View {
                     }
                 }
             }
-        }.uiCard()
+        }.uiCard(padding: cz(9))
         .quoteMenu {
             let date = history?.date ?? model.latest?.date ?? ""
             let status = stages.filter { item.stages.contains($0.0) }.map { $0.1 }

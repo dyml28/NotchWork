@@ -64,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let d = ProcessInfo.processInfo.environment["NOTCH_RUN_SNAP"] { RunSnap.run(d) { NSApp.terminate(nil) }; return }
         // 调试用：带 NOTCH_PAGE=页面名 启动时直接打开客户端的这一页，方便截图核对
         if let p = ProcessInfo.processInfo.environment["NOTCH_PAGE"], let pg = Page(rawValue: p) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.nav.page = pg; self?.openClient(work: nil) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.nav.page = pg; self?.openClient() }
         }
         // 程序坞图标常驻：正式启动就切成普通应用，关客户端窗口也不切回去，只有退出应用才消失
         // （各种测试 / 截图模式在上面就返回了，仍是无图标的附属模式；Info.plist 里的 LSUIElement 也是为了它们）
@@ -77,20 +77,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 后台入口：命令行 notchctl 和「助手」页签的 bot 都通过它读写桌宠里的数据
         if let e = HubServer.shared.start() { NSLog("后台入口没起来：%@", e) }
         NotificationCenter.default.addObserver(forName: .openSettings, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { guard let self else { return }; self.nav.page = .settings; self.openClient(work: nil) }
+            MainActor.assumeIsolated { guard let self else { return }; self.nav.page = .settings; self.openClient() }
         }
-        ActionStore.shared.onOpenChat = { [weak self] rid in self?.nav.actionRun = rid; self?.nav.page = .actions; self?.openClient(work: nil) }
+        ActionStore.shared.onOpenChat = { [weak self] rid in self?.nav.actionRun = rid; self?.nav.page = .actions; self?.openClient() }
         TopicStore.shared.start()
         // 云之家里发给自己的消息交给总管（设置里开了才查）
         YzjSelfChat.shared.start()
-        notch = PetController(onOpenClient: { [weak self] work in self?.openClient(work: work) },
-                              onOpenNotes: { [weak self] in self?.nav.page = .notes; self?.openClient(work: nil) },
-                              onOpenActions: { [weak self] in self?.nav.page = .library; self?.openClient(work: nil) })
+        notch = PetController(onOpenClient: { [weak self] in self?.openClient() },
+                              onOpenNotes: { [weak self] in self?.nav.page = .notes; self?.openClient() },
+                              onOpenActions: { [weak self] in self?.nav.page = .library; self?.openClient() })
     }
 
     /// 点程序坞图标、或再次打开 App（比如在访达里双击）时：客户端没开就打开，开着就叫到前面
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        openClient(work: nil); return true
+        openClient(); return true
     }
 
     /// 关掉最后一个窗口不退出：小龙照常在，程序坞图标也在
@@ -103,8 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return c
     }()
 
-    func openClient(work: String?) {
-        if let w = work { nav.work = w; nav.page = .work }
+    func openClient() {
         client.show()
     }
 }

@@ -17,8 +17,6 @@ enum OpenSettings {
 /// 弹窗里的工作台共用的状态
 @MainActor
 final class NotchModel: ObservableObject {
-    @Published var focus: String? = nil
-    @Published var folded: Set<String> = []
     /// 助手 6、AI 待办 2、工作项 7、备忘 1。旧对话和动作入口已撤下。
     var onOpenActions: () -> Void = {}
     @Published var tab = 2   // 默认打开 AI 待办；之后记住上次所选
@@ -38,7 +36,7 @@ final class NotchModel: ObservableObject {
         if expanded.contains(id) { expanded.remove(id) } else { expanded.insert(id) }
     }
     var onToggle: (Bool) -> Void = { _ in }
-    var onOpenClient: (String?) -> Void = { _ in }
+    var onOpenClient: () -> Void = {}
     var onOpenNotes: () -> Void = {}
     /// 弹窗是否开着（备忘页签顶上的输入框：关弹窗时存好这条，打开时拿光标）
     @Published var panelOpen = false
@@ -101,7 +99,7 @@ final class PetController {
     private var lastWaiting = -1
     private var runningCount = 0
 
-    init(onOpenClient: @escaping (String?) -> Void, onOpenNotes: @escaping () -> Void, onOpenActions: @escaping () -> Void) {
+    init(onOpenClient: @escaping () -> Void, onOpenNotes: @escaping () -> Void, onOpenActions: @escaping () -> Void) {
         (pet, dragon) = Self.makePetWindow()
 
         let m = Self.margin, S = Self.popupSize
@@ -132,7 +130,7 @@ final class PetController {
         card.layer?.borderWidth = 1
         wrap.addSubview(card)
 
-        model.onOpenClient = { [weak self] w in self?.setOpen(false); onOpenClient(w) }
+        model.onOpenClient = { [weak self] in self?.setOpen(false); onOpenClient() }
         model.onOpenActions = { [weak self] in self?.setOpen(false); onOpenActions() }
         model.onOpenNotes = { [weak self] in self?.setOpen(false); onOpenNotes() }
         model.onToggle = { [weak self] e in self?.setOpen(e) }
@@ -262,7 +260,7 @@ final class PetController {
 
     private func refreshInfo() {
         let todo = AITodoStore.shared
-        let waiting = todo.pendingCount + Store.shared.followUps(blocked: true).count
+        let waiting = todo.pendingCount + Store.shared.aiBlockers.count
         let text: String
         if waiting > 0 { text = "\(waiting) 件事待处理" }
         else if runningCount > 0 { text = "\(runningCount) 个 AI 正在工作" }

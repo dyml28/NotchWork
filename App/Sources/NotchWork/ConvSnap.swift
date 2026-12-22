@@ -12,31 +12,21 @@ enum ConvSnap {
         func conv(_ who: String, _ stage: String?, _ next: String, status: String = "open") -> Conv {
             Conv(id: UUID().uuidString, tool: "Kiro", session: "s", work: "示例", title: "示例", next: next, who: who, size: "small", status: status, stage: stage)
         }
-        check(ConvRemind.reason(conv("me", nil, "决定用哪种方案")) == .decide, "AI 问了问题、要你决定 → 要你决定")
-        check(ConvRemind.reason(conv("me", "design", "确认交互稿里第 2 步要不要保留")) == .decide, "设计阶段但有要澄清的 → 要你决定")
-        check(ConvRemind.reason(conv("me", "design", "看方案，说开始实现")) == .start, "出完方案等你说开始 → 等你说开始")
-        check(ConvRemind.reason(conv("me", "design", "看一下交互稿")) == .start, "设计阶段、没写要澄清的 → 等你说开始")
-        check(ConvRemind.reason(conv("me", "todo", "")) == .start, "方案定了还没动手 → 等你说开始")
-        check(ConvRemind.reason(conv("me", nil, "看一下结果")) == .reply, "其他轮到你回的 → 等你回复")
-        check(ConvRemind.reason(conv("me", nil, "测一下设置页")) == .reply, "普通下一步按等回复处理")
-        check(ConvRemind.reason(conv("ai", "dev", "等 worker 改完")) == nil, "AI 还在跑的不列")
-        check(ConvRemind.reason(conv("me", nil, "决定", status: "done")) == nil, "已完成的不列")
-
         let s = Store.shared
-        func route(_ next: String, age: Double = 1) -> FollowUp? {
-            FollowUp.route(conv("me", nil, next), minutes: age)
+        func blocked(_ next: String, age: Double = 1) -> Bool {
+            AIBlocker.needsHelp(conv("me", nil, next), minutes: age)
         }
-        check(route("确认已解锁屏幕，让我接着启动重测") == .blocked, "明确阻塞优先")
-        check(route("看三个 MR，确认后合并") == .review, "MR 审核")
-        check(route("测桌面桌宠") == .test && route("开始实现") == .development, "测试和开发")
-        check(route("决定先推进哪一条提升点") == nil && route("确认刷新时是整页闪还是列表数据变") == nil, "普通追问不提醒")
-        check(route("请授权", age: 4320) == nil && FollowUp.route(conv("ai", nil, "请授权"), minutes: 1) == nil, "过期或 AI 在跑不提醒")
-        check(FollowUp.route(conv("me", nil, "请授权", status: "done"), minutes: 1) == nil, "已完成不提醒")
+        check(blocked("确认已解锁屏幕，让我接着启动重测"), "明确阻塞保留在 AI 待办")
+        check(!blocked("看三个 MR，确认后合并") && !blocked("测桌面桌宠") && !blocked("开始实现"), "开发、测试和 MR 跟进不进 AI 待办")
+        check(!blocked("决定先推进哪一条提升点") && !blocked("无需操作，请授权"), "普通追问和无需操作不提醒")
+        check(!blocked("请授权", age: 4320) && !AIBlocker.needsHelp(conv("ai", nil, "请授权"), minutes: 1), "过期或 AI 在跑不提醒")
+        check(!AIBlocker.needsHelp(conv("me", nil, "请授权", status: "done"), minutes: 1), "已完成不提醒")
+        check(ClientNav().page == .workItems && ClientSection.workItems.pages == [.workItems], "工作项是独立首页")
+        check(["今天", "需求事项", "工作", "全部对话", "已结束"].allSatisfy { Page(rawValue: $0) == nil }, "旧页面无法通过路由进入")
         let cards = [ActionCard(id: "env", name: "准备环境"), ActionCard(id: "test", name: "跑测试")]
         check(SlashActions.matches(cards, query: SlashActions.query("/")) == cards, "斜杠列出全部动作")
         check(SlashActions.matches(cards, query: SlashActions.query("／测试")) == [cards[1]], "全角斜杠和中文过滤")
         check(SlashActions.query("/Users/me") == nil && SlashActions.query("普通/消息") == nil, "路径和普通消息正常发送")
-        print("[conv] 需介入 \(s.followUps(blocked: true).count)，跟进 \(s.followUps(blocked: false).count)")
         func host(_ tab: Int) -> (NSWindow, NSView) {
             let m = NotchModel(); m.tab = tab
             let w = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 690, height: 820), styleMask: [.borderless], backing: .buffered, defer: false)

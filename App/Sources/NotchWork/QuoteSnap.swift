@@ -53,6 +53,18 @@ enum QuoteSnap {
         mw.alphaValue = 0
         mw.orderFront(nil)
 
+        let client = QuoteStore.client
+        client.text = "整理一下这条需求"
+        client.add(.workItem(wi))
+        client.add(.workItem(wi))
+        check(client.quotes.count == 1 && qs.quotes.count == 2 && client.text != qs.text, "客户端独立引用、去重并保留弹窗草稿")
+        let nav = ClientNav()
+        let cw = ClientNSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1221, height: 770), styleMask: [.borderless], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: ClientRoot(nav: nav))
+        cw.contentView = host
+        cw.alphaValue = 0
+        cw.orderFront(nil)
+
         func shot(_ v: NSView, _ name: String) {
             v.layoutSubtreeIfNeeded()
             guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
@@ -61,6 +73,10 @@ enum QuoteSnap {
         }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            shot(host, "3-客户端引用.png")
+            client.remove(client.quotes[0].id)
+            check(client.quotes.isEmpty && client.text == "整理一下这条需求", "移除最后一条引用保留客户端草稿")
+            client.expanded = true
             shot(phost, "1-悬浮框.png")
             shot(mhost, "2-助手里的引用消息.png")
             check(model.tab == 2, "加引用不切页签（还在 AI 待办）")
@@ -68,8 +84,51 @@ enum QuoteSnap {
             check(qs.quotes.count == 1 && qs.isOpen, "点 × 去掉一条，剩下的还在")
             qs.close()
             check(!qs.isOpen && qs.text.isEmpty, "收起时引用和输入都清空")
-            print(fails.isEmpty ? "[quote] 全部通过" : "[quote] 失败 \(fails.count) 项")
-            done()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                shot(host, "4-客户端历史.png")
+                if let bar = cw.chatBar, let panel = cw.chatHistory {
+                    let b = bar.convert(bar.bounds, to: nil)
+                    let h = panel.convert(panel.bounds, to: nil)
+                    check(b.height <= cz(38) && b.width <= cz(561) && h.minY >= b.maxY, "紧凑输入栏与展开面板位置正确")
+                    cw.collapseChatIfOutside(NSPoint(x: b.midX, y: b.midY))
+                    cw.collapseChatIfOutside(NSPoint(x: h.midX, y: h.midY))
+                    check(client.expanded, "点击输入栏和历史面板内部保持展开")
+                    if let click = NSEvent.mouseEvent(with: .otherMouseDown, location: NSPoint(x: 30, y: 80),
+                                                      modifierFlags: [], timestamp: 0, windowNumber: cw.windowNumber,
+                                                      context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
+                        cw.sendEvent(click)
+                    }
+                    check(!client.expanded && client.text == "整理一下这条需求", "点击外部收起且保留草稿")
+                } else { check(false, "对话框点击边界已挂载") }
+                print(fails.isEmpty ? "[quote] 全部通过" : "[quote] 失败 \(fails.count) 项")
+                nav.page = .settings
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    shot(host, "5-设置.png")
+                    client.expanded = false
+                    client.close()
+                    nav.page = .bots
+                    cw.appearance = NSAppearance(named: .darkAqua)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        shot(host, "6-助手深色.png")
+                        cw.appearance = NSAppearance(named: .aqua)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                            shot(host, "7-助手浅色.png")
+                            cw.appearance = NSAppearance(named: .darkAqua)
+                            nav.page = .memory
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                                shot(host, "8-记忆.png")
+                                CodeReports.shared.start()
+                                nav.page = .code
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                                    shot(host, "9-日报.png")
+                                    cw.orderOut(nil)
+                                    done()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

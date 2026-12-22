@@ -134,6 +134,7 @@ final class RichEditorController: ObservableObject {
     var dark = true
     init(dark: Bool = true) { self.dark = dark }
     var onSubmit: () -> Void = {}
+    var wholeNoteQuote: (() -> ChatQuote)?
     /// 内容有变动（打字、插图、删图）时调用，用来触发自动保存
     var onChange: () -> Void = {}
     @Published var isBlank = true
@@ -374,10 +375,10 @@ final class NoteTextView: NSTextView {
         return super.performKeyEquivalent(with: e)
     }
 
-    /// 弹窗里选中文字右键：多一项「引用到对话」
+    /// 有选区就只引用选区，客户端还允许直接引用整条备忘。
     override func menu(for event: NSEvent) -> NSMenu? {
         let m = super.menu(for: event) ?? NSMenu()
-        guard window is FloatPanel, selectedRange().length > 0 else { return m }
+        guard (window is FloatPanel && selectedRange().length > 0) || (window is ClientNSWindow && !string.isEmpty) else { return m }
         let it = NSMenuItem(title: "引用到对话", action: #selector(quoteSelection), keyEquivalent: "")
         it.target = self
         m.insertItem(it, at: 0)
@@ -385,9 +386,13 @@ final class NoteTextView: NSTextView {
         return m
     }
     @objc private func quoteSelection() {
+        if selectedRange().length == 0, let q = controller?.wholeNoteQuote?() {
+            QuoteStore.client.add(q)
+            return
+        }
         let t = (string as NSString).substring(with: selectedRange()).replacingOccurrences(of: "\u{FFFC}", with: "")
         guard !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        MainActor.assumeIsolated { QuoteStore.shared.add(.selection(t, from: "备忘")) }
+        MainActor.assumeIsolated { (window is ClientNSWindow ? QuoteStore.client : QuoteStore.shared).add(.selection(t, from: "备忘")) }
     }
 
     override func paste(_ sender: Any?) {

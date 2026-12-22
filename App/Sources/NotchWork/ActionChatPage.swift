@@ -21,7 +21,7 @@ struct ActionChatPage: View {
     var list: some View {
         VStack(alignment: .leading, spacing: cz(10)) {
             if store.openChats.isEmpty {
-                Text("没有需要追问的执行。\n在客户端「助手 → 动作」里，动作跑完后点「继续追问」会来到这里。").foregroundStyle(.secondary)
+                ClientEmptyState(icon: "bubble.left.and.bubble.right", title: "暂无追问", hint: "动作执行后，点击「继续追问」就能在这里接着聊。")
             } else {
                 Text("还没点「完成」的执行").font(UI.callout).foregroundStyle(.secondary)
                 ForEach(store.openChats) { r in
@@ -33,8 +33,9 @@ struct ActionChatPage: View {
                             Spacer()
                             Text(r.summary).font(UI.callout).foregroundStyle(.secondary).lineLimit(1)
                         }
-                        .padding(cz(10)).background(Color.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: cz(8))).contentShape(Rectangle())
+                        .uiCard().contentShape(Rectangle())
                     }.buttonStyle(.plain)
+                    .quoteMenu { ChatQuote(key: "execution:" + r.id, kind: "动作追问", title: r.cardName, body: ChatQuote.clip(r.summary, 800), context: "执行编号 " + r.id) }
                 }
             }
             Spacer()
@@ -165,6 +166,7 @@ struct ActionChatView: View {
             }
             .padding(cz(10))
             .background(mine ? Color.accentColor.opacity(0.18) : Color.gray.opacity(0.13), in: RoundedRectangle(cornerRadius: cz(10)))
+            .quoteMenu { ChatQuote(key: "message:\(runId):\(m.id)", kind: "动作追问", title: run?.cardName ?? "追问", body: ChatQuote.clip(m.text, 1500), context: "执行编号 " + runId) }
             if !mine { Spacer(minLength: cz(60)) }
         }
     }

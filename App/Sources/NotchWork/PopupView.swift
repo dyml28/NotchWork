@@ -44,7 +44,7 @@ struct NotchExpanded: View {
             HStack(spacing: 0) {
                 UsageBar(open: model.panelOpen)
                 Spacer()
-                OpenClientButton(notes: model.tab == 1) { model.set(false); if model.tab == 1 { model.onOpenNotes() } else { model.onOpenClient(model.focus) } }
+                OpenClientButton(notes: model.tab == 1) { model.set(false); if model.tab == 1 { model.onOpenNotes() } else { model.onOpenClient() } }
             }
             .zIndex(1) // 用量悬浮提示盖在页签上方
             PopupTabBar(model: model, store: store)
@@ -96,7 +96,7 @@ struct PopupTabBar: View {
     var body: some View {
         HStack(spacing: 2) {
             TabButton(title: "助手", icon: "sparkles", badge: 0, on: model.tab == 6) { model.tab = 6 }
-            TabButton(title: "AI 待办", icon: "bell", badge: todo.pendingCount + store.followUps(blocked: true).count, on: model.tab == 2) { model.tab = 2 }
+            TabButton(title: "AI 待办", icon: "bell", badge: todo.pendingCount + store.aiBlockers.count, on: model.tab == 2) { model.tab = 2 }
             TabButton(title: "工作项" + (workItems.visible.isEmpty ? "" : " \(workItems.visible.count)"), icon: "checklist", on: model.tab == 7) { model.tab = 7 }
             TabButton(title: "备忘 \(store.notes.count)", icon: "note.text", on: model.tab == 1) { model.tab = 1 }
             if NotchModel.runningTabVisible { RunningTabButton(model: model) }
@@ -119,7 +119,7 @@ struct PopupTabContent: View {
     var store: Store
     var body: some View {
         switch model.tab {
-        case 7: WorkSources(model: model, store: store)
+        case 7: WorkItemsTab(store: WorkItemStore.shared)
         case 3: RunningTab(model: model, run: RunningStore.shared)
         case 2: AITodoTab(model: model, todo: AITodoStore.shared)
         case 1: NoteList(model: model, store: store)

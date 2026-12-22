@@ -209,7 +209,6 @@ final class Store: ObservableObject {
     static let shared = Store()
     @Published private(set) var data = DataFile() { didSet { derive() } }
     @Published var tick = Date() { didSet { groupsCache = nil } }   // 每分钟刷新「多久没动」
-    @AppStorage("staleHours") var staleHours: Int = 4
     private var lastMod: Date?
     private var dirSrc: DispatchSourceFileSystemObject?
     private var fileSrc: DispatchSourceFileSystemObject?
@@ -305,13 +304,11 @@ final class Store: ObservableObject {
         groupsCache = nil
     }
     var workNames: [String] { data.works.map { $0.name } }
-    var staleMinutes: Double { Double(staleHours * 60) }
 
     func minutesAgo(_ c: Conv) -> Double {
         guard let d = parseDate(c.updatedAt) else { return 0 }
         return max(0, tick.timeIntervalSince(d) / 60)
     }
-    func isStale(_ c: Conv) -> Bool { c.isOpen && minutesAgo(c) >= staleMinutes }
     func agoText(_ c: Conv) -> String {
         let m = minutesAgo(c)
         if m < 1 { return "刚刚" }
@@ -360,101 +357,6 @@ final class Store: ObservableObject {
             if let i = d.conversations.firstIndex(where: { $0.id == id }) {
                 d.conversations[i].status = "done"; d.conversations[i].doneAt = nowString(); d.conversations[i].updatedAt = nowString()
             }
-        }
-    }
-    func reopen(_ id: String) {
-        mutate { d in
-            if let i = d.conversations.firstIndex(where: { $0.id == id }) {
-                d.conversations[i].status = "open"; d.conversations[i].doneAt = nil; d.conversations[i].updatedAt = nowString()
-            }
-        }
-    }
-    func move(_ id: String, to work: String) {
-        mutate { d in
-            let work = d.works.first(where: { normWorkName($0.name) == normWorkName(work) || ($0.aliases ?? []).contains { normWorkName($0) == normWorkName(work) } })?.name ?? work
-            if !d.works.contains(where: { $0.name == work }) { d.works.append(Work(name: work, createdAt: nowString(), desc: nil, aliases: [])) }
-            if let i = d.conversations.firstIndex(where: { $0.id == id }) {
-                d.conversations[i].work = work; d.conversations[i].workLocked = true
-            }
-        }
-    }
-    /// 改名。新名字已经是另一个分组时就是合并：两组对话合到一起，旧名字记成别名。
-    func renameWork(_ old: String, to new: String) {
-        let new = new.trimmingCharacters(in: .whitespaces)
-        guard !new.isEmpty, new != old else { return }
-        mutate { d in
-            if d.works.contains(where: { $0.name == new }) {
-                Self.mergeInto(&d, old, to: new)
-                return
-            }
-            if let i = d.works.firstIndex(where: { $0.name == old }) {
-                d.works[i].name = new
-                Self.addAlias(&d.works[i], old)
-            }
-            for i in d.conversations.indices where d.conversations[i].work == old {
-                d.conversations[i].work = new; d.conversations[i].workLocked = true
-            }
-        }
-    }
-    /// 明确的「合并到…」
-    func mergeWork(_ old: String, into to: String) {
-        guard old != to else { return }
-        mutate { d in Self.mergeInto(&d, old, to: to) }
-    }
-    func setWorkDesc(_ name: String, _ desc: String) {
-        mutate { d in
-            if let i = d.works.firstIndex(where: { $0.name == name }) {
-                let t = desc.trimmingCharacters(in: .whitespacesAndNewlines)
-                d.works[i].desc = t.isEmpty ? nil : t
-            }
-        }
-    }
-    func removeAlias(_ name: String, _ alias: String) {
-        mutate { d in
-            if let i = d.works.firstIndex(where: { $0.name == name }) {
-                d.works[i].aliases?.removeAll { $0 == alias }
-            }
-        }
-    }
-    private static func addAlias(_ w: inout Work, _ a: String) {
-        var l = w.aliases ?? []
-        if a != w.name && !l.contains(where: { normWorkName($0) == normWorkName(a) }) { l.append(a) }
-        w.aliases = l
-    }
-    private static func mergeInto(_ d: inout DataFile, _ old: String, to: String) {
-        guard let ti = d.works.firstIndex(where: { $0.name == to }) else { return }
-        if let oi = d.works.firstIndex(where: { $0.name == old }) {
-            let o = d.works[oi]
-            addAlias(&d.works[ti], o.name)
-            for a in o.aliases ?? [] { addAlias(&d.works[ti], a) }
-            if (d.works[ti].desc ?? "").isEmpty { d.works[ti].desc = o.desc }
-            d.works.remove(at: oi)
-        } else {
-            addAlias(&d.works[ti], old)
-        }
-        for i in d.conversations.indices where d.conversations[i].work == old {
-            d.conversations[i].work = to; d.conversations[i].workLocked = true
-        }
-    }
-    func endWork(_ w: String) {
-        mutate { d in
-            for i in d.conversations.indices where d.conversations[i].work == w && d.conversations[i].status != "done" {
-                d.conversations[i].status = "done"; d.conversations[i].doneAt = nowString()
-            }
-        }
-    }
-
-    // MARK: 需求事项
-    /// 有阶段的对话就是一条事项，不管对话结没结束
-    var items: [Conv] { open.filter { $0.stageValue != nil } }
-    func items(_ s: Stage) -> [Conv] {
-        items.filter { $0.stageValue == s }.sorted { (parseDate($0.stageAt) ?? .distantPast) > (parseDate($1.stageAt) ?? .distantPast) }
-    }
-    func setStage(_ id: String, _ s: Stage?) {
-        mutate { d in
-            guard let i = d.conversations.firstIndex(where: { $0.id == id }) else { return }
-            d.conversations[i].stage = s?.rawValue
-            d.conversations[i].stageAt = nowString()
         }
     }
 

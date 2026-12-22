@@ -54,7 +54,6 @@ struct DigestEntry: View {
 struct DigestDetailView: View {
     @ObservedObject var model: NotchModel
     @ObservedObject var engine = DigestEngine.shared
-    @ObservedObject var store = Store.shared
 
     func close() { withAnimation(.easeOut(duration: 0.15)) { model.detail = nil } }
 
@@ -129,18 +128,6 @@ struct DigestDetailView: View {
             }
         } else {
             para("还没有整理过。可在「设置 → 定时任务」设置每日开始时间，或立即执行。", Color(white: 0.6))
-        }
-        let waiting = store.remindList().sorted { $0.why < $1.why }.prefix(6)
-        if !waiting.isEmpty {
-            section("等我的对话")
-            ForEach(Array(waiting), id: \.conv.id) { x in
-                let c = x.conv
-                HStack(alignment: .top, spacing: 8) {
-                    Badge(text: x.why.label, fg: x.why.fg, bg: x.why.bg, fs: FS.small)
-                    Text(c.title).font(.system(size: FS.body)).foregroundStyle(Color(white: 0.85)).lineLimit(2)
-                    Spacer(minLength: 0)
-                }
-            }
         }
     }
 }

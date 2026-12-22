@@ -26,6 +26,25 @@ import SwiftUI
 /// 客户端窗口本身：按住标题栏拖的过程中，挡掉系统换屏时自己摆的位置（见文件头第 5 条）；
 /// 拖动记录开着时，谁改了窗口位置都记一笔
 final class ClientNSWindow: NSWindow {
+    weak var chatBar: NSView?
+    weak var chatHistory: NSView?
+
+    // 先按实际窗口坐标判断，再让原事件继续派发，外部按钮第一次点击就生效。
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown {
+            collapseChatIfOutside(event.locationInWindow)
+        }
+        super.sendEvent(event)
+    }
+
+    func collapseChatIfOutside(_ point: NSPoint) {
+        guard QuoteStore.client.expanded else { return }
+        for view in [chatBar, chatHistory].compactMap({ $0 }) where view.window === self {
+            if view.convert(view.bounds, to: nil).contains(point) { return }
+        }
+        QuoteStore.client.expanded = false
+    }
+
     /// 鼠标左键是不是按着；核对时替换
     static var buttonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
     /// 这次按下是不是按在标题栏上（客户端窗口控制器在按下时调 titleDown）
@@ -195,7 +214,11 @@ final class ClientWindowController: NSObject, NSWindowDelegate {
     }
     static var minSize: NSSize { minSize(screen: NSScreen.main?.visibleFrame) }
     /// 判断「顶部还能抓到」用的标题栏高度
-    static let dragStripHeight: CGFloat = 28
+    static var dragStripHeight: CGFloat {
+        let content = NSRect(x: 0, y: 0, width: 860, height: 560)
+        return NSWindow.frameRect(forContentRect: content, styleMask: windowStyle).height - content.height
+    }
+    private static let windowStyle: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
 
     private(set) var window: NSWindow?
     /// 核对用：换成会记下「谁改了窗口位置」的窗口
@@ -224,7 +247,7 @@ final class ClientWindowController: NSObject, NSWindowDelegate {
 
     private func make() -> NSWindow {
         let w = Self.windowClass.init(contentRect: NSRect(origin: .zero, size: Self.defaultSize),
-                         styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+                         styleMask: Self.windowStyle, backing: .buffered, defer: false)
         w.title = appName
         // 系统标准标题栏：透明、和窗口同色、不显示标题文字（应用名写在左侧菜单顶上）；界面从标题栏下面开始，不盖住它
         w.titlebarAppearsTransparent = true

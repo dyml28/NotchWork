@@ -31,46 +31,67 @@ final class BotAdminModel: ObservableObject {
     }
 }
 
+@MainActor
+private extension BotAdmin.Entry {
+    var chatQuote: ChatQuote {
+        let summary: String
+        switch kind {
+        case .coordinator: summary = "总管 · 负责分派任务"
+        case .external: summary = ExternalBots.get(key)?.source.short ?? "外部助手"
+        case .builtin, .custom:
+            summary = (try? BotAdmin.doc(key)).map { ChatQuote.clip($0.brief, 600) } ?? "本地助手"
+        }
+        return ChatQuote(key: "bot:" + key, kind: "助手", title: name, body: error ?? summary, context: "助手标识 " + key)
+    }
+}
+
 struct BotsView: View {
     @ObservedObject private var zoom = ClientZoom.shared
     /// 一打开就选中的（截图用）
     var initial: String? = nil
     @StateObject private var m = BotAdminModel()
     @State private var creating = false
+    @FocusState private var naming: Bool
 
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: cz(8)) {
-                List(selection: Binding(get: { m.selected }, set: { if let k = $0 { m.selected = k } })) {
-                    ForEach(m.entries) { e in row(e).tag(e.key) }
-                }
-                .listStyle(.sidebar)
-                VStack(alignment: .leading, spacing: cz(4)) {
+            ClientRail(keys: m.entries.map(\.key), selection: m.selected, select: { m.selected = $0 }) {
+                group("总管", .coordinator)
+                group("内置", .builtin)
+                group("自定义", .custom)
+                group("外部", .external)
+            } footer: {
+                VStack(alignment: .leading, spacing: cz(6)) {
                     if creating {
                         HStack {
-                            TextField("新 bot 的名字，回车建好", text: $m.newName)
+                            TextField("助手名称，回车创建", text: $m.newName)
+                                .focused($naming).onAppear { naming = true }
                                 .textFieldStyle(ZFieldStyle())
                                 .onSubmit { m.create(); if m.newError.isEmpty { creating = false } }
                             Button("取消") { creating = false; m.newName = ""; m.newError = "" }
                         }
                         if !m.newError.isEmpty { Text(m.newError).font(UI.caption).foregroundStyle(Pal.red).fixedSize(horizontal: false, vertical: true) }
                     } else {
-                        Button("＋ 新建 bot") { creating = true }
+                        HStack(spacing: cz(14)) {
+                            Button { creating = true } label: { Label("新建", systemImage: "plus") }
+                                .help("新建助手")
+                            Button { m.selected = BotAdminModel.addExtKey } label: {
+                                Label("接入外部", systemImage: "link")
+                            }.help("添加 Orca 或灵基 Build 助手")
+                        }.buttonStyle(.borderless).font(UI.callout).foregroundStyle(UI.accent)
                     }
-                    Button("＋ 添加外部 bot") { m.selected = BotAdminModel.addExtKey }
-                        .help("把 Orca 里的 bot 或灵基 Build 的智能体加进来，给\(bossName)和别的 bot 调度")
-                }.padding(.horizontal, cz(10)).padding(.bottom, cz(10))
+                }
             }
-            .frame(width: cz(230))
-            Divider()
             Group {
                 if m.selected == BotAdminModel.addExtKey {
                     ExtAddView(model: m)
                 } else if let e = m.entries.first(where: { $0.key == m.selected }) {
-                    if let err = e.error { BrokenDetail(entry: e, error: err, model: m) }
-                    else if e.kind == .external { ExtDetail(key: e.key, model: m).id(e.key) }
-                    else if e.kind == .coordinator { CoordinatorDetail(model: m).id("coordinator") }
-                    else { BotDetail(key: e.key, model: m).id(e.key) }
+                    Group {
+                        if let err = e.error { BrokenDetail(entry: e, error: err, model: m) }
+                        else if e.kind == .external { ExtDetail(key: e.key, model: m).id(e.key) }
+                        else if e.kind == .coordinator { CoordinatorDetail(model: m).id("coordinator") }
+                        else { BotDetail(key: e.key, model: m).id(e.key) }
+                    }.quoteMenu { e.chatQuote }
                 } else {
                     Text("左边选一个").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -80,21 +101,37 @@ struct BotsView: View {
         .onAppear { if let k = initial { m.selected = k } }   // 刚建好的 BotAdminModel 已经读过一遍，不再重复读
     }
 
-    func row(_ e: BotAdmin.Entry) -> some View {
-        HStack(spacing: cz(6)) {
-            Image(systemName: e.kind == .coordinator ? "person.crop.circle.badge.checkmark" : e.kind == .external ? "arrow.up.forward.app" : "person.crop.circle").font(.system(size: cz(13)))
-                .foregroundStyle(e.kind == .coordinator ? Pal.blue : .secondary)
-            Text(e.name).font(.system(size: cz(13))).lineLimit(1).truncationMode(.tail).help(e.name)   // 侧栏列表自己定字号，要单独设
-            Spacer()
-            if e.error != nil { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Pal.orange) }
-            if BotAdmin.isModified(e.key) { Text("改过").font(UI.caption).foregroundStyle(.secondary) }
-            switch e.kind {
-            case .coordinator: Badge(text: "第一层", fg: Pal.blue, bg: Pal.blue.opacity(0.12))
-            case .builtin: Badge(text: "内置", fg: .secondary, bg: Color.gray.opacity(0.15))
-            case .custom: Badge(text: "自定义", fg: Pal.green, bg: Pal.green.opacity(0.12))
-            case .external: Badge(text: ExternalBots.get(e.key)?.source.short ?? "外部", fg: Color.purple, bg: Color.purple.opacity(0.12))
+    @ViewBuilder private func group(_ title: String, _ kind: BotAdmin.Kind) -> some View {
+        let entries = m.entries.filter { $0.kind == kind }
+        if !entries.isEmpty {
+            Text(title).font(UI.meta.weight(.medium)).foregroundStyle(.secondary)
+                .padding(.leading, cz(9)).padding(.top, kind == .coordinator ? cz(3) : cz(10))
+                .padding(.bottom, cz(2))
+            ForEach(entries) { entry in
+                row(entry).id(entry.key)
             }
         }
+    }
+
+    private func icon(_ e: BotAdmin.Entry) -> String {
+        if e.kind == .coordinator { return "sparkles" }
+        if e.kind == .external { return "arrow.up.forward.app" }
+        return ["todo": "checklist", "note": "note.text", "run": "waveform.path.ecg",
+                "conv": "text.bubble", "action": "bolt", "issue": "tray.full",
+                "code": "chevron.left.forwardslash.chevron.right", "memory": "brain"][e.key] ?? "person.crop.circle"
+    }
+
+    private func row(_ e: BotAdmin.Entry) -> some View {
+        ClientRailRow(title: e.name, icon: icon(e), selected: m.selected == e.key, select: { m.selected = e.key }) {
+            if e.error != nil {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Pal.orange)
+            } else if BotAdmin.isModified(e.key) {
+                Circle().fill(UI.accent).frame(width: cz(5), height: cz(5)).help("已修改")
+            }
+            if e.kind == .external, let source = ExternalBots.get(e.key)?.source.short {
+                Text(source).font(UI.caption).foregroundStyle(.secondary).fixedSize()
+            }
+        }.quoteMenu { e.chatQuote }
     }
 }
 
@@ -258,26 +295,26 @@ struct CoordinatorDetail: View {
         VStack(alignment: .leading, spacing: cz(12)) {
             HStack {
                 Text(bossName).font(UI.title3.bold()).lineLimit(1).truncationMode(.tail).help(bossName)
-                Badge(text: "第一层", fg: Pal.blue, bg: Pal.blue.opacity(0.12))
+                Badge(text: "总管", fg: UI.accent, bg: UI.accent.opacity(0.12))
                 if modified { Text("改过，和内置那份不同").font(UI.caption).foregroundStyle(.secondary) }
                 Spacer()
                 if modified { TwoClickButton(title: "恢复默认", confirm: "再点一次，改动不要了") { BotAdmin.restore(BotAdmin.coordinatorKey); load(); model.reload() } }
             }
-            Label("这里是\(bossName)自己的分派规则：按它把主人的话分给 bot（bot 自己的定义在左边各个 bot 里）。分派规则改坏了，所有 bot 都会分不到活或分错；拿不准就点「恢复默认」。",
-                  systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(Pal.orange).font(UI.callout)
-                .padding(cz(10)).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Pal.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: cz(8)))
-            Text("改了就存，助手页签下一句话起用新说明（\(bossName)会换个新会话）；重装桌宠不会盖掉你的修改。{{HELPERS}} 会换成现在的 bot 名单，{{CLI}} 换成桌宠的命令行。")
-                .font(UI.caption).foregroundStyle(.secondary)
+            Text("分派规则决定由哪个助手接手任务。修改会自动保存，下次提问时生效。")
+                .font(UI.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             BossRuntimeLine()
             if loaded && !text.contains("{{HELPERS}}") {
                 Text("说明里没有 {{HELPERS}}：\(bossName)看不到 bot 名单，就不知道能分给谁").font(UI.caption).foregroundStyle(Pal.red)
             }
+            HStack {
+                Text("分派规则").font(UI.section)
+                Spacer()
+                Text("{{HELPERS}} 助手名单  ·  {{CLI}} 命令行").font(UI.caption).foregroundStyle(.secondary)
+            }
             TextEditor(text: Binding(get: { text }, set: { text = $0; save() }))
                 .font(.system(size: cz(12), design: .monospaced))
-                .padding(cz(4))
-                .overlay(RoundedRectangle(cornerRadius: cz(6)).stroke(Color.gray.opacity(0.3)))
+                .scrollContentBackground(.hidden)
+                .uiCard(padding: cz(12))
                 .disabled(!loaded)
             if !error.isEmpty { Text(error).font(UI.caption).foregroundStyle(Pal.red) }
         }
@@ -393,8 +430,14 @@ struct BossRuntimeLine: View {
     @ObservedObject var a = AssistantStore.shared
     @ObservedObject var cat = ModelCatalog.shared
     var body: some View {
-        Text("\(bossName)现在用 \(a.backend.label) · \(cat.name(a.backend, a.model))，在弹窗「助手」页签顶上的小胶囊里切换；每个 bot 默认跟着\(bossName)，也可以在左边选中它单独选。")
-            .font(UI.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: cz(6)) {
+            Image(systemName: "cpu").foregroundStyle(UI.accent)
+            Text(a.backend.label).fontWeight(.medium)
+            Text("·")
+            Text(cat.name(a.backend, a.model)).lineLimit(1).truncationMode(.middle)
+        }
+        .font(UI.meta).foregroundStyle(.secondary)
+        .help("在底部展开助手对话可切换模型。其他助手默认跟随总管，也可以单独设置。")
     }
 }
 

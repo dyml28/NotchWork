@@ -18,25 +18,25 @@ struct MemoryView: View {
         let cur = group.flatMap { g in groups.contains { $0.name == g } ? g : nil } ?? groups.first?.name
         let searching = !key.trimmingCharacters(in: .whitespaces).isEmpty
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                TextField("搜记忆", text: $key).textFieldStyle(ZFieldStyle()).padding(cz(10))
-                List(selection: Binding(get: { searching ? nil : cur }, set: { group = $0; key = "" })) {
-                    ForEach(groups, id: \.name) { g in
-                        VStack(alignment: .leading, spacing: cz(2)) {
-                            Text(g.name).font(.system(size: cz(13)))   // 侧栏列表自己定字号，要单独设
-                            Text("\(store.memCount(g.name)) 条" + (g.always == true ? " · 每次都带上" : "")).font(UI.caption).foregroundStyle(.secondary)
-                        }.tag(g.name)
+            ClientRail(keys: groups.map(\.name), selection: searching ? nil : cur, select: selectGroup) {
+                TextField("搜索记忆", text: $key).textFieldStyle(ZFieldStyle()).padding(.bottom, cz(6))
+                ForEach(groups, id: \.name) { g in
+                    let count = store.memCount(g.name)
+                    ClientRailRow(title: g.name, icon: g.always == true ? "pin.fill" : "folder",
+                                  selected: !searching && cur == g.name, select: { selectGroup(g.name) }) {
+                        Text("\(count)").font(UI.meta).monospacedDigit().foregroundStyle(.secondary)
                     }
+                    .help(g.name + (g.always == true ? " · 每次都带上" : ""))
+                    .quoteMenu { ChatQuote(key: "group:" + g.name, kind: "记忆分组", title: g.name, body: "\(count) 条记忆") }
+                    .id(g.name)
                 }
-                HStack {
-                    Button("＋ 新分组") { newGroupName = ""; adding = true }.buttonStyle(.link)
-                        .popover(isPresented: $adding) {
-                            NamePopover(placeholder: "这组记什么主题", button: "新建", width: 200, text: $newGroupName, action: addGroup)
-                        }
-                    Spacer()
-                }.padding(cz(10))
-            }.frame(width: cz(230))
-            Divider()
+            } footer: {
+                Button { newGroupName = ""; adding = true } label: { Label("新建分组", systemImage: "plus") }
+                    .buttonStyle(.borderless).font(UI.callout).foregroundStyle(UI.accent)
+                    .popover(isPresented: $adding) {
+                        NamePopover(placeholder: "这组记什么主题", button: "新建", width: 200, text: $newGroupName, action: addGroup)
+                    }
+            }
             Group {
                 if searching { results(Store.searchMemories(store.memories, key), groups) }
                 else if let g = cur { detail(g, groups) }
@@ -46,6 +46,11 @@ struct MemoryView: View {
         .confirmationDialog("删除这条记忆？", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
             Button("删除", role: .destructive) { if let m = confirmDelete { _ = try? store.deleteMemory(m.id) } }
         } message: { Text(Store.brief(confirmDelete?.text ?? "", 80)) }
+    }
+
+    private func selectGroup(_ name: String) {
+        group = name
+        key = ""
     }
 
     func addGroup() {
@@ -208,8 +213,8 @@ struct MemoryCard: View {
                 Button("删除", action: onDelete).buttonStyle(.link)
             }
         }
-        .padding(cz(12))
-        .background(Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: cz(10)))
+        .uiCard()
+        .quoteMenu { ChatQuote(key: "memory:" + m.id, kind: "记忆", title: m.group, body: ChatQuote.clip(text, 1500) + (scene.isEmpty ? "" : "\n适用场景：" + scene)) }
         .onAppear {
             text = m.text; scene = m.scene ?? ""
             if focus { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { textFocus = true } }
