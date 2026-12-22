@@ -131,8 +131,8 @@ enum FeatureJudge {
 
     private static func infer(_ hints: [FeatureHint], knownTitles: [String]) async -> FeatureIndex? {
         if hints.isEmpty { return FeatureIndex(hints: [], labels: [:]) }
-        let available = AssistBackend.acpAvailable
-        guard let backend = available.contains(AssistantStore.shared.backend) ? AssistantStore.shared.backend : available.first else { return nil }
+        guard let backend = FeatureAI.code.backend() else { return nil }
+        let selectedModel = backend.runtime.flatMap { FeatureAI.code.model($0) }
         let connection = ACPConn(backend)
         let text = TextBox()
         connection.onUpdate = { sid, update in
@@ -152,6 +152,7 @@ enum FeatureJudge {
                 let range = start..<min(start + 40, hints.count)
                 let sid = try await connection.newSession(cwd: AssistFiles.work, system: instructions)
                 defer { connection.close(sid) }
+                try await connection.setModel(sid, selectedModel)
                 let input = Dictionary(uniqueKeysWithValues: range.map { (String($0), hints[$0]) })
                 let known = Set(knownTitles + labels.values.flatMap { $0 }).sorted().suffix(100)
                 let prompt = (connection.systemPromptInSession ? "" : instructions) +

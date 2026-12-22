@@ -280,24 +280,25 @@ enum AIRuntime: String, CaseIterable, Codable, Identifiable, Sendable {
 
     /// 一次性问答的参数（不含 exe；ZCode 的脚本路径由调用方放在最前）
     /// tools：允许用的工具（Kiro 的工具名）。只读时各家都用自己的只读模式；要写时才放开。
-    func oneShotArgs(prompt: String, tools: [String], fallback: Bool = false) -> [String] {
+    func oneShotArgs(prompt: String, tools: [String], fallback: Bool = false, model: String? = nil) -> [String] {
+        let selection = model.map { ["--model", $0] } ?? []
         let ro = Self.isReadOnly(tools)
         switch self {
         case .kiro:
             // --v2：默认引擎 v3 不看 --trust-tools，v2 才会真的按名单拦
-            return ["chat", "--no-interactive", "--v2", "--trust-tools=" + tools.joined(separator: ","), "--output-format", "stream-json", prompt]
+            return ["chat"] + selection + ["--no-interactive", "--v2", "--trust-tools=" + tools.joined(separator: ","), "--output-format", "stream-json", prompt]
         case .lingee:
             if fallback {
                 // 灵基客户端自带的程序是 opencode 一系：plan 是只读智能体
-                return ["run", "--agent", ro ? "plan" : "build"] + (ro ? [] : ["--dangerously-skip-permissions"]) + ["--", prompt]
+                return ["run"] + selection + ["--agent", ro ? "plan" : "build"] + (ro ? [] : ["--dangerously-skip-permissions"]) + ["--", prompt]
             }
             // 不问人：要授权的一律拒绝（默认）；要写时才出沙盒、放开授权
-            return ["run", "--unattended", "--output", "text"] + (ro ? [] : ["--permission-level", "danger-full-access", "--approval-policy", "allow"]) + ["--", prompt]
+            return ["run"] + selection + ["--unattended", "--output", "text"] + (ro ? [] : ["--permission-level", "danger-full-access", "--approval-policy", "allow"]) + ["--", prompt]
         case .claude:
             // -p 模式下不在名单里的工具一律不让用（不会停下来问）
-            return ["-p", "--output-format", "text", "--allowedTools", Self.claudeTools(tools).joined(separator: ","), "--", prompt]
+            return ["-p"] + selection + ["--output-format", "text", "--allowedTools", Self.claudeTools(tools).joined(separator: ","), "--", prompt]
         case .codex:
-            return ["exec", "--skip-git-repo-check", "--color", "never", "--sandbox", ro ? "read-only" : "danger-full-access", "--", prompt]
+            return ["exec"] + selection + ["--skip-git-repo-check", "--color", "never", "--sandbox", ro ? "read-only" : "danger-full-access", "--", prompt]
         case .zcode:
             return ["-p", prompt, "--mode", ro ? "plan" : "yolo"]
         }
@@ -358,12 +359,12 @@ enum AIPrefs {
 enum AIRunner {
     /// 用默认 AI 跑一次（没装任何 AI 时直接返回提示）
     static func ask(_ prompt: String, tools: [String] = ["fs_read", "grep", "glob"], cwd: String, timeout: TimeInterval,
-                    runtime: AIRuntime? = nil, register: @escaping @Sendable (Process) -> Void = { _ in }) async -> AIOut? {
-        guard let rt = runtime ?? AIPrefs.current() else { return nil }
-        return await run(rt, prompt, tools: tools, cwd: cwd, timeout: timeout, register: register)
+                    runtime: AIRuntime? = nil, feature: FeatureAI = .background, register: @escaping @Sendable (Process) -> Void = { _ in }) async -> AIOut? {
+        guard let rt = runtime ?? feature.current() else { return nil }
+        return await run(rt, prompt, tools: tools, cwd: cwd, timeout: timeout, model: feature.model(rt), register: register)
     }
 
-    static func run(_ rt: AIRuntime, _ prompt: String, tools: [String], cwd: String, timeout: TimeInterval,
+    static func run(_ rt: AIRuntime, _ prompt: String, tools: [String], cwd: String, timeout: TimeInterval, model: String? = nil,
                     register: @escaping @Sendable (Process) -> Void = { _ in }) async -> AIOut {
         guard let r = rt.resolve() else { return AIOut(runtime: rt, error: rt.missingMsg) }
         var pre = r.pre
@@ -371,7 +372,7 @@ enum AIRunner {
             guard let entry = ZCodeRuntime.prepare() else { return AIOut(runtime: rt, error: "ZCode.app 里没有命令行") }
             pre = [entry]
         }
-        var args = rt.oneShotArgs(prompt: prompt, tools: tools, fallback: r.fallback)
+        var args = rt.oneShotArgs(prompt: prompt, tools: tools, fallback: r.fallback, model: model)
         // ZCode 在固定目录启动（找得到配置），用 --cwd 指到真正的工作目录
         if rt == .zcode { args += ["--cwd", cwd] }
         let dir = rt == .zcode ? ZCodeRuntime.workDir : cwd

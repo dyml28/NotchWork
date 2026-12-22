@@ -426,7 +426,7 @@ final class TopicStore: ObservableObject {
     static let liveAI: DigestAI = { prompt in
         let cwd = (AI.root as NSString).appendingPathComponent("topics")
         try? FileManager.default.createDirectory(atPath: cwd, withIntermediateDirectories: true)
-        guard let o = await AIRunner.ask(prompt, cwd: cwd, timeout: 300) else { return .failure(AIError(msg: AIPrefs.noneMsg)) }
+        guard let o = await AIRunner.ask(prompt, cwd: cwd, timeout: 300, feature: .topics) else { return .failure(AIError(msg: AIPrefs.noneMsg)) }
         if o.timedOut { return .failure(AIError(msg: "超过 5 分钟没跑完，已停止")) }
         if let e = o.error, o.text.isEmpty || o.runtime != .kiro { return .failure(AIError(msg: e)) }
         if o.text.isEmpty { return .failure(AIError(msg: o.problem ?? "没有回答")) }

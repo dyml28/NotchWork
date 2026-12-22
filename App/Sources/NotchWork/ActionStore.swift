@@ -483,10 +483,10 @@ final class ActionStore: ObservableObject {
             else { finish(rid, "ok", String((text.isEmpty ? "脚本跑完了，没有输出" : text).prefix(200)), text, nil) }
             return
         }
-        guard let rt = AIPrefs.current() else { finish(rid, "failed", AIPrefs.noneMsg, "", nil); return }
+        guard let rt = FeatureAI.action.current() else { finish(rid, "failed", AIPrefs.noneMsg, "", nil); return }
         if let i = runs.firstIndex(where: { $0.id == rid }) { runs[i].ai = rt.rawValue }
         let prompt = Self.wrapper + Self.fill(c.prompt, v)
-        let o = await AIRunner.run(rt, prompt, tools: c.tools, cwd: cwd, timeout: 900, register: box.register)
+        let o = await AIRunner.run(rt, prompt, tools: c.tools, cwd: cwd, timeout: 900, model: FeatureAI.action.model(rt), register: box.register)
         if o.timedOut { finish(rid, "failed", "超过 15 分钟没跑完，已停止", o.text, o.sessionId) }
         else if procWasStopped(rid) { finish(rid, "failed", "已手动停止", o.text, o.sessionId) }
         else if let e = o.error { finish(rid, "failed", e, o.text, o.sessionId) }
@@ -559,11 +559,11 @@ final class ActionStore: ObservableObject {
         if d.code != 0 {
             endDiscover(error: "整理历史对话失败：" + String(decoding: d.err, as: UTF8.self).suffix(200)); return
         }
-        guard let rt = AIPrefs.current() else { endDiscover(error: AIPrefs.noneMsg); return }
+        guard let rt = FeatureAI.discover.current() else { endDiscover(error: AIPrefs.noneMsg); return }
         let prompt = Self.wrapper + Self.discoverPrompt(digest: digest)
         let box = ProcBox(self, "discover")
         // 2) 让默认 AI 只读地分析：只放开读文件和搜索
-        let p = await AIRunner.run(rt, prompt, tools: ["fs_read", "grep", "glob"], cwd: stateDir, timeout: 900, register: box.register)
+        let p = await AIRunner.run(rt, prompt, tools: ["fs_read", "grep", "glob"], cwd: stateDir, timeout: 900, model: FeatureAI.discover.model(rt), register: box.register)
         if p.timedOut { endDiscover(error: "超过 15 分钟没分析完，已停止"); return }
         if let e = p.problem { endDiscover(error: e); return }
         guard let res = Self.parseDiscover(p.text) else {

@@ -457,11 +457,11 @@ enum ActionGen {
     }
 
     static func askKiro(_ ask: String, evidence: String = "", force: Bool = false) async -> Result<ActionGenResult, GenError> {
-        guard let rt = AIPrefs.current() else { return .failure(GenError(message: AIPrefs.noneMsg)) }
+        guard let rt = FeatureAI.generate.current() else { return .failure(GenError(message: AIPrefs.noneMsg)) }
         let dir = (NSTemporaryDirectory() as NSString).appendingPathComponent("notchwork-actgen")
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         // 只放开读文件和搜索：能看目录、看已有脚本，不能跑命令、不能写文件（各家用自己的只读模式）
-        let p = await AIRunner.run(rt, kiroPrompt(ask, evidence: evidence, force: force), tools: readTools, cwd: dir, timeout: kiroTimeout)
+        let p = await AIRunner.run(rt, kiroPrompt(ask, evidence: evidence, force: force), tools: readTools, cwd: dir, timeout: kiroTimeout, model: FeatureAI.generate.model(rt))
         if p.timedOut { return .failure(GenError(message: "超过 \(Int(kiroTimeout / 60)) 分钟没回答")) }
         if let e = p.error { return .failure(GenError(message: String(e.prefix(120)))) }
         guard let r = parseKiro(p.text, ask: ask) else {

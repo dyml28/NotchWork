@@ -245,7 +245,7 @@ final class YzjSelfChat: ObservableObject {
     var now: () -> Date = { Date() }
     /// 单独发来的附件判断不了时问 AI：给最近一两个对话的最后几轮和附件名，回 A（接着最近那个）、B（接着前一个）、否（测试时换成假的）
     var judge: (_ prompt: String) async -> String? = { p in
-        guard let o = await AIRunner.ask(p, tools: ["fs_read"], cwd: AI.dir("yzj"), timeout: 60), o.problem == nil, !o.timedOut else { return nil }
+        guard let o = await AIRunner.ask(p, tools: ["fs_read"], cwd: AI.dir("yzj"), timeout: 60, feature: .attachment), o.problem == nil, !o.timedOut else { return nil }
         let t = o.text.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         if t.hasPrefix("A") { return "A" }
         if t.hasPrefix("B") { return "B" }
@@ -256,7 +256,7 @@ final class YzjSelfChat: ObservableObject {
     var seeImage: (_ path: String) async -> Result<String, AIError> = { path in
         let name = (path as NSString).lastPathComponent
         let p = "读一下当前目录里的图片文件「\(name)」，把图里的内容完整转述出来：有文字的照原样抄出文字，截图写清楚界面上有什么、哪里有报错或标红。只输出转述，不要别的话。"
-        guard let o = await AIRunner.ask(p, tools: ["fs_read"], cwd: (path as NSString).deletingLastPathComponent, timeout: 180) else { return .failure(AIError(msg: AIPrefs.noneMsg)) }
+        guard let o = await AIRunner.ask(p, tools: ["fs_read"], cwd: (path as NSString).deletingLastPathComponent, timeout: 180, feature: .image) else { return .failure(AIError(msg: AIPrefs.noneMsg)) }
         if o.timedOut { return .failure(AIError(msg: "看图超过 3 分钟没看完")) }
         if let e = o.problem { return .failure(AIError(msg: e)) }
         return .success(o.text.trimmingCharacters(in: .whitespacesAndNewlines))

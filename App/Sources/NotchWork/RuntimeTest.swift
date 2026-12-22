@@ -34,6 +34,27 @@ enum RuntimeTest {
             case "install": await install(home)
             case "real": await real(home)
             case "acp": await acp(home)
+            case "models":
+                ToolFinder.setTestDirs([home], only: true)
+                ToolSwitch.memory = [:]
+                fake(home, "lingee-cli")
+                fake(home, "codex")
+                UserDefaults.standard.register(defaults: [AIPrefs.key: "lingee", FeatureAI.generate.runtimeKey: "codex", FeatureAI.generate.modelKey(.codex): "gpt-6-sol"])
+                let view = Form { DefaultAISection() }.formStyle(.grouped).frame(width: 740, height: 590)
+                let host = NSHostingView(rootView: view)
+                let win = NSWindow(contentViewController: NSViewController())
+                win.contentView = host
+                win.setContentSize(NSSize(width: 740, height: 590))
+                win.appearance = NSAppearance(named: .darkAqua)
+                win.alphaValue = 0
+                win.orderFront(nil)
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                host.layoutSubtreeIfNeeded()
+                if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: home + "/models.png"))
+                }
+                win.orderOut(nil)
             case "snap": await snap(env["NOTCH_RUNTIME_SNAP"] ?? home); done(0); return
             case "docsgate": await DocsGateTest.unit()
             case "health": await health(); print("  弹窗能切换的：" + AssistBackend.available.map(\.label).joined(separator: "、")); await shotPopup(env["NOTCH_RUNTIME_SNAP"], "popup-usable.png"); print("  选着的：" + AssistantStore.shared.backend.label)
@@ -193,6 +214,26 @@ enum RuntimeTest {
         let ro = ["fs_read", "grep", "glob"], rw = ["fs_read", "fs_write", "execute_bash"]
         let q = "问题"
         func a(_ r: AIRuntime, _ t: [String], fb: Bool = false) -> [String] { r.oneShotArgs(prompt: q, tools: t, fallback: fb) }
+        for rt in AIRuntime.allCases {
+            let args = rt.oneShotArgs(prompt: q, tools: ro, model: "provider/test")
+            var expected = a(rt, ro)
+            if rt != .zcode { expected.insert(contentsOf: ["--model", "provider/test"], at: 1) }
+            check("\(rt.label) 指定模型时保留原权限与提示词", args == expected)
+        }
+        let defaults = UserDefaults.standard
+        let global = FeatureAI.background.modelKey(.kiro)
+        let other = FeatureAI.background.modelKey(.lingee)
+        let feature = FeatureAI.digest.modelKey(.kiro)
+        let previous = [global, other, feature].map { ($0, defaults.string(forKey: $0)) }
+        defaults.set("a", forKey: global)
+        defaults.set("b", forKey: other)
+        defaults.set("c", forKey: feature)
+        check("功能模型独立，切换运行时不串用", FeatureAI.digest.model(.kiro) == "c" && FeatureAI.digest.model(.lingee) == "b")
+        defaults.set("", forKey: feature)
+        check("工具默认跳过后台模型", FeatureAI.digest.model(.kiro) == nil)
+        defaults.removeObject(forKey: feature)
+        check("清除覆盖后恢复跟随", FeatureAI.digest.model(.kiro) == "a")
+        for (key, value) in previous { defaults.set(value, forKey: key) }
         check("Kiro：--v2 + 工具名单 + stream-json", a(.kiro, ro) == ["chat", "--no-interactive", "--v2", "--trust-tools=fs_read,grep,glob", "--output-format", "stream-json", q])
         check("灵基只读：不问人、文字输出、不出沙盒", a(.lingee, ro) == ["run", "--unattended", "--output", "text", "--", q])
         check("灵基要写：出沙盒、放开授权", a(.lingee, rw).contains("danger-full-access") && a(.lingee, rw).contains("allow"))

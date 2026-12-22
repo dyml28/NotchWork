@@ -3,36 +3,126 @@ import SwiftUI
 
 // MARK: - 设置页：默认 AI、外部工具（启用开关、一键安装/更新）
 
-/// 默认 AI：一键动作、生成动作、找可固化流程、事项小结、主题卡片都用它。只列开着的外部工具
 struct DefaultAISection: View {
     @ObservedObject private var zoom = ClientZoom.shared
-    @ObservedObject var tools = ToolsStore.shared
-    @State private var pick = AIPrefs.chosen?.rawValue ?? ""
+    @ObservedObject private var tools = ToolsStore.shared
+    @AppStorage(AIPrefs.key) private var pick = ""
+
     var body: some View {
         let _ = tools.tick
-        let inst = AIRuntime.allCases.filter { $0.installed }
-        let auto = inst.first { !HealthCache.unusable($0) } ?? inst.first
-        Section("默认 AI（后台问答用哪个）") {
-            ZPickerRow(label: "用哪个", selection: $pick, options:
-                [("", "自动：" + (auto.map { "开着的第一个能用的（现在是 \($0.label)）" } ?? "现在没有能用的"))]
-                + AIRuntime.allCases.filter { inst.contains($0) || pick == $0.rawValue }.map { rt in
-                    (rt.rawValue, rt.label + (rt.switchedOff ? "（已关）" : !inst.contains(rt) ? "（没装）" : HealthCache.unusable(rt) ? "（已装，不可用）" : ""))
-                })
-            .onChange(of: pick) { _, v in AIPrefs.chosen = AIRuntime(rawValue: v); tools.tick += 1 }
-            .onChange(of: tools.tick) { _, _ in let c = AIPrefs.chosen?.rawValue ?? ""; if c != pick { pick = c } }
-            if inst.isEmpty {
-                Text(ToolSwitch.allOffButInstalled ? "外部工具里的 AI 都关掉了，这里没得选。在下面「外部工具」里打开一个。"
-                                                   : "本机一个 AI 命令行都没找到。下面「外部工具」里选一个一键安装，装好登录后就能用。")
-                    .font(UI.caption).foregroundStyle(Pal.orange)
-            } else if let c = AIRuntime(rawValue: pick), !c.installed {
-                Text("选的 \(c.label) " + (c.switchedOff ? "关掉了" : "没装") + "，暂时用 \(auto?.label ?? "")。").font(UI.caption).foregroundStyle(Pal.orange)
-            } else if let c = AIRuntime(rawValue: pick), let h = HealthCache.get(c), h.state == .unusable {
-                Text("选的 \(c.label) 现在不可用：\(h.reason)").font(UI.caption).foregroundStyle(Pal.orange)
+        let installed = AIRuntime.allCases.filter { $0.installed }
+        let auto = installed.first { !HealthCache.unusable($0) } ?? installed.first
+        let active = installed.first { $0.rawValue == pick } ?? auto
+        Section("AI 运行时与模型") {
+            if let active {
+                VStack(alignment: .leading, spacing: cz(5)) {
+                    HStack(spacing: cz(12)) {
+                        Text("功能").frame(width: cz(116), alignment: .leading)
+                        Text("运行时").frame(maxWidth: .infinity, alignment: .leading)
+                        Text("模型").frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .font(.system(size: cz(12))).foregroundStyle(.secondary)
+                    .padding(.horizontal, cz(8))
+                    HStack(spacing: cz(12)) {
+                        Text("后台默认").fontWeight(.semibold).frame(width: cz(116), alignment: .leading)
+                        AIChoice(title: pick == "" ? "自动 · " + active.label : active.label, filled: true) {
+                            [ZMenuItem(title: "自动选择", checked: pick.isEmpty) { pick = "" }, .divider] +
+                            installed.map { rt in
+                                ZMenuItem(title: rt.label, checked: pick == rt.rawValue) { pick = rt.rawValue }
+                            }
+                        }
+                        ModelChoice(feature: .background, rt: active).id(active)
+                    }
+                    .padding(cz(8)).background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: cz(7)))
+                    .onChange(of: pick) { _, _ in tools.tick += 1 }
+                    if !pick.isEmpty && active.rawValue != pick {
+                        Text("原运行时不可用，暂用\(active.label)").font(UI.caption).foregroundStyle(Pal.orange)
+                    } else if let h = HealthCache.get(active), h.state == .unusable {
+                        Text("\(active.label) 不可用：\(h.reason)").font(UI.caption).foregroundStyle(Pal.orange)
+                    }
+                    ForEach(FeatureAI.allCases.dropFirst(), id: \.self) { feature in
+                        if feature == .issue {
+                            Divider().padding(.vertical, cz(3))
+                        }
+                        FeatureRow(feature: feature, installed: installed, fallback: active)
+                    }
+                    Divider().padding(.vertical, cz(3))
+                    Label("链条表示跟随后台默认值，最后两项的运行时跟随助手。", systemImage: "link")
+                        .font(.system(size: cz(11))).foregroundStyle(.secondary)
+                        .padding(.horizontal, cz(8))
+                }
+                .font(UI.body).padding(.vertical, cz(5))
             } else {
-                Text("一键动作、新建动作时判断怎么做、找可固化的流程、事项小结、主题卡片都用它。「助手」页签在页签上单独选；回复 Kiro 对话固定用 Kiro。")
-                    .font(UI.caption).foregroundStyle(.secondary)
+                Text("请先在下方「外部工具」中安装并启用 AI。").foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+private struct FeatureRow: View {
+    let feature: FeatureAI
+    let installed: [AIRuntime]
+    let fallback: AIRuntime
+    @AppStorage private var runtime: String
+
+    init(feature: FeatureAI, installed: [AIRuntime], fallback: AIRuntime) {
+        self.feature = feature
+        self.installed = installed
+        self.fallback = fallback
+        _runtime = AppStorage(wrappedValue: "", feature.runtimeKey)
+    }
+
+    var body: some View {
+        let choices = installed.filter { !feature.acp || ($0.acpArgs != nil && !HealthCache.unusable($0)) }
+        let active = feature.acp ? feature.backend()?.runtime : choices.first { $0.rawValue == runtime } ?? fallback
+        let follow = feature.acp ? "跟随助手" : "跟随后台默认"
+        let unavailable = !runtime.isEmpty && runtime != active?.rawValue
+        HStack(spacing: cz(12)) {
+            Text(feature.label).frame(width: cz(116), alignment: .leading)
+            AIChoice(title: (unavailable ? "暂用 " : "") + (active?.label ?? "不可用"), linked: runtime.isEmpty) {
+                [ZMenuItem(title: follow, checked: runtime.isEmpty) { runtime = "" }, .divider] +
+                choices.map { rt in
+                    ZMenuItem(title: rt.label, checked: rt.rawValue == runtime) { runtime = rt.rawValue }
+                }
+            }
+            .disabled(choices.isEmpty)
+            .help(unavailable ? "所选运行时不可用" : follow + "或单独指定运行时")
+            if let active {
+                ModelChoice(feature: feature, rt: active).id(active)
+            } else {
+                Text("需启用 Kiro 或灵基").foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }.padding(.horizontal, cz(8))
+    }
+}
+
+private struct AIChoice: View {
+    let title: String
+    var linked = false
+    var filled = false
+    let items: () -> [ZMenuItem]
+    @State private var hover = false
+    @State private var frame = CGRect.zero
+
+    var body: some View {
+        Button { ZMenuPopper.pop(items(), below: frame) } label: {
+            HStack(spacing: cz(5)) {
+                if linked { Image(systemName: "link").font(.system(size: cz(10))) }
+                Text(title).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down").font(.system(size: cz(9), weight: .medium)).foregroundStyle(.secondary)
+            }
+            .foregroundStyle(linked && !hover ? Color.secondary : Color.primary)
+            .padding(.horizontal, cz(8)).frame(maxWidth: .infinity, minHeight: cz(28))
+            .background(Color.primary.opacity(hover ? 0.11 : filled ? 0.075 : 0.035), in: RoundedRectangle(cornerRadius: cz(5)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hover = $0 }
+        .background(GeometryReader { g in
+            Color.clear.onAppear { frame = g.frame(in: .global) }
+                .onChange(of: g.frame(in: .global)) { _, f in frame = f }
+        })
+        .help(title)
     }
 }
 
@@ -316,5 +406,95 @@ struct BuildStatusRow: View {
             }
         }
         .padding(.leading, cz(14))
+    }
+}
+
+private struct ModelChoice: View {
+    let feature: FeatureAI
+    let rt: AIRuntime
+    @ObservedObject private var catalog = ModelCatalog.shared
+    @AppStorage private var saved: String?
+    @AppStorage private var backgroundModel: String?
+    @State private var custom = false
+    @State private var draft = ""
+    @State private var local: [ModelOpt] = []
+
+    init(feature: FeatureAI, rt: AIRuntime) {
+        self.feature = feature
+        self.rt = rt
+        _saved = AppStorage(feature.modelKey(rt))
+        _backgroundModel = AppStorage(FeatureAI.background.modelKey(rt))
+    }
+
+    private var options: [ModelOpt] {
+        if let b = AssistBackend(rawValue: rt.rawValue) { return catalog.options(b) }
+        return local
+    }
+
+    private func name(_ id: String?) -> String {
+        guard let id, !id.isEmpty else {
+            if let b = AssistBackend(rawValue: rt.rawValue), let current = catalog.entry(b)?.defaultId, !current.isEmpty {
+                return "默认 · " + catalog.name(b, current)
+            }
+            return "工具默认"
+        }
+        return options.first { $0.id == id }?.name ?? id
+    }
+
+    var body: some View {
+        let b = AssistBackend(rawValue: rt.rawValue)
+        let inherits = feature != .background && !feature.acp
+        let linked = inherits && saved == nil
+        let selected = saved ?? (inherits ? backgroundModel : nil)
+        let title = name(selected)
+        AIChoice(title: title, linked: linked && rt != .zcode, filled: feature == .background) {
+            var items: [ZMenuItem] = []
+            if inherits {
+                items.append(ZMenuItem(title: "跟随后台默认 · " + name(backgroundModel), checked: linked) { saved = nil })
+            }
+            items.append(ZMenuItem(title: name(nil), checked: !linked && (saved ?? "").isEmpty) { saved = "" })
+            items.append(.divider)
+            for opt in options {
+                items.append(ZMenuItem(title: opt.name == opt.id ? opt.name : "\(opt.name) · \(opt.id)", checked: saved == opt.id) { saved = opt.id })
+            }
+            if let saved, !saved.isEmpty, !options.contains(where: { $0.id == saved }) {
+                items.append(ZMenuItem(title: saved, checked: true))
+            }
+            items.append(.divider)
+            items.append(ZMenuItem(title: "手填模型 ID…") { draft = selected ?? ""; custom = true })
+            if let b {
+                if catalog.error(b) != nil && options.isEmpty {
+                    items.append(ZMenuItem(title: "未获取到模型，可手填 ID", enabled: false))
+                }
+                items.append(ZMenuItem(title: catalog.isLoading(b) ? "正在加载模型…" : "刷新模型列表", enabled: !catalog.isLoading(b)) {
+                    catalog.ensure(b, force: true)
+                })
+            }
+            return items
+        }
+        .disabled(rt == .zcode)
+        .help(rt == .zcode ? "ZCode 仅支持工具默认" : title)
+        .alert("手填 \(rt.label) 模型 ID", isPresented: $custom) {
+            TextField("模型 ID", text: $draft)
+            Button("取消", role: .cancel) {}
+            Button("保存") { saved = draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .onAppear {
+            if let b { catalog.ensure(b) }
+            if rt == .claude { local = ["sonnet", "opus", "haiku"].map { ModelOpt(id: $0, name: $0.capitalized) } }
+            if rt == .codex { local = Self.codexModels() }
+        }
+    }
+
+    private static func codexModels() -> [ModelOpt] {
+        let home = ProcessInfo.processInfo.environment["CODEX_HOME"] ?? NSHomeDirectory() + "/.codex"
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: home + "/models_cache.json")),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rows = root["models"] as? [[String: Any]] else { return [] }
+        return rows.compactMap { row in
+            guard row["visibility"] as? String == "list", let id = row["slug"] as? String else { return nil }
+            return ModelOpt(id: id, name: row["display_name"] as? String ?? id)
+        }
     }
 }

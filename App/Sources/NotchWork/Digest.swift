@@ -503,7 +503,7 @@ final class DigestEngine: ObservableObject {
     static let liveAI: DigestAI = { prompt in
         let cwd = (AI.root as NSString).appendingPathComponent("digest")
         try? FileManager.default.createDirectory(atPath: cwd, withIntermediateDirectories: true)
-        guard let o = await AIRunner.ask(prompt, cwd: cwd, timeout: 600) else { return .failure(AIError(msg: AIPrefs.noneMsg)) }
+        guard let o = await AIRunner.ask(prompt, cwd: cwd, timeout: 600, feature: .digest) else { return .failure(AIError(msg: AIPrefs.noneMsg)) }
         if o.timedOut { return .failure(AIError(msg: "超过 10 分钟没跑完，已停止")) }
         if let e = o.error, o.text.isEmpty || o.runtime != .kiro { return .failure(AIError(msg: e)) }
         if o.text.isEmpty { return .failure(AIError(msg: o.problem ?? "没有回答")) }

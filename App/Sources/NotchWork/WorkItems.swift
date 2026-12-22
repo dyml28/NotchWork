@@ -424,11 +424,12 @@ final class WorkItemStore: ObservableObject {
 
     // MARK: 交给工作项 bot（走「助手」现在用的底层）
     private func judge(_ facts: [[String: Any]]) async -> (verdicts: [String: WorkItemJudgement], error: String?, backend: String, sessions: Int) {
-        let pick = AssistBackend.acpAvailable.contains(AssistantStore.shared.backend) ? AssistantStore.shared.backend : AssistBackend.acpAvailable.first
+        let pick = FeatureAI.issue.backend()
         guard let b = pick else { return ([:], "没有能用的 AI 底层（Kiro / 灵基）：到「设置 → 外部工具」装好并打开", "", 0) }
         let spec = AssistFiles.load("issue")
         let sys = WorkItemJudge.system(spec)
         let batches = stride(from: 0, to: facts.count, by: WorkItemJudge.batchSize).map { Array(facts[$0..<min($0 + WorkItemJudge.batchSize, facts.count)]) }
+        let selectedModel = b.runtime.flatMap { FeatureAI.issue.model($0) }
         let conn = ACPConn(b)
         let texts = TextBox()
         conn.onUpdate = { sid, u in
@@ -457,10 +458,11 @@ final class WorkItemStore: ObservableObject {
                 do {
                     let sid = try await conn.newSession(cwd: AssistFiles.work, system: sys)
                     opened += 1
+                    defer { conn.close(sid) }
+                    try await conn.setModel(sid, selectedModel)
                     texts.v[sid] = ""
                     let p = (conn.systemPromptInSession ? "" : sys + "\n\n") + WorkItemJudge.task(batch)
                     _ = try await conn.prompt(sid, p, timeout: WorkItemJudge.timeout)
-                    conn.close(sid)
                     let v = WorkItemJudge.parse(texts.v[sid] ?? "")
                     texts.v[sid] = nil
                     if !v.isEmpty { return (v, nil) }
