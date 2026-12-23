@@ -29,6 +29,10 @@ class CodeReportTests(unittest.TestCase):
             git("commit", "-q", "--allow-empty", "-m", "published")
             git("update-ref", "refs/remotes/origin/main", "HEAD")
             git("commit", "-q", "--allow-empty", "-m", "pending")
+            day = dt.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+            git("commit", "-q", "--allow-empty", "--author=Other <other@example.com>", "-m", "other author")
+            daily = report.collect_daily({1: (repo, "repo"), 2: (repo, "clone")}, day, [])
+            self.assertEqual(sorted(r["title"] for r in daily), ["pending", "published"])
             git("worktree", "add", "-q", "-b", "other", str(root / "second"))
             for tree in (repo, root / "second"):
                 (tree / "new file").write_text("test")
@@ -37,7 +41,7 @@ class CodeReportTests(unittest.TestCase):
             rows, repos, trees = report.local(report.discover([root, repo], warnings), warnings)
             self.assertEqual((len(repos), trees, warnings), (1, 2, []))
             self.assertEqual(sorted(x["title"] for x in report.dedup(rows * 2)),
-                             ["new file", "new file", "pending"])
+                             ["new file", "new file", "other author", "pending"])
 
     def test_cloud_failure_and_daily_replace(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(report, "HOME", Path(tmp)), \
@@ -96,6 +100,21 @@ class CodeReportTests(unittest.TestCase):
                 self.assertEqual(all_days["total"], 1)
                 self.assertEqual(all_days["counts"], {"merged": 1, "ahead": 1})
                 self.assertEqual(hub.res(hub.ctl(home, "code", "list", "--kind", "dirty"))["total"], 0)
+                self.assertTrue(today["complete"])
+                # Simulate an interrupted job and a reordered snapshot.
+                index["labels"] = {"0": ["一键导出日报"]}
+                (folder / (day+".features.json")).write_text(json.dumps(index))
+                raw["rows"].reverse()
+                raw["commits"] = [dict(rows[0], kind="commit")]
+                (folder / (day+".json")).write_text(json.dumps(raw))
+                partial = hub.res(hub.ctl(home, "code", "list", "--today"))
+                self.assertFalse(partial["complete"])
+                self.assertEqual(partial["rows"][0]["projects"], ["ios"])
+                self.assertEqual(partial["commitCount"], 1)
+                (folder / (day+".features.json")).unlink()
+                self.assertFalse(hub.res(hub.ctl(home, "code", "list"))["complete"])
+                self.assertEqual(hub.res(hub.ctl(home, "code", "raw", "--today"))["total"], 2)
+                self.assertEqual(hub.res(hub.ctl(home, "code", "raw", "--kind", "commit"))["total"], 1)
             finally:
                 proc.terminate()
                 proc.wait(timeout=10)

@@ -87,8 +87,39 @@ def commits(path, repo, detached=False):
                        branch=branch, time=dt.datetime.fromtimestamp(int(ts)).isoformat())
 
 
-def local(paths, warnings):
-    rows, groups, readable = [], {}, 0
+def daily_commits(path, repo, day):
+    # Include pushed work and refs retained after branch deletion or rebase.
+    email = git(path, "config", "user.email").strip().casefold()
+    if not email:
+        raise ValueError("missing Git email")
+    end = day + dt.timedelta(days=1)
+    raw = git(path, "log", "--all", "--no-merges", "--source",
+              "--since=" + day.isoformat(), "--before=" + end.isoformat(),
+              "--format=%H%x00%ct%x00%ae%x00%S%x00%s")
+    for line in raw.split("\n"):
+        if line:
+            sha, ts, author, branch, title = line.split("\0", 4)
+            stamp = dt.datetime.fromtimestamp(int(ts))
+            if day <= stamp < end and author.casefold() == email:
+                yield dict(kind="commit", repo=repo, title=title, ref=sha,
+                           branch=branch, time=stamp.isoformat())
+
+
+def collect_daily(groups, day, warnings):
+    by_sha = {}
+    for path, repo in groups.values():
+        try:
+            for row in daily_commits(path, repo, day):
+                by_sha.setdefault(row["ref"], row)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            warnings.append(f"无法统计本人提交，请检查 Git 邮箱和仓库 · {path}")
+    return sorted(by_sha.values(), key=lambda row: row["time"], reverse=True)
+
+
+def local(paths, warnings, groups=None):
+    rows, readable = [], 0
+    if groups is None:
+        groups = {}
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         jobs = {p: pool.submit(scan, p) for p in sorted(paths)}
         for path, job in jobs.items():
@@ -190,7 +221,9 @@ def main():
         jobs = {(host, merged): pool.submit(list, cloud(host, merged, day))
                 for host in (HOST, "github.com") for merged in (False, True)}
         paths = discover(roots, warnings)
-        rows, repos, readable = local(paths, warnings)
+        groups = {}
+        rows, repos, readable = local(paths, warnings, groups)
+        daily = collect_daily(groups, day, warnings)
         for (host, merged), job in jobs.items():
             try:
                 rows.extend(job.result())
@@ -201,7 +234,7 @@ def main():
     if other:
         warnings.append("仅统计本地 · " + "、".join(other))
     report = dict(date=str(day.date()), updated=dt.datetime.now().isoformat(timespec="seconds"),
-                  repositories=len(repos), trees=readable, warnings=warnings, rows=dedup(rows))
+                  repositories=len(repos), trees=readable, warnings=warnings, rows=dedup(rows), commits=daily)
     with tempfile.NamedTemporaryFile(dir=folder, mode="w", delete=False) as f:
         json.dump(report, f, ensure_ascii=False)
     os.replace(f.name, folder / (report["date"] + ".json"))
