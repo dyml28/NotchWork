@@ -158,12 +158,54 @@ enum YzjSelfTest {
         YzjLog.memory = []
         ActionStore.shared.quiet = true
         TopicStore.shared.paused = true
-        setup(only: mode == "unit")
+        setup(only: mode == "unit" || mode == "todo")
         Task {
-            if mode == "unit" { await unit() } else { await real(mode) }
+            if mode == "todo" { await todoTest() } else if mode == "unit" { await unit() } else { await real(mode) }
             print(fails == 0 ? "[yzj] 全部通过" : "[yzj] 有 \(fails) 项没过")
             done(fails == 0 ? 0 : 1)
         }
+    }
+
+    static func todoTest() async {
+        func notice(_ number: Int, _ event: String) -> YzjTodo {
+            let it = TodoItem(id: "orca:test:\(number)", source: "Orca", owner: "test", number: number,
+                              title: "测试", eventId: event, gist: "", decisions: [
+                                TodoDecision(question: "怎么处理？", replies: [TodoReply(label: "继续", recommended: true)])
+                              ], replyTarget: "chat")
+            return YzjTodo(key: AITodoStore.sendKey(it), quote: .todo(it), title: it.title)
+        }
+        var list = [notice(1, "a"), notice(2, "b")]
+        var received = [String]()
+        func make() -> YzjSelfChat {
+            let y = YzjSelfChat()
+            y.todoSource = { list }
+            y.handler = { text, thread, bg, _, _, _ in
+                received.append(text + (bg ?? ""))
+                return (true, "已处理", nil)
+            }
+            return y
+        }
+        let y = make()
+        await y.tick(); await y.tick(); await y.tick(); await idle(y)
+        check("两条分别发，带推荐项且不自答", sent.count == 2 && received.isEmpty && (sent.first?["content"] as? String)?.contains("继续（推荐）") == true)
+        guard let id = sent.first?["msgId"] as? String else { return }
+        let z = make()
+        await z.tick()
+        check("重启不重发", sent.count == 2)
+        say("选推荐", replyTo: id)
+        await z.tick(); await idle(z)
+        check("引用第一条准确交给总管", received.count == 1 && received.first?.contains("orca:test:1") == true && sent.count == 3)
+        list[0] = notice(1, "new")
+        set("noId", true)
+        await z.tick()
+        check("新一轮重新提醒", sent.count == 4)
+        let latest = sent.last?["msgId"] as? String
+        say("选推荐", replyTo: id)
+        await z.tick(); await idle(z)
+        check("旧引用不执行", received.count == 1 && (sent.last?["content"] as? String)?.contains("没有执行") == true)
+        say("分析一下", replyTo: latest)
+        await z.tick(); await idle(z)
+        check("无发送编号时按摘要定位", received.count == 2 && received.last?.contains("orca:test:1") == true)
     }
 
     static func unit() async {

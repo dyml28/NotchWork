@@ -103,7 +103,10 @@ final class YzjSelfChat: ObservableObject {
     /// 总管多久还没做完就补发「收到，处理中」（测试时调短）
     var ackDelay: TimeInterval = 60
 
+    var todoSource: () -> [YzjTodo] = { YzjSelfChat.memoryEnabled == nil ? YzjTodo.current() : [] }
+
     struct State: Codable, Equatable {
+        var notified: [String]?
         var groupId: String?
         /// 处理完（或跳过）的最后一条
         var cursor: String?
@@ -448,6 +451,11 @@ final class YzjSelfChat: ObservableObject {
             guard active, !halted, !Task.isCancelled, Date() >= notBefore else { return }
             await poll()
         }
+        // send 自己会取锁，必须在 poll 的锁外发。一次只发一条，避免积压时挤占收信。
+        guard active, !halted, !Task.isCancelled, !problem, Date() >= notBefore,
+              let gid = state.groupId, Self.isSelfChat(["groupType": 1, "groupId": gid]),
+              let item = todoSource().first(where: { !(state.notified ?? []).contains($0.thread) }) else { return }
+        if await send(item.message, thread: item.thread) { YzjLog.write("AI 待办已提醒") }
     }
 
     private func fail(_ f: YzjFail) {
@@ -622,6 +630,7 @@ final class YzjSelfChat: ObservableObject {
             t = t.replacingOccurrences(of: #"\[(图片|image|文件|表情)\][^\s\[]*"#, with: "", options: [.regularExpression, .caseInsensitive])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         } else if !Self.isText(m) { return nil }
+        if t.hasPrefix("【AI待办】") { return nil }
         if t.isEmpty || t.hasPrefix(Self.legacyMark) || state.sentText.contains(t) { return nil }
         return t
     }
@@ -743,6 +752,28 @@ final class YzjSelfChat: ObservableObject {
         var own: [Attach] = []
         for var a in e.files { a.at = t; await fetch(&a); remember(a); own.append(a) }
         if let text = e.text {
+            // 云之家偶尔不返回发送编号，此时从引用摘要开头恢复对应轮次。
+            let linked = e.replyTo.flatMap(thread(of:)) ?? e.replyRoot.flatMap(thread(of:))
+            let summary = e.summary ?? ""
+            if linked?.hasPrefix("todo-") == true || summary.hasPrefix("【AI待办】") {
+                let th = linked ?? state.notified?.first { summary.hasPrefix("【AI待办】" + $0.suffix(10)) }
+                if Self.memoryEnabled == nil {
+                    Store.shared.reload(force: false)
+                    let todos = AITodoStore.shared
+                    todos.refresh()
+                    _ = await Hub.wait(25) { !todos.refreshing }
+                    if todos.refreshing {
+                        _ = await send("待办刷新超时，未执行，请稍后引用原通知重试。", replyTo: e.id)
+                        return nil
+                    }
+                }
+                guard let th, let item = todoSource().first(where: { $0.thread == th }) else {
+                    _ = await send("当前查不到这轮待办，可能已处理、已更新或来源暂时不可用。没有执行操作，请查看最新待办。", replyTo: e.id)
+                    return nil
+                }
+                state.lastAsk = Turn(at: t, thread: th, text: text)
+                return Job(text: text, thread: th, background: ChatQuote.prompt([item.quote]), files: own)
+            }
             let c = contextOf(e, text: text, at: t)
             let th = c.thread ?? e.id
             let bg = e.replyTo != nil || e.replyRoot != nil ? resolve(e).background : nil
@@ -1051,10 +1082,14 @@ final class YzjSelfChat: ObservableObject {
             let wait = notBefore.timeIntervalSinceNow
             if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
             let r: Result<[String: Any], YzjFail> = await gated {
+                if Task.isCancelled { return .failure(.other("已取消")) }
                 var args = ["im", "message", "send", "--group-id", gid, "--msg-type", md ? "md" : "text", "--content", text]
                 if let rt = replyTo { args += ["--reply-msg-id", rt] }
                 let r = await call(args)
                 state.sentText.append(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                if case .success = r, let th = thread, th.hasPrefix("todo-"), replyTo == nil, text.hasPrefix("【AI待办】") {
+                    state.notified = Array(((state.notified ?? []) + [th]).suffix(2000))
+                }
                 if case .success(let j) = r, let id = Self.findMsgId(j) {
                     lastSent = id
                     state.sent.append(id)

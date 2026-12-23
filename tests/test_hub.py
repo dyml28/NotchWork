@@ -301,7 +301,7 @@ def yzj(mode):
     r = subprocess.run([EXE], env=e, capture_output=True, text=True, timeout=1800 if mode != "unit" else 180)
     print(r.stdout[-8000:])
     check("云之家自聊 %s 全部通过" % mode, r.returncode == 0 and "全部通过" in r.stdout, r.stdout[-400:] + r.stderr[-400:])
-    if mode == "unit":
+    if mode in ("unit", "todo"):
         shutil.rmtree(home, ignore_errors=True)
     return home
 
@@ -404,6 +404,7 @@ def main():
             unit()
             workitems_unit()
             yzj("unit")
+            yzj("todo")
         finally:
             p.terminate()
             try: p.wait(5)

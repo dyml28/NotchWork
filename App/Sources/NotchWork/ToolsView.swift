@@ -357,7 +357,7 @@ struct YzjSection: View {
             Toggle("云之家接入", isOn: Binding(get: { on && toolOn }, set: { yzj.switchOn = $0 }))
                 .disabled(!toolOn)
             Text(!toolOn ? "要先在下面「外部工具」里装好并打开云之家命令行，才能打开。"
-                 : on ? "开着：你在云之家里发给自己的消息，交给\(bossName)处理，结果发回同一个对话；对话在「助手」页签里也看得到。优先通过小灵检查新消息，小灵不可用时自动独立监听。关闭后两种方式都停止。"
+                 : on ? "开着：新 AI 待办会发到云之家自聊，引用通知即可处理。你在云之家里发给自己的消息，交给\(bossName)处理，结果发回同一个对话；对话在「助手」页签里也看得到。优先通过小灵检查新消息，小灵不可用时自动独立监听。关闭后两种方式都停止。"
                       : "关着：不查云之家，发给自己的消息不接收、不回复。再打开时只收打开之后发的，关着期间发的不补。")
                 .font(UI.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if on && toolOn && !yzj.status.isEmpty {
