@@ -9,7 +9,7 @@ struct WindowReader: NSViewRepresentable {
     func updateNSView(_ v: NSView, context: Context) { DispatchQueue.main.async { onWindow(v.window) } }
 }
 
-private let accent = Color(red: 0.49, green: 0.36, blue: 0.96)
+private let accent = Pal.purple
 
 // MARK: - 备忘里的图片缩略图，点一下看大图
 // 弹窗里传 onOpen，大图就在弹窗里显示；客户端不传，仍用「预览」打开

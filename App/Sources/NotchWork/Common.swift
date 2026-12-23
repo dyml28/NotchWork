@@ -91,6 +91,14 @@ struct Badge: View {
 }
 
 enum Pal {
+    static let purpleBase = NSColor(srgbRed: 0.49, green: 0.36, blue: 0.96, alpha: 1)
+    static let purple = Color(nsColor: purpleBase)
+    // 深色窗口里，文字和图标在半透明选中背景上也要清晰。
+    static let accent = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.76, green: 0.69, blue: 1, alpha: 1)
+            : purpleBase
+    })
     static let red = Color(red: 0.90, green: 0.28, blue: 0.30)
     static let orange = Color(red: 0.85, green: 0.51, blue: 0.17)
     static let green = Color(red: 0.12, green: 0.62, blue: 0.42)

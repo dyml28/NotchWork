@@ -243,7 +243,7 @@ struct QuoteComposerLayer: View {
 struct QuoteComposer: View {
     @ObservedObject var qs: QuoteStore
     @ObservedObject var a = AssistantStore.shared
-    private let purple = Color(red: 0.49, green: 0.36, blue: 0.96)
+    private let purple = Pal.purple
 
     var noAI: Bool { AssistBackend.available.isEmpty }
     var canSend: Bool { !qs.question.isEmpty && !a.busy && !noAI }

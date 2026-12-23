@@ -81,7 +81,7 @@ struct TopicCardView: View {
                 if d == nil {
                     Button { ts.setDraft(card.id, TopicDraft()); model.onWantKey() } label: {
                         Text("一起回复").font(.system(size: FS.button)).padding(.vertical, 4).padding(.horizontal, 10)
-                            .foregroundStyle(.white).background(Color(red: 0.49, green: 0.36, blue: 0.96), in: RoundedRectangle(cornerRadius: 6))
+                            .foregroundStyle(.white).background(Pal.purple, in: RoundedRectangle(cornerRadius: 6))
                     }.buttonStyle(.plain).help("写一段话，AI 拆给卡片里的各条，确认后才发")
                 }
             }
@@ -302,7 +302,7 @@ struct TopicReplyBox: View {
         Button(action: act) {
             Text(t).font(.system(size: FS.button)).padding(.vertical, 4).padding(.horizontal, 10)
                 .foregroundStyle(prominent ? Color.white : Color(white: 0.8))
-                .background(prominent ? Pal.blue : Color(white: 0.17), in: RoundedRectangle(cornerRadius: 6))
+                .background(prominent ? Pal.purple : Color(white: 0.17), in: RoundedRectangle(cornerRadius: 6))
                 .opacity(disabled ? 0.4 : 1)
         }.buttonStyle(.plain).disabled(disabled)
     }

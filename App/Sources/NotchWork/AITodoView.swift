@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-private let accent = Color(red: 0.49, green: 0.36, blue: 0.96)
+private let accent = Pal.purple
 private let warnRed = Color(red: 1, green: 0.54, blue: 0.54)
 private let okGreen = Color(red: 0.45, green: 0.85, blue: 0.62)
 

@@ -33,7 +33,7 @@ struct DefaultAISection: View {
                         }
                         ModelChoice(feature: .background, rt: active).id(active)
                     }
-                    .padding(cz(8)).background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: cz(7)))
+                    .padding(cz(8)).background(UI.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: cz(7)))
                     .onChange(of: pick) { _, _ in tools.tick += 1 }
                     if !pick.isEmpty && active.rawValue != pick {
                         Text("原运行时不可用，暂用\(active.label)").font(UI.caption).foregroundStyle(Pal.orange)

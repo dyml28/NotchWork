@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-private let accent = Color(red: 0.49, green: 0.36, blue: 0.96)
+private let accent = Pal.purple
 private let warnRed = Color(red: 1, green: 0.54, blue: 0.54)
 private let linkColor = Color(red: 0.62, green: 0.55, blue: 1)
 private let rowBg = Color(red: 0.10, green: 0.10, blue: 0.11)

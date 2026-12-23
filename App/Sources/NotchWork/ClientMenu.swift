@@ -80,7 +80,7 @@ struct ZMenu: View {
 private struct ZMenuStyle: ViewModifier {
     var plain: Bool
     func body(content: Content) -> some View {
-        if plain { content.buttonStyle(.plain).foregroundStyle(Color.accentColor) } else { content.buttonStyle(ZBorderedStyle()) }
+        if plain { content.buttonStyle(.plain).foregroundStyle(UI.accent) } else { content.buttonStyle(ZBorderedStyle()) }
     }
 }
 
@@ -93,7 +93,7 @@ struct ZBorderedStyle: ButtonStyle {
             .padding(.horizontal, cz(8)).padding(.vertical, cz(3))
             .foregroundStyle(prominent ? Color.white : Color.primary)
             .background(RoundedRectangle(cornerRadius: cz(6), style: .continuous)
-                .fill(prominent ? Color.accentColor : Color(nsColor: .controlColor))
+                .fill(prominent ? Pal.purple : Color(nsColor: .controlColor))
                 .brightness(configuration.isPressed ? -0.08 : 0))
             .overlay(RoundedRectangle(cornerRadius: cz(6), style: .continuous).stroke(prominent ? Color.clear : Color.primary.opacity(0.15)))
             .shadow(color: .black.opacity(prominent ? 0 : 0.06), radius: 0.5, y: 0.5)

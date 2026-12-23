@@ -728,7 +728,7 @@ struct ReplyArea: View {
         Button(action: act) {
             Text(t).font(.system(size: dark ? FS.button : 12)).padding(.vertical, zs(3)).padding(.horizontal, zs(8))
                 .foregroundStyle(prominent ? Color.white : (dark ? Color(white: 0.8) : Color.primary))
-                .background(prominent ? Pal.blue : (dark ? Color(white: 0.15) : Color(white: 0.5).opacity(0.14)), in: RoundedRectangle(cornerRadius: zs(6)))
+                .background(prominent ? Pal.purple : (dark ? Color(white: 0.15) : Color(white: 0.5).opacity(0.14)), in: RoundedRectangle(cornerRadius: zs(6)))
                 .opacity(disabled ? 0.4 : 1)
         }.buttonStyle(.plain).disabled(disabled)
     }

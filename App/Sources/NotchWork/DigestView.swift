@@ -42,7 +42,7 @@ struct DigestEntry: View {
                 }
                 .padding(.vertical, 6).padding(.horizontal, 12)
                 .foregroundStyle(Color(red: 0.78, green: 0.72, blue: 1))
-                .background(Color(red: 0.49, green: 0.36, blue: 0.96).opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+                .background(Pal.purple.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
                 .contentShape(RoundedRectangle(cornerRadius: 10))
             }.buttonStyle(.plain)
         }

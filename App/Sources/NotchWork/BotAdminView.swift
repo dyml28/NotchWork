@@ -464,8 +464,8 @@ struct ExtAddView: View {
                         Button { source = s } label: {
                             Text(s.label).font(.system(size: cz(13), weight: source == s ? .semibold : .regular))
                                 .padding(.horizontal, cz(12)).padding(.vertical, cz(5))
-                                .background(source == s ? Pal.blue.opacity(0.15) : Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: cz(6)))
-                                .foregroundStyle(source == s ? Pal.blue : .primary)
+                                .background(source == s ? UI.accent.opacity(0.15) : Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: cz(6)))
+                                .foregroundStyle(source == s ? UI.accent : .primary)
                         }.buttonStyle(.plain)
                     }
                     Spacer()

@@ -1,6 +1,6 @@
 import SwiftUI
 
-private let asstPurple = Color(red: 0.49, green: 0.36, blue: 0.96)
+private let asstPurple = Pal.purple
 private let asstGreen = Color(red: 0.45, green: 0.85, blue: 0.62)
 private let asstOrange = Color(red: 1, green: 0.75, blue: 0.4)
 private let asstRed = Color(red: 1, green: 0.5, blue: 0.45)

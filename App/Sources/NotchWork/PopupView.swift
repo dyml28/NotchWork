@@ -21,7 +21,7 @@ struct TabButton: View {
             }
             .frame(maxWidth: .infinity, minHeight: 40)
             .foregroundStyle(on ? Color.white : Color(white: hover ? 0.95 : 0.68))
-            .background(on ? Color(red: 0.49, green: 0.36, blue: 0.96) : Color.white.opacity(hover ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 10))
+            .background(on ? Pal.purple : Color.white.opacity(hover ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 10))
             .contentShape(RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)

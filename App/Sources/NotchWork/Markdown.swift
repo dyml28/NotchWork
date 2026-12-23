@@ -241,7 +241,7 @@ struct MarkdownView: View {
     var fg: Color { color ?? (dark ? Color(white: 0.9) : Color.primary) }
     var dim: Color { dark ? Color(white: 0.6) : Color.secondary }
     var line: Color { dark ? Color(white: 0.25) : Color(white: 0.5).opacity(0.3) }
-    var linkTint: Color { dark ? Color(red: 0.62, green: 0.54, blue: 1) : Color.accentColor }
+    var linkTint: Color { dark ? Color(red: 0.62, green: 0.54, blue: 1) : UI.accent }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {

@@ -22,11 +22,7 @@ enum UI {
     static var smallControl: ControlSize { ClientScale.k > 1.01 ? .regular : .small }
     /// 客户端整体的系统控件大小档（系统控件只有这几档，字号另由 ZPicker 等自绘控件跟比例走）
     static var control: ControlSize { ClientScale.k >= 1.6 ? .extraLarge : (ClientScale.k > 1.01 ? .large : .regular) }
-    static let accent = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.32, green: 0.85, blue: 0.77, alpha: 1)
-            : NSColor(srgbRed: 0.02, green: 0.43, blue: 0.40, alpha: 1)
-    })
+    static let accent = Pal.accent
     static let cardBg = Color(nsColor: .controlBackgroundColor)
     static let line = Color.primary.opacity(0.08)
     static let hover = Color.primary.opacity(0.05)
