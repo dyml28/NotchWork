@@ -829,6 +829,10 @@ final class DragonView: NSView {
     // 以前用系统窗口拖动（performDrag），但它要的是「按下」那个事件、调用后立刻返回、松手事件可能不再送来，
     // 而旧代码在「移动」时才调用、又以为它会等到松手才返回，结果系统经常没接管拖动（拖不动），
     // 拖动标记又被立刻清掉，松手时就被当成了点击、弹出面板。现在改成自己按鼠标位移挪窗口。
+    override func menu(for event: NSEvent) -> NSMenu? {
+        PetCapture.shared.menu()
+    }
+
     override func mouseDown(with e: NSEvent) {
         downAt = Self.mouseLocation()
         downOrigin = window?.frame.origin ?? .zero

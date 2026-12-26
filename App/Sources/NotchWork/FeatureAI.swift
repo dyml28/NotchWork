@@ -1,7 +1,7 @@
 import Foundation
 
 enum FeatureAI: String, CaseIterable {
-    case background, action, generate, discover, digest, topics, attachment, image, issue, code
+    case background, action, generate, discover, digest, topics, attachment, image, screenText, issue, code
 
     var label: String {
         switch self {
@@ -13,6 +13,7 @@ enum FeatureAI: String, CaseIterable {
         case .topics: "主题卡片"
         case .attachment: "云之家附件归属"
         case .image: "云之家图片转述"
+        case .screenText: "桌宠提取文字"
         case .issue: "工作项判断"
         case .code: "代码功能归类"
         }

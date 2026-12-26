@@ -207,6 +207,37 @@ enum AIRuntime: String, CaseIterable, Codable, Identifiable, Sendable {
     }
     /// 应用目录（测试时换成临时目录）
     static var appsRoot = "/Applications"
+    /// 图形应用不经过 .zshrc 的 lingee-cli 函数。仅在启动正式 CLI 时按需补令牌，
+    /// 不修改工作台的进程环境，不把令牌传给其他运行时、客户端兜底程序或测试替身。
+    func launchEnvironment(_ exe: String, fallback: Bool = false) -> [String: String] {
+        var env = ActionProc.env(forExe: exe)
+        if self == .lingee, !fallback, !ToolFinder.isolated {
+            Self.applyLingeeToken(to: &env, home: FileManager.default.homeDirectoryForCurrentUser)
+        }
+        return env
+    }
+
+    static func applyLingeeToken(to env: inout [String: String], home: URL) {
+        let cli = home.appendingPathComponent(".lingee/cli")
+        let fm = FileManager.default
+        guard (env["LINGEE_HOME"] ?? "").isEmpty, (env["LINGEE_TOKEN"] ?? "").isEmpty,
+              (env["LINGEE_BASE_URL"] ?? "").isEmpty,
+              !fm.fileExists(atPath: cli.appendingPathComponent("credentials.json").path) else { return }
+        // 自定义平台不能收到生产令牌。
+        let settings = cli.appendingPathComponent("settings.json")
+        if fm.fileExists(atPath: settings.path) {
+            guard let data = try? Data(contentsOf: settings),
+                  let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+            let login = config["login"] as? [String: Any]
+            if let url = login?["baseUrl"] as? String, !url.isEmpty,
+               url != "https://app.lingee.com", url != "https://app.lingee.com/" { return }
+        }
+        let file = home.appendingPathComponent(".lingee-envs/prod/cli/token")
+        guard let token = try? String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+              !token.isEmpty, !token.contains(where: { $0.isWhitespace || $0 == "\0" }) else { return }
+        env["LINGEE_TOKEN"] = token
+    }
+
     static var zcodeApp: String { appsRoot + "/ZCode.app" }
 
     struct Resolved: Sendable {
@@ -359,12 +390,12 @@ enum AIPrefs {
 enum AIRunner {
     /// 用默认 AI 跑一次（没装任何 AI 时直接返回提示）
     static func ask(_ prompt: String, tools: [String] = ["fs_read", "grep", "glob"], cwd: String, timeout: TimeInterval,
-                    runtime: AIRuntime? = nil, feature: FeatureAI = .background, register: @escaping @Sendable (Process) -> Void = { _ in }) async -> AIOut? {
+                    runtime: AIRuntime? = nil, feature: FeatureAI = .background, image: URL? = nil, register: @escaping @Sendable (Process) -> Void = { _ in }) async -> AIOut? {
         guard let rt = runtime ?? feature.current() else { return nil }
-        return await run(rt, prompt, tools: tools, cwd: cwd, timeout: timeout, model: feature.model(rt), register: register)
+        return await run(rt, prompt, tools: tools, cwd: cwd, timeout: timeout, model: feature.model(rt), image: image, register: register)
     }
 
-    static func run(_ rt: AIRuntime, _ prompt: String, tools: [String], cwd: String, timeout: TimeInterval, model: String? = nil,
+    static func run(_ rt: AIRuntime, _ prompt: String, tools: [String], cwd: String, timeout: TimeInterval, model: String? = nil, image: URL? = nil,
                     register: @escaping @Sendable (Process) -> Void = { _ in }) async -> AIOut {
         guard let r = rt.resolve() else { return AIOut(runtime: rt, error: rt.missingMsg) }
         var pre = r.pre
@@ -373,10 +404,14 @@ enum AIRunner {
             pre = [entry]
         }
         var args = rt.oneShotArgs(prompt: prompt, tools: tools, fallback: r.fallback, model: model)
+        // 原生图片参数必须放在提示词分隔符之前。其他运行时按提示读取工作目录里的图片。
+        if let image, (rt == .lingee && !r.fallback) || rt == .codex, let end = args.firstIndex(of: "--") {
+            args.insert(contentsOf: ["--image", image.path], at: end)
+        }
         // ZCode 在固定目录启动（找得到配置），用 --cwd 指到真正的工作目录
         if rt == .zcode { args += ["--cwd", cwd] }
         let dir = rt == .zcode ? ZCodeRuntime.workDir : cwd
-        let env = ActionProc.env(forExe: r.exe)
+        let env = rt.launchEnvironment(r.exe, fallback: r.fallback)
         let o = await ActionProc.run(r.exe, pre + args, cwd: dir, env: env, timeout: timeout, register: register)
         return interpret(rt, o)
     }

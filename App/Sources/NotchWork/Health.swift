@@ -20,7 +20,14 @@ enum HealthCache {
     private static let lock = NSLock()
     private static let key = "aiHealth"
     private static var map: [String: AIHealth] = {
-        guard let d = UserDefaults.standard.data(forKey: key), let m = try? JSONDecoder().decode([String: AIHealth].self, from: d) else { return [:] }
+        guard let d = UserDefaults.standard.data(forKey: key), var m = try? JSONDecoder().decode([String: AIHealth].self, from: d) else { return [:] }
+        // 生产令牌可在应用外更新。旧的登录失败会让 ToolSwitch 自动跳过灵基，
+        // 在本次启动第一次查找工具前失效，仍然尊重用户显式关闭的开关。
+        let lingeeKey = AIRuntime.lingee.rawValue
+        if let old = m[lingeeKey], old.state == .unusable,
+           old.reason.contains("No login available") || old.reason.contains("没登录") || old.reason.contains("登录已过期") {
+            m.removeValue(forKey: lingeeKey)
+        }
         return m
     }()
     /// 测试用：不读不写本机设置
@@ -71,7 +78,7 @@ enum HealthCheck {
 
     /// 跑一个查登录状态的命令
     static func status(_ exe: String, _ args: [String], _ rt: AIRuntime) async -> AIHealth {
-        let o = await ActionProc.run(exe, args, cwd: NSTemporaryDirectory(), env: ActionProc.env(forExe: exe), timeout: 30)
+        let o = await ActionProc.run(exe, args, cwd: NSTemporaryDirectory(), env: rt.launchEnvironment(exe), timeout: 30)
         return judge(rt, o)
     }
 

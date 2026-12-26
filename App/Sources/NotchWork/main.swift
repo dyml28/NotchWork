@@ -68,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 程序坞图标常驻：正式启动就切成普通应用，关客户端窗口也不切回去，只有退出应用才消失
         // （各种测试 / 截图模式在上面就返回了，仍是无图标的附属模式；Info.plist 里的 LSUIElement 也是为了它们）
         NSApp.setActivationPolicy(.regular)
+        LocalOCR.warmUp()
         CodeReports.shared.start()
         if ProcessInfo.processInfo.environment["NOTCH_HOME"] == nil { DailyTasks.shared.start() }
         // 找命令用的登录 shell PATH：后台问一次，问到了再刷新一遍工具状态
@@ -91,6 +92,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         openClient(); return true
     }
+
+    func applicationWillTerminate(_ notification: Notification) { PetCapture.shared.stop() }
 
     /// 关掉最后一个窗口不退出：小龙照常在，程序坞图标也在
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

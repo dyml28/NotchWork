@@ -90,7 +90,7 @@ final class ACPConn: @unchecked Sendable {
         proc.executableURL = URL(fileURLWithPath: c.exe)
         proc.arguments = c.args
         proc.currentDirectoryURL = URL(fileURLWithPath: cwd)
-        proc.environment = ActionProc.env(forExe: c.exe)
+        proc.environment = backend.runtime?.launchEnvironment(c.exe, fallback: c.fallback) ?? ActionProc.env(forExe: c.exe)
         proc.standardInput = inPipe; proc.standardOutput = outPipe; proc.standardError = errPipe
         outPipe.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData

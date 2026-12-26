@@ -28,7 +28,8 @@ enum RuntimeTest {
         ActionStore.shared.quiet = true
         Task {
             switch mode {
-            case "unit": usage(home); unit(home); await switches(home)
+            case "unit": lingeeToken(home); usage(home); unit(home); await switches(home)
+            case "screen-text", "local-text": await screenText(useAI: mode == "screen-text")
             case "usage":
                 await shotPopup(home, "usage.png", showUsage: true)
             case "install": await install(home)
@@ -64,6 +65,37 @@ enum RuntimeTest {
             print(fails == 0 ? "[runtime] 全部通过" : "[runtime] \(fails) 项没通过")
             done(fails == 0 ? 0 : 1)
         }
+    }
+
+    static func lingeeToken(_ home: String) {
+        let root = URL(fileURLWithPath: home).appendingPathComponent(UUID().uuidString)
+        let file = root.appendingPathComponent(".lingee-envs/prod/cli/token")
+        let cli = root.appendingPathComponent(".lingee/cli")
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: root) }
+        func token(_ input: [String: String] = [:]) -> String? {
+            var env = input
+            AIRuntime.applyLingeeToken(to: &env, home: root)
+            return env["LINGEE_TOKEN"]
+        }
+        do {
+            check("缺少令牌时维持原登录", token() == nil)
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.createDirectory(at: cli, withIntermediateDirectories: true)
+            try Data("  \n".utf8).write(to: file)
+            check("空令牌不注入", token() == nil)
+            try Data("sample\n".utf8).write(to: file)
+            check("读取更新后的生产令牌", token() == "sample")
+            check("显式令牌优先", token(["LINGEE_TOKEN": "custom"]) == "custom")
+            check("隔离独立环境与平台", token(["LINGEE_HOME": "/tmp/test"]) == nil &&
+                  token(["LINGEE_BASE_URL": "https://example.org"]) == nil)
+            let settings = cli.appendingPathComponent("settings.json")
+            try Data(#"{"login":{"baseUrl":"https://example.org"}}"#.utf8).write(to: settings)
+            check("自定义平台不注入", token() == nil)
+            try fm.removeItem(at: settings)
+            try Data("{}".utf8).write(to: cli.appendingPathComponent("credentials.json"))
+            check("扫码登录优先", token() == nil)
+        } catch { check("灵基令牌测试目录", false, error.localizedDescription) }
     }
 
     // MARK: 假命令
@@ -554,5 +586,61 @@ enum RuntimeTest {
             print("[runtime] 截图：\(p)")
         }
         win.orderOut(nil)
+    }
+}
+
+extension RuntimeTest {
+    // 仅在显式选择 screen-text 时，将合成的测试图发给本机配置的运行时。
+    static func screenText(useAI: Bool) async {
+        let (_, view) = PetController.makePetWindow()
+        let event = NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [],
+                                       timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+                                       clickCount: 1, pressure: 1)!
+        check("桌宠右键菜单", view.menu(for: event)?.items.map(\.title) == ["框选区域录屏…", "提取文字…"])
+        let sample = "桌宠测试 7259"
+        let image = NSImage(size: NSSize(width: 400, height: 100), flipped: false) { rect in
+            NSColor.white.setFill()
+            rect.fill()
+            (sample as NSString).draw(at: NSPoint(x: 20, y: 25),
+                                       withAttributes: [.font: NSFont.systemFont(ofSize: 36), .foregroundColor: NSColor.black])
+            return true
+        }
+        guard let tiff = image.tiffRepresentation,
+              let data = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+        else { check("准备测试图片", false); return }
+        let capture = PetCapture.shared
+        defer { capture.resultWindow?.close() }
+        let session = ScreenTextSession(data)
+        for screen in NSScreen.screens {
+            let area = screen.visibleFrame
+            capture.show(session, at: NSPoint(x: area.midX, y: area.midY))
+            guard let panel = capture.resultWindow else { check("进度浮窗", false); return }
+            check("进度浮窗在选区屏幕置顶", panel.isVisible && area.contains(panel.frame)
+                  && panel.level == .floating && !panel.hidesOnDeactivate)
+        }
+        let position = capture.resultWindow?.frame
+        let start = ProcessInfo.processInfo.systemUptime
+        await session.recognize()
+        print("本地识别耗时（秒）", ProcessInfo.processInfo.systemUptime - start)
+        check("本地独立识别", session.text == sample && session.ai == nil && session.running == nil, session.text)
+        check("识别结果保留进度浮窗位置", capture.resultWindow?.frame == position && capture.resultWindow?.isVisible == true)
+        capture.resultWindow?.close()
+        check("关闭释放窗口", capture.resultWindow == nil)
+        let next = ScreenTextSession(data)
+        capture.show(next, at: NSEvent.mouseLocation)
+        let warm = ProcessInfo.processInfo.systemUptime
+        await next.recognize()
+        print("再次识别耗时（秒）", ProcessInfo.processInfo.systemUptime - warm)
+        check("重新框选", next.text == sample)
+        guard useAI else { return }
+        guard let rt = FeatureAI.screenText.current() else { check("运行时可用", false); return }
+        print("识别运行时：", rt.label)
+        if let preferred = FeatureAI.screenText.preferred ?? AIPrefs.chosen {
+            check("实际运行时与配置一致", rt == preferred, preferred.label)
+        }
+        await next.refine()
+        check("AI 精确识别", next.useAI && next.ai == sample, next.message ?? next.text)
+        next.useAI = false
+        check("可切回本地结果", next.text == sample)
     }
 }
