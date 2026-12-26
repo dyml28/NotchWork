@@ -39,6 +39,19 @@ struct SummaryCarousel: View {
     @State private var selected: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private struct RotationKey: Equatable {
+        let ids: [String]
+        let selected: String?
+    }
+
+    private func advance() {
+        guard rows.count > 1 else { return }
+        let current = rows.firstIndex { $0.id == selected } ?? 0
+        withAnimation(.easeInOut(duration: 0.3)) {
+            selected = rows[(current + 1) % rows.count].id
+        }
+    }
+
     var body: some View {
         let index = rows.firstIndex { $0.id == selected } ?? 0
         return ZStack {
@@ -56,23 +69,26 @@ struct SummaryCarousel: View {
                 }
                 .lineLimit(1)
                 .frame(height: 30)
-                .help(row.text)
+                .help(rows.count > 1 ? "\(row.text)\n点击切换到下一条" : row.text)
                 .id(row.id)
                 .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .bottom), removal: .move(edge: .top)))
             }
         }
         .frame(maxWidth: .infinity, minHeight: 30, maxHeight: 30)
         .clipped()
-        .task(id: rows.map(\.id)) {
-            selected = rows.first { $0.id == selected }?.id ?? rows.first?.id
-            guard rows.count > 1 else { return }
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(3)) } catch { return }
-                let current = rows.firstIndex { $0.id == selected } ?? 0
-                withAnimation(.easeInOut(duration: 0.3)) {
-                    selected = rows[(current + 1) % rows.count].id
-                }
+        .contentShape(Rectangle())
+        .onTapGesture { advance() }
+        // 手动切换后重新计时，让新任务完整展示 3 秒。
+        .task(id: RotationKey(ids: rows.map(\.id), selected: selected)) {
+            let visible = rows.first { $0.id == selected }?.id ?? rows.first?.id
+            if selected != visible {
+                selected = visible
+                return
             }
+            guard rows.count > 1 else { return }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard !Task.isCancelled else { return }
+            advance()
         }
     }
 }
